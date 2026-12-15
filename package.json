@@ -1,0 +1,9 @@
+{
+  "name": "duaztube-chromium",
+  "version": "2.1.0",
+  "private": true,
+  "description": "DuazTube Chromium MV3 Extension",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
