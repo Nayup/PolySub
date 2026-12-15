@@ -1,0 +1,176 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const parsers = require("../shared/parsers.js");
+
+test("tokenizeSubtitleText uses Intl.Segmenter for multi-character CJK words", () => {
+  const zhTokens = parsers.tokenizeSubtitleText("我喜欢去图书馆看书", "zh-CN").filter((t) => !t.isSpace);
+  const words = zhTokens.map((t) => t.text);
+  assert.ok(words.includes("喜欢") || words.includes("图书馆"), `Expected multi-char Chinese words, got: ${JSON.stringify(words)}`);
+  assert.ok(words.length < 9, "Should not split every Chinese character individually");
+
+  const enTokens = parsers.tokenizeSubtitleText("Hello, world! It's 2026.", "en").filter((t) => !t.isSpace);
+  assert.deepEqual(enTokens.map((t) => t.text), ["Hello,", "world!", "It's", "2026."]);
+});
+
+test("parseJson3Events handles contractions, deduplication, merging, and non-overlapping timestamps", () => {
+  const sample = {
+    events: [
+      { tStartMs: 1000, dDurationMs: 1500, segs: [{ utf8: "[Music] I" }] },
+      { tStartMs: 1800, dDurationMs: 1200, segs: [{ utf8: "'m going to" }] },
+      { tStartMs: 2600, dDurationMs: 1200, segs: [{ utf8: "the store." }] },
+      { tStartMs: 2700, dDurationMs: 1200, segs: [{ utf8: "the store." }] }, // duplicate ignored
+      { tStartMs: 6000, dDurationMs: 5000, segs: [{ utf8: "Next line starts." }] },
+      { tStartMs: 8000, dDurationMs: 2000, segs: [{ utf8: "Overlapping end clamped." }] }
+    ]
+  };
+  const subs = parsers.parseJson3Events(sample, true);
+  assert.equal(subs.length, 3);
+  assert.equal(subs[0].text, "I'm going to the store.");
+  assert.ok(subs[1].endMs < subs[2].startMs, "Adjacent subtitle endMs must not overlap next startMs");
+
+  // Repeated song chorus lines sung back-to-back MUST be preserved as separate lines!
+  const chorus = {
+    events: [
+      { tStartMs: 10000, dDurationMs: 2500, segs: [{ utf8: "Hold on" }] },
+      { tStartMs: 12000, dDurationMs: 2500, segs: [{ utf8: "Hold on" }] },
+      { tStartMs: 14000, dDurationMs: 2500, segs: [{ utf8: "Hold on" }] }
+    ]
+  };
+  const chorusSubs = parsers.parseJson3Events(chorus, true);
+  assert.equal(chorusSubs.length, 3, "Repeated song lines must not be collapsed into 1 line");
+  assert.deepEqual(chorusSubs.map((s) => s.text), ["Hold on", "Hold on", "Hold on"]);
+});
+
+test("parseLrc handles multiple timestamps, global offset, and eLRC word-level tags", () => {
+  const lrc = [
+    "[offset:500]",
+    "[00:02.00][00:10.00]<00:02.00>Hello <00:02.50>world",
+    "[00:05.00]Second line"
+  ].join("\n");
+  const subs = parsers.parseLrc(lrc, 20000);
+  assert.equal(subs.length, 3);
+  assert.equal(subs[0].startMs, 1500);
+  assert.equal(subs[0].text, "Hello world");
+  assert.equal(subs[0].words.length, 2);
+  assert.equal(subs[0].words[1].startMs, 2000);
+  assert.equal(subs[2].startMs, 9500);
+});
+
+test("parseSrtOrVtt parses both SRT and WEBVTT with HTML tag stripping", () => {
+  const vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000 align:start\n<i>Hello</i> <b>world</b>\n\n00:00:03.500 --> 00:00:06.000\nSecond";
+  const subs = parsers.parseSrtOrVtt(vtt);
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0].text, "Hello world");
+  assert.ok(subs[0].endMs < subs[1].startMs);
+
+  const srt = "\uFEFF1\r\n00:01:02,500 --> 00:01:05,000\r\nXin chào\r\n";
+  const subs2 = parsers.parseSrtOrVtt(srt);
+  assert.equal(subs2.length, 1);
+  assert.equal(subs2[0].startMs, 62500);
+  assert.equal(subs2[0].text, "Xin chào");
+});
+
+test("parseBiliSubtitleJson parses Bilibili JSON body and reuses cache", () => {
+  const cache = new Map([["你好", "Xin chào"]]);
+  const subs = parsers.parseBiliSubtitleJson(
+    {
+      body: [
+        { from: 1.2, to: 3.5, content: "你好" },
+        { from: 3.0, to: 5.0, content: "世界" }
+      ]
+    },
+    cache
+  );
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0].trans, "Xin chào");
+  assert.ok(subs[0].endMs < subs[1].startMs);
+});
+
+test("buildPendingBatches supports sliding window vs full video mode", () => {
+  const subs = Array.from({ length: 100 }, (_, i) => ({
+    startMs: i * 1000,
+    endMs: (i + 1) * 1000 - 20,
+    text: `Line ${i}`,
+    trans: ""
+  }));
+
+  const windowed = parsers.buildPendingBatches(subs, 20, 10, { windowAhead: 15, windowBehind: 2 });
+  const flatWin = windowed.flat();
+  assert.equal(flatWin[0], 20, "Must prioritize current index first");
+  assert.ok(flatWin.every((idx) => idx >= 18 && idx < 35), `Indices must stay inside window [18, 35), got ${flatWin}`);
+  assert.ok(flatWin.length === 17);
+
+  const full = parsers.buildPendingBatches(subs, 20, 15, { windowAhead: Infinity, windowBehind: Infinity });
+  assert.equal(full.flat().length, 100);
+
+  // Backward jump prioritizes current line + preceding lines immediately
+  const backBatches = parsers.buildPendingBatches(subs, 20, 10, { windowAhead: 32, windowBehind: 12, direction: -1 });
+  assert.deepEqual(backBatches[0], [20, 19, 18, 17, 16]);
+  assert.equal(backBatches[1][0], 15);
+});
+
+test("computeJumpTargetIndex handles active lines, gaps, past-last, and rapid multi-tap", () => {
+  const subs = [
+    { startMs: 1000, endMs: 3000 },
+    { startMs: 6000, endMs: 8000 },
+    { startMs: 10000, endMs: 12000 }
+  ];
+  // Active index stepping forward / backward + clamping
+  assert.equal(parsers.computeJumpTargetIndex(subs, 1, 7000, 1), 2);
+  assert.equal(parsers.computeJumpTargetIndex(subs, 1, 7000, -1), 0);
+  assert.equal(parsers.computeJumpTargetIndex(subs, 0, 1500, -1), 0);
+  assert.equal(parsers.computeJumpTargetIndex(subs, 2, 11000, 1), 2);
+
+  // In a gap between sub 0 and sub 1 (4500ms, activeIndex = -1)
+  assert.equal(parsers.computeJumpTargetIndex(subs, -1, 4500, 1), 1);
+  assert.equal(parsers.computeJumpTargetIndex(subs, -1, 4500, -1), 0);
+
+  // Past the last subtitle (15000ms, activeIndex = -1)
+  assert.equal(parsers.computeJumpTargetIndex(subs, -1, 15000, -1), 2);
+  assert.equal(parsers.computeJumpTargetIndex(subs, -1, 15000, 1), 2);
+
+  // Before the first subtitle (200ms, activeIndex = -1)
+  assert.equal(parsers.computeJumpTargetIndex(subs, -1, 200, 1), 0);
+  assert.equal(parsers.computeJumpTargetIndex(subs, -1, 200, -1), 0);
+});
+
+test("findSubtitleIndex and findNearestSubtitleIndex binary search accurately", () => {
+  const subs = [
+    { startMs: 1000, endMs: 2000 },
+    { startMs: 3000, endMs: 4000 },
+    { startMs: 6000, endMs: 7000 }
+  ];
+  assert.equal(parsers.findSubtitleIndex(subs, 1500), 0);
+  assert.equal(parsers.findSubtitleIndex(subs, 2500), -1);
+  assert.equal(parsers.findNearestSubtitleIndex(subs, 2500), 1);
+  assert.equal(parsers.findNearestSubtitleIndex(subs, 9000), 2);
+});
+
+test("formatSubtitlesExport generates valid SRT, VTT, and TXT outputs", () => {
+  const subs = [{ startMs: 1500, endMs: 4250, text: "Hello", trans: "Xin chào" }];
+  const srt = parsers.formatSubtitlesExport(subs, "srt_dual");
+  assert.equal(srt.ext, "srt");
+  assert.match(srt.content, /00:00:01,500 --> 00:00:04,250\nHello\nXin chào/);
+
+  const vtt = parsers.formatSubtitlesExport(subs, "vtt_dual");
+  assert.equal(vtt.ext, "vtt");
+  assert.ok(vtt.content.startsWith("WEBVTT\n\n"));
+
+  const txt = parsers.formatSubtitlesExport(subs, "txt_dual");
+  assert.equal(txt.ext, "txt");
+  assert.equal(txt.content, "Hello\nXin chào");
+});
+
+test("cleanMusicTitle and pickBestLrclibMatch score candidates cleanly", () => {
+  assert.equal(parsers.cleanMusicTitle("(2) JVKE - golden hour (Official Music Video) [4K] - YouTube"), "JVKE - golden hour");
+  const best = parsers.pickBestLrclibMatch(
+    [
+      { trackName: "Golden Hour", artistName: "Other", duration: 150, syncedLyrics: "[00:01.00]wrong line here" },
+      { trackName: "golden hour", artistName: "JVKE", duration: 209, syncedLyrics: "[00:01.00]It was just two lovers" }
+    ],
+    "golden hour",
+    "JVKE",
+    210
+  );
+  assert.equal(best.artistName, "JVKE");
+});
