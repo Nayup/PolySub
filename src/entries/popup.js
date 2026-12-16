@@ -1,0 +1,440 @@
+import { getApi } from "../platform/api.js";
+import {
+  OPTIONAL_PROVIDER_ORIGINS,
+  getRequiredOriginsForProvider,
+  mergeAppearance,
+  mergeSettings
+} from "../core/constants.js";
+import { MSG } from "../core/messages.js";
+import { matchShortcutKey } from "../core/shortcuts.js";
+import { applyDtI18n, dtT } from "../i18n/index.js";
+import {
+  getStorageKeys,
+  migrateGlowV2,
+  onStorageChanged,
+  patchAppearance,
+  patchSettings,
+  resetAppearance
+} from "../platform/storage.js";
+import { createPopupStore } from "../features/popup/popup-store.js";
+import { createSubtitleListView } from "../features/popup/subtitle-list-view.js";
+import { createPanelsController } from "../features/popup/panels-controller.js";
+
+(function initPopup() {
+  const api = getApi();
+  const urlParams = new URLSearchParams(window.location.search);
+  const isFloatingMode = urlParams.get("floating") === "1";
+  const initialTabIdParam = parseInt(urlParams.get("tabId") || "", 10);
+  if (isFloatingMode) document.documentElement.classList.add("lt-floating");
+
+  const store = createPopupStore({ initialTabId: initialTabIdParam, isFloatingMode });
+
+  const els = {
+    btnEnable: document.getElementById("btn-enable"),
+    btnAutoPause: document.getElementById("btn-autopause"),
+    btnLoop: document.getElementById("btn-loop"),
+    btnPopout: document.getElementById("btn-popout"),
+    btnPrev: document.getElementById("btn-prev"),
+    btnReplay: document.getElementById("btn-replay"),
+    btnNext: document.getElementById("btn-next"),
+    trackSelect: document.getElementById("track-select"),
+    btnLyrics: document.getElementById("btn-lyrics"),
+    lyricsPanel: document.getElementById("lyrics-panel"),
+    lrcQuery: document.getElementById("lrc-query"),
+    btnLrcSearch: document.getElementById("btn-lrc-search"),
+    valLrcOffset: document.getElementById("val-lrc-offset"),
+    btnOffM1000: document.getElementById("btn-off-m1000"),
+    btnOffM500: document.getElementById("btn-off-m500"),
+    btnOffReset: document.getElementById("btn-off-reset"),
+    btnOffP500: document.getElementById("btn-off-p500"),
+    btnOffP1000: document.getElementById("btn-off-p1000"),
+    btnAiAsr: document.getElementById("btn-ai-asr"),
+    btnOpenSrt: document.getElementById("btn-open-srt"),
+    translatorSelect: document.getElementById("translator-select"),
+    targetLangSelect: document.getElementById("target-lang-select"),
+    btnAppearance: document.getElementById("btn-appearance"),
+    btnGear: document.getElementById("btn-gear"),
+    btnDownload: document.getElementById("btn-download"),
+    downloadPanel: document.getElementById("download-panel"),
+    dlFormat: document.getElementById("dl-format"),
+    btnTranslateFull: document.getElementById("btn-translate-full"),
+    btnDoDownload: document.getElementById("btn-do-download"),
+    btnRetranslate: document.getElementById("btn-retranslate"),
+    appearancePanel: document.getElementById("appearance-panel"),
+    btnResetAppearance: document.getElementById("btn-reset-appearance"),
+    btnResetPos: document.getElementById("btn-reset-pos"),
+    statusBanner: document.getElementById("status-banner"),
+    subSearchBar: document.getElementById("sub-search-bar"),
+    subSearchInput: document.getElementById("sub-search-input"),
+    subList: document.getElementById("sub-list"),
+    appDisplayMode: document.getElementById("app-display-mode"),
+    appOrigSize: document.getElementById("app-orig-size"),
+    appTransSize: document.getElementById("app-trans-size"),
+    appOrigColor: document.getElementById("app-orig-color"),
+    appTransColor: document.getElementById("app-trans-color"),
+    appBgOpacity: document.getElementById("app-bg-opacity"),
+    appBottom: document.getElementById("app-bottom"),
+    appMaxWidth: document.getElementById("app-max-width"),
+    appGlowMode: document.getElementById("app-glow-mode"),
+    appGlowSpeed: document.getElementById("app-glow-speed"),
+    appGlowColor: document.getElementById("app-glow-color"),
+    appBoxStyle: document.getElementById("app-box-style"),
+    appLineAnim: document.getElementById("app-line-anim"),
+    valOrigSize: document.getElementById("val-orig-size"),
+    valTransSize: document.getElementById("val-trans-size"),
+    valBgOpacity: document.getElementById("val-bg-opacity"),
+    valBottom: document.getElementById("val-bottom"),
+    valMaxWidth: document.getElementById("val-max-width"),
+    valGlowSpeed: document.getElementById("val-glow-speed")
+  };
+
+  function t(key) {
+    return dtT(store.state.settings.uiLang, key);
+  }
+
+  function showStatus(msg, isError = false) {
+    if (!msg) {
+      els.statusBanner.style.display = "none";
+      return;
+    }
+    els.statusBanner.textContent = msg;
+    els.statusBanner.className = isError ? "lt-status-error" : "lt-status-info";
+    els.statusBanner.style.display = "block";
+  }
+
+  async function requestOriginsIfNeeded(origins) {
+    if (!origins || origins.length === 0 || !api.permissions?.request) return true;
+    try {
+      const granted = await api.permissions.request({ origins });
+      if (!granted) showStatus(t("perm_denied_hint"), true);
+      return !!granted;
+    } catch {
+      return true;
+    }
+  }
+
+  async function sendToTab(msg) {
+    if (!store.state.activeTabId) return null;
+    try {
+      const topRes = await api.tabs.sendMessage(store.state.activeTabId, msg, { frameId: 0 });
+      if (topRes && (msg.type !== MSG.GET_STATE || topRes.isWatchPage)) {
+        return topRes;
+      }
+      try {
+        const anyRes = await api.tabs.sendMessage(store.state.activeTabId, msg);
+        if (anyRes && (msg.type !== MSG.GET_STATE || anyRes.isWatchPage)) return anyRes;
+      } catch {}
+      return topRes || null;
+    } catch {
+      try {
+        return await api.tabs.sendMessage(store.state.activeTabId, msg);
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  function renderToggleButtons() {
+    const ps = store.state.pageState;
+    els.btnEnable.textContent = ps.enabled ? t("btn_on") : t("btn_off");
+    els.btnEnable.classList.toggle("active", ps.enabled);
+    els.btnAutoPause.classList.toggle("active", ps.autoPause);
+    els.btnLoop.classList.toggle("active", ps.loopCurrent);
+    if (els.btnAiAsr) els.btnAiAsr.classList.toggle("active", !!ps.aiAsrActive);
+    if (els.btnLyrics) {
+      els.btnLyrics.classList.toggle("active", !!ps.isLrclibActive || els.lyricsPanel?.style.display === "block");
+    }
+  }
+
+  function renderTracks() {
+    const ps = store.state.pageState;
+    els.trackSelect.textContent = "";
+    if (!ps.tracks || ps.tracks.length === 0) {
+      const opt = document.createElement("option");
+      opt.textContent = ps.isWatchPage ? t("opt_no_sub") : t(store.getSiteEmptyKeys().opt);
+      els.trackSelect.appendChild(opt);
+      els.trackSelect.disabled = true;
+      return;
+    }
+    els.trackSelect.disabled = false;
+    ps.tracks.forEach((tr, i) => {
+      const opt = document.createElement("option");
+      opt.value = i;
+      opt.textContent = tr.name;
+      els.trackSelect.appendChild(opt);
+    });
+    els.trackSelect.value = ps.currentTrackIndex;
+  }
+
+  const subListView = createSubtitleListView({
+    store,
+    subList: els.subList,
+    subSearchBar: els.subSearchBar,
+    subSearchInput: els.subSearchInput,
+    sendToTab,
+    t
+  });
+
+  const panels = createPanelsController({
+    store,
+    els,
+    patchAppearance: (p) => patchAppearance(p, api),
+    resetAppearance: () => resetAppearance(api),
+    sendToTab,
+    requestOriginsIfNeeded,
+    lyricsOrigins: OPTIONAL_PROVIDER_ORIGINS.lyrics || [],
+    showStatus,
+    renderToggleButtons,
+    t
+  });
+
+  // Popout button
+  if (els.btnPopout) {
+    if (isFloatingMode) {
+      els.btnPopout.style.display = "none";
+    } else {
+      els.btnPopout.addEventListener("click", async () => {
+        const targetUrl = api.runtime.getURL(`popup.html?floating=1&tabId=${store.state.activeTabId || ""}`);
+        try {
+          if (api.windows?.create) {
+            await api.windows.create({ url: targetUrl, type: "popup", width: 455, height: 680 });
+            window.close();
+            return;
+          }
+        } catch {}
+        window.open(targetUrl, "PolySubFloating", "width=455,height=680,resizable=yes");
+        window.close();
+      });
+    }
+  }
+
+  els.btnEnable.addEventListener("click", () => {
+    store.state.pageState.enabled = !store.state.pageState.enabled;
+    renderToggleButtons();
+    sendToTab({ type: MSG.TOGGLE_STATE, key: "enabled", value: store.state.pageState.enabled });
+  });
+  els.btnAutoPause.addEventListener("click", () => {
+    store.state.pageState.autoPause = !store.state.pageState.autoPause;
+    renderToggleButtons();
+    sendToTab({ type: MSG.TOGGLE_STATE, key: "autoPause", value: store.state.pageState.autoPause });
+  });
+  els.btnLoop.addEventListener("click", () => {
+    store.state.pageState.loopCurrent = !store.state.pageState.loopCurrent;
+    renderToggleButtons();
+    sendToTab({ type: MSG.TOGGLE_STATE, key: "loopCurrent", value: store.state.pageState.loopCurrent });
+  });
+  els.btnPrev.addEventListener("click", () => sendToTab({ type: MSG.JUMP_SUB, offset: -1 }));
+  els.btnReplay.addEventListener("click", () => sendToTab({ type: MSG.REPLAY_TOGGLE }));
+  els.btnNext.addEventListener("click", () => sendToTab({ type: MSG.JUMP_SUB, offset: 1 }));
+
+  window.addEventListener("keydown", (e) => {
+    const ps = store.state.pageState;
+    if (!ps.isWatchPage || !ps.enabled || !store.state.settings.enableShortcuts) return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const tag = document.activeElement?.tagName?.toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const sc = store.state.settings.shortcuts || {};
+    if (matchShortcutKey(e, sc.prev)) {
+      e.preventDefault();
+      sendToTab({ type: MSG.JUMP_SUB, offset: -1 });
+    } else if (matchShortcutKey(e, sc.next)) {
+      e.preventDefault();
+      sendToTab({ type: MSG.JUMP_SUB, offset: 1 });
+    } else if (matchShortcutKey(e, sc.replay)) {
+      e.preventDefault();
+      sendToTab({ type: MSG.REPLAY_TOGGLE });
+    } else if (matchShortcutKey(e, sc.loop)) {
+      e.preventDefault();
+      ps.loopCurrent = !ps.loopCurrent;
+      renderToggleButtons();
+      sendToTab({ type: MSG.TOGGLE_STATE, key: "loopCurrent", value: ps.loopCurrent });
+    }
+  });
+
+  els.trackSelect.addEventListener("change", () => {
+    store.state.pageState.currentTrackIndex = parseInt(els.trackSelect.value, 10);
+    store.state.pageState.isLrclibActive = false;
+    store.state.pageState.lrcOffsetMs = 0;
+    panels.updateOffsetDisplay(0);
+    renderToggleButtons();
+    sendToTab({ type: MSG.SELECT_TRACK, index: store.state.pageState.currentTrackIndex });
+  });
+
+  if (els.btnAiAsr) {
+    els.btnAiAsr.addEventListener("click", () => {
+      const origins = getRequiredOriginsForProvider("whisper", store.state.settings);
+      requestOriginsIfNeeded(origins).then(() => sendToTab({ type: MSG.TOGGLE_AI_ASR }));
+    });
+  }
+
+  if (els.btnOpenSrt) {
+    els.btnOpenSrt.addEventListener("click", () => {
+      api.tabs.create({ url: api.runtime.getURL("options.html#srt") });
+      window.close();
+    });
+  }
+
+  els.translatorSelect.addEventListener("change", () => {
+    const nextProvider = els.translatorSelect.value;
+    const origins = getRequiredOriginsForProvider(nextProvider, store.state.settings);
+    requestOriginsIfNeeded(origins).then(async () => {
+      store.state.settings.provider = nextProvider;
+      try {
+        const next = await patchSettings({ provider: nextProvider }, api);
+        if (next) store.state.settings = mergeSettings(next);
+      } catch {}
+      const needsKey =
+        (store.state.settings.provider === "gemini" && !store.state.settings.geminiKey) ||
+        (store.state.settings.provider === "groq" && !store.state.settings.groqKey);
+      if (needsKey) {
+        api.runtime.openOptionsPage();
+        window.close();
+      }
+    });
+  });
+
+  if (els.targetLangSelect) {
+    els.targetLangSelect.addEventListener("change", async () => {
+      const nextLang = els.targetLangSelect.value;
+      store.state.settings.targetLang = nextLang;
+      try {
+        const next = await patchSettings({ targetLang: nextLang }, api);
+        if (next) store.state.settings = mergeSettings(next);
+      } catch {}
+    });
+  }
+
+  els.btnGear.addEventListener("click", () => {
+    api.runtime.openOptionsPage();
+    if (!isFloatingMode) window.close();
+  });
+
+  els.btnRetranslate.addEventListener("click", () => sendToTab({ type: MSG.RETRANSLATE }));
+
+  onStorageChanged((changes) => {
+    if (changes.ltSettings?.newValue) {
+      const prevUiLang = store.state.settings.uiLang;
+      store.state.settings = mergeSettings(changes.ltSettings.newValue);
+      if (store.state.settings.uiLang !== prevUiLang) {
+        applyDtI18n(store.state.settings.uiLang || "vi");
+        panels.glowPicker.sync();
+        renderToggleButtons();
+        renderTracks();
+      }
+      if (els.translatorSelect) els.translatorSelect.value = store.state.settings.provider;
+      if (els.targetLangSelect) els.targetLangSelect.value = store.state.settings.targetLang || "vi";
+    }
+    if (changes.ltAppearance?.newValue) {
+      store.state.appearance = mergeAppearance(changes.ltAppearance.newValue);
+      panels.fillAppearanceInputs();
+    }
+  }, api);
+
+  api.runtime.onMessage.addListener((msg, sender) => {
+    if (!msg || typeof msg !== "object") return;
+    if (!store.isMessageFromActiveTab(sender)) return;
+    const ps = store.state.pageState;
+
+    if (msg.type === MSG.LT_ENABLED_STATE) {
+      ps.enabled = !!msg.enabled;
+      renderToggleButtons();
+    } else if (msg.type === MSG.LT_ASR_STATE) {
+      ps.aiAsrActive = msg.active;
+      renderToggleButtons();
+    } else if (msg.type === MSG.LT_POPUP_ACTIVE) {
+      subListView.highlightActive(msg.activeIndex);
+    } else if (msg.type === MSG.LT_POPUP_LOOP) {
+      ps.loopCurrent = !!msg.loopCurrent;
+      renderToggleButtons();
+    } else if (msg.type === MSG.LT_POPUP_PATCH_INDICES) {
+      subListView.patchIndices(msg.indices || [], msg.translations || [], msg.phonetics || []);
+    } else if (msg.type === MSG.LT_POPUP_SYNC) {
+      ps.subtitles = msg.subtitles || [];
+      ps.activeIndex = msg.activeIndex ?? -1;
+      subListView.render(true);
+    } else if (msg.type === MSG.LT_POPUP_STATUS) {
+      showStatus(msg.statusMsg, msg.statusIsError);
+    } else if (msg.type === MSG.LT_POPUP_FULL_REFRESH) {
+      ps.tracks = msg.tracks || [];
+      ps.currentTrackIndex = msg.currentTrackIndex || 0;
+      ps.subtitles = msg.subtitles || [];
+      ps.activeIndex = -1;
+      renderTracks();
+      subListView.render(true);
+    }
+  });
+
+  async function resolveAndConnectTab(preferredTabId = null) {
+    let targetTab = null;
+    if (preferredTabId) {
+      try {
+        targetTab = await api.tabs.get(preferredTabId);
+      } catch {
+        targetTab = null;
+      }
+    }
+    if (!targetTab && !isFloatingMode) {
+      const tabs = await api.tabs.query({ active: true, currentWindow: true });
+      targetTab = tabs[0] || null;
+    }
+    if (!targetTab) {
+      try {
+        const videoTabs = await api.tabs.query({ url: ["*://*.youtube.com/*", "*://*.bilibili.com/*"] });
+        targetTab = videoTabs.find((tb) => tb.active) || videoTabs[0] || null;
+      } catch {}
+    }
+
+    store.state.activeTabId = targetTab?.id || null;
+    const tabUrl = targetTab?.url || "";
+    if (tabUrl.includes("youtube.com")) store.state.currentSite = "youtube";
+    else if (tabUrl.includes("bilibili.com")) store.state.currentSite = "bilibili";
+    else store.state.currentSite = "other";
+
+    const remote = await sendToTab({ type: MSG.GET_STATE });
+    if (remote) {
+      store.state.pageState = remote;
+      if (remote.site) store.state.currentSite = remote.site;
+      if (els.lrcQuery && remote.videoTitle) els.lrcQuery.value = remote.videoTitle;
+      panels.updateOffsetDisplay(remote.lrcOffsetMs || 0);
+      showStatus(remote.statusMsg, remote.statusIsError);
+    } else {
+      store.state.pageState.isWatchPage = false;
+      store.state.pageState.subtitles = [];
+      store.state.pageState.tracks = [];
+      store.state.pageState.activeIndex = -1;
+    }
+
+    renderToggleButtons();
+    renderTracks();
+    subListView.render(true);
+  }
+
+  if (isFloatingMode && api.tabs?.onActivated) {
+    api.tabs.onActivated.addListener(async ({ tabId }) => {
+      if (!tabId) return;
+      try {
+        const tb = await api.tabs.get(tabId);
+        const u = tb?.url || "";
+        if (u.includes("youtube.com") || u.includes("bilibili.com")) {
+          resolveAndConnectTab(tabId);
+        }
+      } catch {}
+    });
+  }
+
+  (async function init() {
+    const stored = await getStorageKeys(["ltSettings", "ltAppearance"], api);
+    store.state.settings = mergeSettings(stored?.ltSettings);
+    store.state.appearance = mergeAppearance(stored?.ltAppearance);
+    if (stored?.ltAppearance && !stored.ltAppearance.glowV2Migrated) {
+      migrateGlowV2(api).catch(() => {});
+    }
+
+    applyDtI18n(store.state.settings.uiLang || "vi");
+    els.translatorSelect.value = store.state.settings.provider;
+    if (els.targetLangSelect) els.targetLangSelect.value = store.state.settings.targetLang || "vi";
+    panels.fillAppearanceInputs();
+
+    await resolveAndConnectTab(store.state.activeTabId);
+  })();
+})();
