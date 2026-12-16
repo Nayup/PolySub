@@ -70,8 +70,8 @@ function createBgHarness({ storedSettings = {}, fetchImpl }) {
   sandbox.self = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  const bgCode = fs.readFileSync(path.join(ROOT, "background.js"), "utf8");
-  vm.runInContext(bgCode, ctx, { filename: "background.js" });
+  const bgCode = fs.readFileSync(path.join(ROOT, "dist", "background.js"), "utf8");
+  vm.runInContext(bgCode, ctx, { filename: "dist/background.js" });
 
   function dispatch(request, sender = { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }) {
     return new Promise((resolve) => {

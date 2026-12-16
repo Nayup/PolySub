@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const parsers = require("../shared/parsers.js");
+const parsers = require("../src/core/parsers/index.js");
 
 test("tokenizeSubtitleText uses Intl.Segmenter for multi-character CJK words", () => {
   const zhTokens = parsers.tokenizeSubtitleText("我喜欢去图书馆看书", "zh-CN").filter((t) => !t.isSpace);
