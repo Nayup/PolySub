@@ -83,52 +83,72 @@
     <div class="lt-panel-title" data-i18n="ap_panel_title">✦ Tùy chỉnh giao diện phụ đề</div>
 
     <div class="lt-field">
-      <label data-i18n="ap_display_mode">Chế độ hiển thị:</label>
-      <select id="app-display-mode">
-        <option value="both" data-i18n="ap_mode_both">Song ngữ (Gốc + Bản dịch)</option>
-        <option value="orig" data-i18n="ap_mode_orig">Chỉ hiển thị ngoại ngữ</option>
-        <option value="trans" data-i18n="ap_mode_trans">Chỉ hiển thị bản dịch</option>
+      <label data-i18n="ap_layers_lbl">Các dòng hiển thị</label>
+      <div class="lt-layer-row">
+        <label class="lt-layer-pill"><input type="checkbox" id="app-show-orig" checked /><span data-i18n="ap_layer_orig">Sub gốc</span></label>
+        <label class="lt-layer-pill"><input type="checkbox" id="app-show-phonetic" /><span data-i18n="ap_layer_phonetic">Phiên âm</span></label>
+        <label class="lt-layer-pill"><input type="checkbox" id="app-show-trans" checked /><span data-i18n="ap_layer_trans">Bản dịch</span></label>
+      </div>
+    </div>
+
+    <div class="lt-field">
+      <label data-i18n="ap_ipa_accent">Giọng IPA (EN):</label>
+      <select id="app-ipa-accent">
+        <option value="auto" data-i18n="ap_accent_auto">Tự động (theo video)</option>
+        <option value="en-US" data-i18n="ap_accent_us">Anh - Mỹ (General American)</option>
+        <option value="en-GB" data-i18n="ap_accent_gb">Anh - Anh (British RP)</option>
       </select>
     </div>
 
     <div class="lt-range-row">
       <div class="lt-field">
         <label><span data-i18n="ap_orig_size">Cỡ chữ gốc:</span> <span id="val-orig-size">22px</span></label>
-        <input type="range" id="app-orig-size" min="14" max="36" step="1" value="22" />
+        <input type="range" id="app-orig-size" min="14" max="72" step="1" value="22" />
       </div>
       <div class="lt-field">
+        <label><span data-i18n="ap_phonetic_size">Cỡ phiên âm:</span> <span id="val-phonetic-size">15px</span></label>
+        <input type="range" id="app-phonetic-size" min="10" max="60" step="1" value="15" />
+      </div>
+    </div>
+
+    <div class="lt-range-row">
+      <div class="lt-field">
         <label><span data-i18n="ap_trans_size">Cỡ chữ dịch:</span> <span id="val-trans-size">16px</span></label>
-        <input type="range" id="app-trans-size" min="12" max="28" step="1" value="16" />
+        <input type="range" id="app-trans-size" min="12" max="64" step="1" value="16" />
+      </div>
+      <div class="lt-field">
+        <label><span data-i18n="ap_bg_opacity">Độ mờ nền:</span> <span id="val-bg-opacity">82%</span></label>
+        <input type="range" id="app-bg-opacity" min="0" max="95" step="5" value="82" />
       </div>
     </div>
 
     <div class="lt-color-row">
       <div class="lt-field lt-color-field">
-        <label data-i18n="ap_orig_color">Màu chữ gốc:</label>
+        <label data-i18n="ap_orig_color">Gốc:</label>
         <input type="color" id="app-orig-color" value="#eef3fb" />
       </div>
       <div class="lt-field lt-color-field">
-        <label data-i18n="ap_trans_color">Màu chữ dịch:</label>
+        <label data-i18n="ap_phonetic_color">Phiên âm:</label>
+        <input type="color" id="app-phonetic-color" value="#9de8d4" />
+      </div>
+      <div class="lt-field lt-color-field">
+        <label data-i18n="ap_trans_color">Dịch:</label>
         <input type="color" id="app-trans-color" value="#ecd08b" />
       </div>
     </div>
 
     <div class="lt-range-row">
       <div class="lt-field">
-        <label><span data-i18n="ap_bg_opacity">Độ mờ nền:</span> <span id="val-bg-opacity">82%</span></label>
-        <input type="range" id="app-bg-opacity" min="0" max="95" step="5" value="82" />
-      </div>
-      <div class="lt-field">
         <label><span data-i18n="ap_bottom">Vị trí từ đáy:</span> <span id="val-bottom">58px</span></label>
         <input type="range" id="app-bottom" min="10" max="200" step="4" value="58" />
       </div>
-    </div>
-
-    <div class="lt-range-row">
       <div class="lt-field">
         <label><span data-i18n="ap_max_width">Độ rộng tối đa:</span> <span id="val-max-width">92%</span></label>
         <input type="range" id="app-max-width" min="40" max="98" step="2" value="92" />
       </div>
+    </div>
+
+    <div class="lt-range-row">
       <div class="lt-field">
         <label><span data-i18n="ap_glow_speed">Tốc độ sáng:</span> <span id="val-glow-speed">1.0x</span></label>
         <input type="range" id="app-glow-speed" min="0.5" max="3.0" step="0.1" value="1.0" />

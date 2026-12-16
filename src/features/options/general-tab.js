@@ -8,7 +8,6 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
   const optMergeShort = document.getElementById("opt-merge-short");
   const optSlidingWindow = document.getElementById("opt-sliding-window");
   const optFallbackProvider = document.getElementById("opt-fallback-provider");
-  const optShowPhonetic = document.getElementById("opt-show-phonetic");
   const optSponsorBlock = document.getElementById("opt-sponsorblock");
   const optEnableShortcuts = document.getElementById("opt-enable-shortcuts");
   const scKeyPrev = document.getElementById("sc-key-prev");
@@ -51,7 +50,6 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     optMergeShort.value = String(s.mergeShortSubs);
     if (optSlidingWindow) optSlidingWindow.value = String(s.slidingWindowTranslate);
     if (optFallbackProvider) optFallbackProvider.value = s.fallbackProvider || "auto";
-    if (optShowPhonetic) optShowPhonetic.value = String(!!s.showPhonetic);
     if (optSponsorBlock) optSponsorBlock.value = String(!!s.enableSponsorBlock);
     if (optEnableShortcuts) optEnableShortcuts.value = String(s.enableShortcuts !== false);
     if (scKeyPrev) scKeyPrev.value = (s.shortcuts?.prev || "a").toUpperCase();
@@ -80,7 +78,6 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
         mergeShortSubs: optMergeShort.value === "true",
         slidingWindowTranslate: optSlidingWindow.value === "true",
         fallbackProvider: nextFb,
-        showPhonetic: optShowPhonetic.value === "true",
         enableSponsorBlock: nextSb,
         enableShortcuts: optEnableShortcuts.value === "true",
         shortcuts: {
@@ -111,7 +108,6 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     optMergeShort,
     optSlidingWindow,
     optFallbackProvider,
-    optShowPhonetic,
     optSponsorBlock,
     optEnableShortcuts,
     optAutoPause,

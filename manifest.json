@@ -12,7 +12,8 @@
     "*://*.bilibili.com/*",
     "*://*.hdslb.com/*",
     "https://translate.googleapis.com/*",
-    "https://clients5.google.com/*"
+    "https://clients5.google.com/*",
+    "https://dict.youdao.com/*"
   ],
   "optional_host_permissions": [
     "https://www.bing.com/*",

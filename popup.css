@@ -215,11 +215,17 @@ select:focus, .lt-panel input:focus, .lt-sub-search-bar input:focus { border-col
 .lt-field label { display: block; color: #b7c3db; margin-bottom: 3px; font-size: 11.5px; }
 .lt-field label span { color: #67e8c4; font-weight: 600; }
 
-.lt-range-row, .lt-color-row, .lt-btn-row { display: flex; gap: 8px; }
+.lt-range-row, .lt-color-row, .lt-btn-row { display: flex; gap: 6px; }
+.lt-layer-row { display: flex; gap: 6px; }
+.lt-layer-pill { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; margin: 0 !important; padding: 5px 6px; background: #101729; border: 1px solid rgba(216, 180, 103, 0.28); border-radius: 6px; color: #b7c3db; font-size: 11.5px; cursor: pointer; user-select: none; transition: all 0.15s; }
+.lt-layer-pill:hover { border-color: rgba(103, 232, 196, 0.6); color: #fff; }
+.lt-layer-pill:has(input:checked) { background: rgba(103, 232, 196, 0.16); border-color: #67e8c4; color: #eef3fb; font-weight: 600; }
+.lt-layer-pill input[type="checkbox"] { width: 13px; height: 13px; margin: 0; accent-color: #67e8c4; cursor: pointer; }
+.lt-layer-pill span { color: inherit !important; font-weight: inherit !important; }
 .lt-panel input[type="range"] { width: 100%; accent-color: #67e8c4; cursor: pointer; }
-.lt-color-field { display: flex; align-items: center; justify-content: space-between; background: #101729; padding: 5px 8px; border-radius: 6px; border: 1px solid rgba(216, 180, 103, 0.25); }
-.lt-color-field label { margin: 0; }
-.lt-color-field input[type="color"] { width: 32px; height: 22px; border: none; background: none; cursor: pointer; padding: 0; }
+.lt-color-field { display: flex; align-items: center; justify-content: space-between; gap: 4px; background: #101729; padding: 4px 6px; border-radius: 6px; border: 1px solid rgba(216, 180, 103, 0.25); }
+.lt-color-field label { margin: 0; font-size: 11px; white-space: nowrap; }
+.lt-color-field input[type="color"] { width: 26px; height: 20px; border: none; background: none; cursor: pointer; padding: 0; }
 
 .lt-save-btn {
   width: 100%;

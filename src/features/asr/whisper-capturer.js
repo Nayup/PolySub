@@ -141,12 +141,15 @@ export function createWhisperCapturer({
                 phonetic: ""
               }));
               let trRes = null;
+              const wantPhonetic = store.isPhoneticEnabled();
               try {
                 trRes = await sendBgMessage({
                   type: MSG.TRANSLATE_BATCH,
                   texts: newItems.map((x) => x.text),
                   sourceLang: store.track.currentLang,
-                  targetLang: store.config.settings.targetLang || "vi"
+                  targetLang: store.config.settings.targetLang || "vi",
+                  needPhonetic: wantPhonetic,
+                  ipaAccent: store.config.appearance.ipaAccent || "auto"
                 });
               } catch {}
               if (!store.asr.aiAsrActive || store.asr.asrRunId !== myRunId) return;
@@ -154,6 +157,7 @@ export function createWhisperCapturer({
                 newItems.forEach((item, idx) => {
                   item.trans = trRes.translations[idx] || "";
                   item.phonetic = trRes.phonetics?.[idx] || "";
+                  if (wantPhonetic) item.phoneticChecked = true;
                 });
               }
               store.track.subtitles.push(...newItems);

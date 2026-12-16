@@ -66,3 +66,41 @@ test("Characterization navigation: computeJumpTargetIndex edge cases", () => {
   assert.equal(parsers.computeJumpTargetIndex(subs, -1, 12000, -1), 2);
   assert.equal(parsers.computeJumpTargetIndex(subs, -1, 12000, 1), 2);
 });
+
+test("Lyric Glow Sync: merged human-captioned cues preserve segment boundary timestamps & mapRealWordStartsToTokens aligns mismatched token counts", () => {
+  // 1. Two human-captioned cues (no tOffsetMs) merged across a 400ms pause must keep Cue 2 anchored at 3400ms
+  const fixture = {
+    events: [
+      { tStartMs: 1000, dDurationMs: 2000, segs: [{ utf8: "I was a government major," }] },
+      { tStartMs: 3400, dDurationMs: 2200, segs: [{ utf8: "which means I wrote papers." }] }
+    ]
+  };
+  const subs = parsers.parseJson3Events(fixture, true);
+  assert.equal(subs.length, 1);
+  assert.ok(Array.isArray(subs[0].words) && subs[0].words.length === 10);
+  // First word of cue 1 starts at 1000ms; first word of cue 2 ("which", index 5) starts right at 3400ms
+  assert.equal(subs[0].words[0].startMs, 1000);
+  assert.equal(subs[0].words[5].text, "which");
+  assert.equal(subs[0].words[5].startMs, 3400);
+
+  // 2. mapRealWordStartsToTokens preserves YouTube ASR word timing even when token counts differ (e.g. split contraction)
+  const subWords = [
+    { text: "I", startMs: 1000 },
+    { text: "don", startMs: 1200 },
+    { text: "'t", startMs: 1350 },
+    { text: "know", startMs: 1600 },
+    { text: "why.", startMs: 2000 }
+  ];
+  const tokens = [
+    { text: "I" },
+    { text: "don't" },
+    { text: "know" },
+    { text: "why." }
+  ];
+  const mapped = parsers.mapRealWordStartsToTokens(subWords, tokens);
+  assert.ok(Array.isArray(mapped) && mapped.length === 4);
+  assert.equal(mapped[0], 1000);
+  assert.ok(mapped[1] >= 1200 && mapped[1] <= 1350);
+  assert.equal(mapped[2], 1600);
+  assert.equal(mapped[3], 2000);
+});

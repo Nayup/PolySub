@@ -96,11 +96,10 @@ export function parseJson3Events(json3Data, mergeShortSubs = true) {
           prevWordsCount < 14 &&
           (currWords <= 3 || currStartsLower || prevEndsCommaOrLink)
         ) {
-          if (prev.words || item.words) {
-            const pWords = prev.words || buildEstimatedWords(prev.text, prev.startMs, prev.endMs);
-            const cWords = item.words || buildEstimatedWords(item.text, item.startMs, item.endMs);
-            prev.words = [...pWords, ...cWords];
-          }
+          // Always preserve cue boundary word timestamps when merging two cues so Lyric Glow stays synced across pauses
+          const pWords = prev.words || buildEstimatedWords(prev.text, prev.startMs, prev.endMs);
+          const cWords = item.words || buildEstimatedWords(item.text, item.startMs, item.endMs);
+          prev.words = [...pWords, ...cWords];
           prev.text = `${prev.text} ${item.text}`.replace(/\s+/g, " ").trim();
           prev.endMs = Math.max(prev.endMs, item.endMs);
           continue;

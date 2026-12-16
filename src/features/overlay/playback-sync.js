@@ -151,7 +151,7 @@ export function createPlaybackSync({
           nextSub &&
           currentMs >= prevSub.endMs &&
           nextSub.startMs > currentMs &&
-          nextSub.startMs - currentMs <= 260
+          nextSub.startMs - currentMs <= 550
         ) {
           onUpdateWordGlow(currentMs);
           return;
@@ -213,9 +213,24 @@ export function createPlaybackSync({
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
     });
     v.addEventListener("seeked", onVideoSeeked);
-    v.addEventListener("timeupdate", checkSubtitleTick);
+    v.addEventListener("timeupdate", () => {
+      if (syncRafId !== null && !document.hidden) return;
+      checkSubtitleTick();
+    });
 
-    if (!v.paused) startSyncTimer();
+    if (!v.paused && !document.hidden) startSyncTimer();
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      const v = store.playback.videoEl;
+      if (document.hidden) {
+        stopSyncTimer();
+      } else if (v && store.config.enabled && store.track.subtitles.length > 0) {
+        checkSubtitleTick();
+        if (!v.paused && !v.ended) startSyncTimer();
+      }
+    });
   }
 
   function seekToSubtitleIndex(targetIdx, direction = 1) {

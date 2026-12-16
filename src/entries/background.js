@@ -10,7 +10,10 @@ import {
 } from "../platform/sender-auth.js";
 import { createStorageCoordinator } from "../platform/storage-coordinator.js";
 import { safeFetchJson } from "../providers/http.js";
+import { fetchGoogleTtsAudio, normalizeGoogleTtsLang } from "../providers/translation/google.js";
+import { clearExampleCache } from "../providers/translation/examples.js";
 import { createTranslationProviderRegistry } from "../providers/translation/registry.js";
+import { createPhoneticProviderRegistry } from "../providers/phonetic/registry.js";
 import { createLyricsService } from "../providers/lyrics/registry.js";
 import { callWhisperASR } from "../providers/asr/whisper-client.js";
 import { createTranslationService } from "../features/translation/translation-service.js";
@@ -19,8 +22,20 @@ const api = getApi();
 const cacheStore = createCacheStore();
 const storageCoordinator = createStorageCoordinator(api);
 const providerRegistry = createTranslationProviderRegistry(api);
-const translationService = createTranslationService({ cacheStore, providerRegistry, api });
+const phoneticRegistry = createPhoneticProviderRegistry(api);
+const translationService = createTranslationService({ cacheStore, providerRegistry, phoneticRegistry, api });
 const lyricsService = createLyricsService({ cacheStore });
+const ttsCache = new Map();
+const TTS_CACHE_MAX = 40;
+
+function setTtsCache(key, value) {
+  if (ttsCache.has(key)) ttsCache.delete(key);
+  ttsCache.set(key, value);
+  if (ttsCache.size > TTS_CACHE_MAX) {
+    const oldest = ttsCache.keys().next().value;
+    if (oldest !== undefined) ttsCache.delete(oldest);
+  }
+}
 
 async function getStoredSettings() {
   try {
@@ -28,6 +43,15 @@ async function getStoredSettings() {
     return mergeSettings(res?.ltSettings);
   } catch {
     return mergeSettings(null);
+  }
+}
+
+async function getStoredAppearanceRaw() {
+  try {
+    const res = await api.storage.local.get("ltAppearance");
+    return res?.ltAppearance && typeof res.ltAppearance === "object" ? res.ltAppearance : null;
+  } catch {
+    return null;
   }
 }
 
@@ -67,10 +91,34 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === MSG.TRANSLATE_WORD) {
     (async () => {
       try {
-        const settings = await getStoredSettings();
+        const [settings, rawAppearance] = await Promise.all([getStoredSettings(), getStoredAppearanceRaw()]);
         const tl = request.targetLang || settings.targetLang || "vi";
         const sl = request.sourceLang || "auto";
-        const out = await translationService.lookupWord(request.text, sl, tl, settings, request.contextSentence);
+        const ipaAccent = request.ipaAccent || rawAppearance?.ipaAccent || "auto";
+        const out = await translationService.lookupWord(request.text, sl, tl, settings, request.contextSentence, { ipaAccent });
+        sendResponse({ success: true, ...out });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (request.type === MSG.FETCH_TTS_AUDIO) {
+    (async () => {
+      try {
+        const cleanText = String(request.text || "").replace(/\s+/g, " ").trim().slice(0, 200);
+        if (!cleanText) throw new Error("Empty TTS text");
+        const normLang = normalizeGoogleTtsLang(request.lang);
+        const cacheKey = `${normLang}::${cleanText}`;
+        if (ttsCache.has(cacheKey)) {
+          const cached = ttsCache.get(cacheKey);
+          setTtsCache(cacheKey, cached);
+          sendResponse({ success: true, ...cached });
+          return;
+        }
+        const out = await fetchGoogleTtsAudio(cleanText, normLang);
+        setTtsCache(cacheKey, out);
         sendResponse({ success: true, ...out });
       } catch (err) {
         sendResponse({ success: false, error: err.message });
@@ -82,14 +130,21 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === MSG.TRANSLATE_BATCH) {
     (async () => {
       try {
-        const settings = await getStoredSettings();
+        const [settings, rawAppearance] = await Promise.all([getStoredSettings(), getStoredAppearanceRaw()]);
         const tl = request.targetLang || settings.targetLang || "vi";
+        const appearancePhonetic =
+          rawAppearance && typeof rawAppearance.showPhonetic === "boolean"
+            ? rawAppearance.showPhonetic
+            : !!settings.showPhonetic;
+        const needPhonetic =
+          request.needPhonetic !== undefined ? !!request.needPhonetic : appearancePhonetic;
+        const ipaAccent = request.ipaAccent || rawAppearance?.ipaAccent || "auto";
         const out = await translationService.runBatchTranslate(
           Array.isArray(request.texts) ? request.texts : [],
           request.sourceLang || "auto",
           tl,
           settings,
-          { forceRefresh: !!request.forceRefresh }
+          { forceRefresh: !!request.forceRefresh, needPhonetic, ipaAccent }
         );
         sendResponse({ success: true, ...out });
       } catch (err) {
@@ -166,6 +221,9 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         if (!isExtensionPageSender(sender, api)) throw new Error("Unauthorized");
+        ttsCache.clear();
+        clearExampleCache();
+        phoneticRegistry.clearCache();
         await cacheStore.clearAllCaches();
         sendResponse({ success: true });
       } catch (err) {

@@ -77,11 +77,9 @@
 }
 .dt-fx-surface.lt-fx-pill .lt-word.lt-now {
   color: #ffffff;
-  background: rgba(var(--lt-glow-rgb, 126, 247, 214), 0.32);
-  box-shadow: 0 0 0 1px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.88), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.62), 0 0 26px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.32);
-  border-radius: 6px;
-  padding: 1px 6px;
-  margin: 0 -4px;
+  background: rgba(var(--lt-glow-rgb, 126, 247, 214), 0.34);
+  box-shadow: 0 0 0 2px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.34), 0 0 0 3px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.82), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.62), 0 0 26px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.32);
+  border-radius: 5px;
   text-shadow: 0 0 8px rgba(255, 255, 255, 0.75), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.75), 0 1px 4px rgba(0, 0, 0, 0.88);
 }
 
@@ -425,7 +423,6 @@
 .dt-fx-surface.lt-anim-fade .lt-word {
   animation: ltLineWordFade 0.36s ease-out backwards;
 }
-.dt-fx-surface.lt-anim-fade .lt-overlay-phonetic,
 .dt-fx-surface.lt-anim-fade .lt-overlay-trans,
 .dt-fx-surface.lt-anim-fade .pv-trans {
   position: relative;
@@ -435,7 +432,6 @@
   display: inline-block;
   animation: ltLineCascadeWord 0.28s cubic-bezier(0.22, 1, 0.36, 1) calc(min(var(--lt-i, 0), 16) * 0.032s) backwards;
 }
-.dt-fx-surface.lt-anim-cascade .lt-overlay-phonetic,
 .dt-fx-surface.lt-anim-cascade .lt-overlay-trans,
 .dt-fx-surface.lt-anim-cascade .pv-trans {
   position: relative;
@@ -448,7 +444,6 @@
 .dt-fx-surface.lt-anim-expand .lt-word {
   animation: ltLineWordFade 0.36s ease-out backwards;
 }
-.dt-fx-surface.lt-anim-expand .lt-overlay-phonetic,
 .dt-fx-surface.lt-anim-expand .lt-overlay-trans,
 .dt-fx-surface.lt-anim-expand .pv-trans {
   position: relative;

@@ -168,17 +168,6 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_phonetic">Hiển thị phiên âm CJK (Pinyin / Romaji)</div>
-            <div class="setting-desc" data-i18n="set_phonetic_desc">Hiển thị thêm dòng phiên âm cho phụ đề tiếng Trung, Nhật, Hàn</div>
-          </div>
-          <select id="opt-show-phonetic" class="ctrl-select">
-            <option value="false" data-i18n="btn_off">Tắt</option>
-            <option value="true" data-i18n="btn_on">Bật</option>
-          </select>
-        </div>
-
-        <div class="setting-row">
-          <div>
             <div class="setting-name" data-i18n="set_sponsorblock">Tự bù lệch đoạn intro MV (SponsorBlock)</div>
             <div class="setting-desc" data-i18n="set_sponsorblock_desc">Thử nghiệm: tự cộng offset intro khi tải lời bài hát trên YouTube</div>
           </div>
@@ -250,6 +239,7 @@
         <div class="preview-badge" data-i18n="ap_preview_badge">Xem trước trực tiếp (Starlight)</div>
         <div id="preview-overlay" class="preview-overlay">
           <div id="pv-orig" class="pv-orig">Learning a new language opens up a whole new world of culture, stories, and connections.</div>
+          <div id="pv-phonetic" class="pv-phonetic" style="display: none;">Xuéxí yīmén xīn yǔyán néng dǎkāi quánxīn de wénhuà yǔ gùshì shìjiè.</div>
           <div id="pv-trans" class="pv-trans">Học một ngôn ngữ mới sẽ mở ra cả một thế giới mới đầy văn hóa, câu chuyện và kết nối.</div>
         </div>
       </div>
@@ -257,13 +247,25 @@
       <div class="settings-list">
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="ap_display_mode">Chế độ hiển thị</div>
-            <div class="setting-desc" data-i18n="ap_mode_both">Song ngữ (Gốc + Bản dịch)</div>
+            <div class="setting-name" data-i18n="ap_layers_lbl">Các dòng hiển thị</div>
+            <div class="setting-desc" data-i18n="ap_layers_desc">Chọn tự do sự kết hợp giữa phụ đề gốc, phiên âm (Pinyin / Romaji / Romanization) và bản dịch</div>
           </div>
-          <select id="ap-mode" class="ctrl-select">
-            <option value="both" data-i18n="ap_mode_both">Song ngữ (Gốc + Bản dịch)</option>
-            <option value="orig" data-i18n="ap_mode_orig">Chỉ hiển thị ngoại ngữ</option>
-            <option value="trans" data-i18n="ap_mode_trans">Chỉ hiển thị bản dịch</option>
+          <div class="layer-toggle-group">
+            <label class="layer-pill"><input type="checkbox" id="ap-show-orig" checked /><span data-i18n="ap_layer_orig">Sub gốc</span></label>
+            <label class="layer-pill"><input type="checkbox" id="ap-show-phonetic" /><span data-i18n="ap_layer_phonetic">Phiên âm</span></label>
+            <label class="layer-pill"><input type="checkbox" id="ap-show-trans" checked /><span data-i18n="ap_layer_trans">Bản dịch</span></label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name" data-i18n="ap_ipa_accent_lbl">Giọng phiên âm IPA (Tiếng Anh)</div>
+            <div class="setting-desc" data-i18n="ap_ipa_accent_desc">Tự nhận diện theo phụ đề video hoặc chọn cố định giọng Anh-Mỹ / Anh-Anh</div>
+          </div>
+          <select id="ap-ipa-accent" class="ctrl-select">
+            <option value="auto" data-i18n="ap_accent_auto">Tự động (theo video)</option>
+            <option value="en-US" data-i18n="ap_accent_us">Anh - Mỹ (General American)</option>
+            <option value="en-GB" data-i18n="ap_accent_gb">Anh - Anh (British RP)</option>
           </select>
         </div>
 
@@ -272,7 +274,15 @@
             <div class="setting-name"><span data-i18n="ap_orig_size_lbl">Cỡ chữ ngoại ngữ</span> (<span id="ap-orig-size-val">22px</span>)</div>
             <div class="setting-desc" data-i18n="ap_orig_size_desc">Kích thước dòng phụ đề gốc phía trên</div>
           </div>
-          <input type="range" id="ap-orig-size" min="14" max="36" step="1" class="ctrl-range" />
+          <input type="range" id="ap-orig-size" min="14" max="72" step="1" class="ctrl-range" />
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-name"><span data-i18n="ap_phonetic_size_lbl">Cỡ chữ phiên âm</span> (<span id="ap-phonetic-size-val">15px</span>)</div>
+            <div class="setting-desc" data-i18n="ap_phonetic_size_desc">Kích thước dòng phiên âm (Pinyin / Romaji / Romanization) ở giữa</div>
+          </div>
+          <input type="range" id="ap-phonetic-size" min="10" max="60" step="1" class="ctrl-range" />
         </div>
 
         <div class="setting-row">
@@ -280,16 +290,17 @@
             <div class="setting-name"><span data-i18n="ap_trans_size_lbl">Cỡ chữ bản dịch</span> (<span id="ap-trans-size-val">16px</span>)</div>
             <div class="setting-desc" data-i18n="ap_trans_size_desc">Kích thước dòng phụ đề dịch phía dưới</div>
           </div>
-          <input type="range" id="ap-trans-size" min="12" max="28" step="1" class="ctrl-range" />
+          <input type="range" id="ap-trans-size" min="12" max="64" step="1" class="ctrl-range" />
         </div>
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="ap_colors_lbl">Màu chữ gốc &amp; Màu chữ bản dịch</div>
+            <div class="setting-name" data-i18n="ap_colors_lbl">Màu chữ gốc, Phiên âm &amp; Bản dịch</div>
             <div class="setting-desc" data-i18n="ap_colors_desc">Tùy chọn màu chữ dễ đọc theo sở thích</div>
           </div>
           <div class="color-pair">
             <label><span data-i18n="ap_color_orig_short">Gốc</span> <input type="color" id="ap-orig-color" /></label>
+            <label><span data-i18n="ap_color_phonetic_short">Phiên âm</span> <input type="color" id="ap-phonetic-color" /></label>
             <label><span data-i18n="ap_color_trans_short">Dịch</span> <input type="color" id="ap-trans-color" /></label>
           </div>
         </div>

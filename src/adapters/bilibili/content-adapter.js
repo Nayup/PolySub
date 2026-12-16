@@ -1,4 +1,5 @@
 import { MSG, WINDOW_MSG } from "../../core/messages.js";
+import { needsPhoneticRomanization } from "../../core/language.js";
 import { parseBiliSubtitleJson } from "../../core/parsers/bilibili.js";
 import { isAllowedBiliSubUrl } from "../../core/translator-utils.js";
 import { isBiliWatchLocation, postToPage } from "../base.js";
@@ -76,7 +77,14 @@ export function createBilibiliContentAdapter() {
       store.track.currentTrackIndex = 0;
     }
     const activeTrack = store.track.tracks[store.track.currentTrackIndex];
-    const resolvedLang = trackLang || activeTrack?.languageCode || "zh-CN";
+    let resolvedLang = trackLang || activeTrack?.languageCode || "auto";
+    // Detect actual subtitle script so English videos on Bilibili never get stuck under default "zh-CN"
+    const sampleLines = parsed.slice(0, 12).map((s) => s.text);
+    const hasAnyNonLatin = sampleLines.some((line) => needsPhoneticRomanization(line, "auto"));
+    const latinLines = sampleLines.filter((line) => /[A-Za-z]/.test(line)).length;
+    if (!hasAnyNonLatin && latinLines >= Math.max(1, Math.ceil(sampleLines.length * 0.5)) && resolvedLang.toLowerCase().startsWith("zh")) {
+      resolvedLang = "auto";
+    }
 
     store.setSubtitles(parsed, { lang: resolvedLang, isLrclib: false, offsetMs: 0 });
 
@@ -119,28 +127,40 @@ export function createBilibiliContentAdapter() {
     }
 
     ensureOverlayUI();
-    const cached = biliDomCache.get(text);
+    const needPhonetic = store.isPhoneticEnabled();
+    const ipaAccent = store.config.appearance.ipaAccent || "auto";
+    const cacheKey = `${needPhonetic ? `p1:${ipaAccent}` : "p0"}::${text}`;
+    const cached = biliDomCache.get(cacheKey);
     if (cached) {
-      renderOverlay({ startMs: 0, endMs: 4000, text, trans: cached, phonetic: "" });
+      renderOverlay({ startMs: 0, endMs: 4000, text, trans: cached.trans || "", phonetic: cached.phonetic || "" });
       return;
     }
     renderOverlay({ startMs: 0, endMs: 4000, text, trans: "", phonetic: "" });
 
+    const lineSourceLang =
+      !needsPhoneticRomanization(text, "auto") && /[A-Za-z]/.test(text) && (store.track.currentLang || "").toLowerCase().startsWith("zh")
+        ? "auto"
+        : store.track.currentLang || "auto";
+
     sendBgMessage({
       type: MSG.TRANSLATE_BATCH,
       texts: [text],
-      sourceLang: store.track.currentLang || "auto",
-      targetLang: store.config.settings.targetLang || "vi"
+      sourceLang: lineSourceLang,
+      targetLang: store.config.settings.targetLang || "vi",
+      needPhonetic,
+      ipaAccent
     })
       .then((res) => {
-        if (res?.success && res.translations?.[0]) {
+        const tr = res?.translations?.[0] || "";
+        const ph = res?.phonetics?.[0] || "";
+        if (res?.success && (tr || ph)) {
           if (biliDomCache.size >= 500) biliDomCache.delete(biliDomCache.keys().next().value);
-          biliDomCache.set(text, res.translations[0]);
+          biliDomCache.set(cacheKey, { trans: tr, phonetic: ph });
           if (lastBiliDomText === text) {
             updateOverlayTranslationOnly({
               text,
-              trans: res.translations[0],
-              phonetic: res.phonetics?.[0] || ""
+              trans: tr,
+              phonetic: ph
             });
           }
         }
@@ -243,6 +263,14 @@ export function createBilibiliContentAdapter() {
     handleBiliDomTextChange();
   }
 
+  function onPhoneticToggle() {
+    if (!runtimeCtx) return;
+    if (runtimeCtx.store.track.subtitles.length === 0) {
+      lastBiliDomText = "";
+      handleBiliDomTextChange();
+    }
+  }
+
   function onEmptySubtitlesRetranslate() {
     biliDomCache.clear();
     lastBiliDomText = "";
@@ -325,6 +353,7 @@ export function createBilibiliContentAdapter() {
     selectTrack,
     handlePageMessage,
     onEnabledWithoutSubtitles,
+    onPhoneticToggle,
     onEmptySubtitlesRetranslate,
     clearSiteCache,
     startLifecycle

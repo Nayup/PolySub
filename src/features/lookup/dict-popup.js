@@ -6,7 +6,8 @@ import { speakText } from "./speech.js";
 function appendHighlightedExample(parentEl, sentence, targetWord) {
   const s = String(sentence || "");
   const w = String(targetWord || "").trim();
-  if (!w || w.length < 2) {
+  const isSingleCjk = w.length === 1 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(w);
+  if (!w || (w.length < 2 && !isSingleCjk)) {
     parentEl.textContent = s;
     return;
   }
@@ -213,7 +214,7 @@ export function createDictPopup({
         speakBtn.textContent = "🔊";
         speakBtn.title = resolvedSpeakLang;
         speakBtn.addEventListener("click", () => {
-          speakText(cleanWord, resolvedSpeakLang);
+          speakText(cleanWord, resolvedSpeakLang, { sendBgMessage });
         });
 
         actionBtns.append(saveBtn, speakBtn, createCloseBtn());
@@ -277,7 +278,7 @@ export function createDictPopup({
             exSpeak.title = resolvedSpeakLang;
             exSpeak.addEventListener("click", (ev) => {
               ev.stopPropagation();
-              speakText(ex.orig, resolvedSpeakLang);
+              speakText(ex.orig, resolvedSpeakLang, { sendBgMessage });
             });
 
             row.append(orig, exSpeak);

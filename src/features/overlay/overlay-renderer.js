@@ -24,12 +24,36 @@ export function createOverlayRenderer({
   let playerToastEl = null;
   let toastTimer = null;
   let activeWordEls = [];
+  let activePhoneticWordEls = [];
   let lastGlowWordIdx = -2;
+  let lastPhoneticGlowWordIdx = -2;
   let activeUsesRealTiming = false;
+  let activeSubSpanMs = 2000;
   let suppressNextWordClick = false;
 
+  let suppressAnimTimer = null;
+
+  function suppressEntryAnimBriefly() {
+    if (!overlayEl) return;
+    overlayEl.classList.add("lt-no-anim");
+    if (suppressAnimTimer) clearTimeout(suppressAnimTimer);
+    suppressAnimTimer = setTimeout(() => {
+      suppressAnimTimer = null;
+      overlayEl?.classList.remove("lt-no-anim");
+    }, 120);
+  }
+
   document.addEventListener("visibilitychange", () => {
-    if (overlayEl) overlayEl.classList.toggle("lt-tab-hidden", !!document.hidden);
+    if (!overlayEl) return;
+    if (document.hidden) {
+      overlayEl.classList.add("lt-tab-hidden");
+    } else {
+      suppressEntryAnimBriefly();
+      overlayEl.classList.remove("lt-tab-hidden");
+      if (store.playback.videoEl && (activeWordEls.length > 0 || activePhoneticWordEls.length > 0)) {
+        updateWordGlow(store.playback.videoEl.currentTime * 1000);
+      }
+    }
   });
 
   function showToast(msg) {
@@ -53,8 +77,10 @@ export function createOverlayRenderer({
     const maxW = Math.max(40, Math.min(98, Number(a.maxWidth) || 92));
 
     overlayEl.style.setProperty("--lt-orig-size", (a.origSize || 22) + "px");
+    overlayEl.style.setProperty("--lt-phonetic-size", (a.phoneticSize || 15) + "px");
     overlayEl.style.setProperty("--lt-trans-size", (a.transSize || 16) + "px");
     overlayEl.style.setProperty("--lt-orig-color", a.origColor || "#eef3fb");
+    overlayEl.style.setProperty("--lt-phonetic-color", a.phoneticColor || "#9de8d4");
     overlayEl.style.setProperty("--lt-trans-color", a.transColor || "#ecd08b");
     overlayEl.style.setProperty("--lt-max-width", maxW + "%");
     overlayEl.style.maxWidth = maxW + "%";
@@ -84,6 +110,7 @@ export function createOverlayRenderer({
 
     if (!getGlowEffect(gm).usesRafMath) {
       clearWordTransforms(activeWordEls);
+      clearWordTransforms(activePhoneticWordEls);
     }
 
     const spd = Math.max(0.5, Math.min(3.0, parseFloat(a.glowSpeed) || 1.0));
@@ -202,25 +229,20 @@ export function createOverlayRenderer({
     }
   }
 
-  function updateWordGlow(currentMs) {
-    const gm = store.config.appearance.glowMode || "none";
-    if (gm === "none" || activeWordEls.length === 0) return;
-
-    const leadMs = activeUsesRealTiming && !store.track.isLrclibActive ? 90 : 45;
-    const targetMs = currentMs + leadMs;
+  function updateWordListGlow(wordEls, prevIdx, targetMs, gm, nowMs) {
+    if (wordEls.length === 0) return prevIdx;
     let activeWordIdx = -1;
-    for (let i = 0; i < activeWordEls.length; i++) {
-      if (targetMs >= activeWordEls[i].startMs) activeWordIdx = i;
+    for (let i = 0; i < wordEls.length; i++) {
+      if (targetMs >= wordEls[i].startMs) activeWordIdx = i;
       else break;
     }
 
-    if (activeWordIdx !== lastGlowWordIdx) {
-      lastGlowWordIdx = activeWordIdx;
-      applyWordStateClasses(activeWordEls, activeWordIdx, gm);
+    if (activeWordIdx !== prevIdx) {
+      applyWordStateClasses(wordEls, activeWordIdx, gm);
     }
 
     if (gm === "karaoke" && activeWordIdx >= 0) {
-      const cur = activeWordEls[activeWordIdx];
+      const cur = wordEls[activeWordIdx];
       const pct = computeKaraokeProgress(targetMs, cur.startMs, cur.endMs);
       cur.el.style.setProperty("--lt-p", `${pct.toFixed(1)}%`);
     }
@@ -228,50 +250,156 @@ export function createOverlayRenderer({
     if (getGlowEffect(gm).usesRafMath && !document.hidden) {
       let floatPos = activeWordIdx;
       if (activeWordIdx >= 0) {
-        const cur = activeWordEls[activeWordIdx];
+        const cur = wordEls[activeWordIdx];
         const dur = Math.max(120, (cur.endMs || cur.startMs + 350) - cur.startMs);
         floatPos = activeWordIdx + Math.max(0, Math.min(1, (targetMs - cur.startMs) / dur));
       }
       applyRafWaveTransforms(
-        activeWordEls,
+        wordEls,
         activeWordIdx,
         floatPos,
         gm,
         store.config.appearance.glowSpeed,
-        performance.now()
+        nowMs
       );
     }
+    return activeWordIdx;
+  }
+
+  function updateWordGlow(currentMs) {
+    const gm = store.config.appearance.glowMode || "none";
+    if (gm === "none" || (activeWordEls.length === 0 && activePhoneticWordEls.length === 0)) return;
+
+    const leadMs = activeUsesRealTiming && !store.track.isLrclibActive ? 40 : 20;
+    const targetMs = currentMs + leadMs;
+    const nowMs = performance.now();
+
+    lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, targetMs, gm, nowMs);
+    lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, targetMs, gm, nowMs);
+  }
+
+  function populatePhoneticLine(phonLine, sub) {
+    phonLine.textContent = "";
+    activePhoneticWordEls = [];
+    lastPhoneticGlowWordIdx = -2;
+
+    const rawText = String(sub?.phonetic || "");
+    if (!rawText) return;
+
+    const useGlow = (store.config.appearance.glowMode || "none") !== "none";
+    const isSlashedIpa = rawText.length >= 2 && rawText.startsWith("/") && rawText.endsWith("/");
+    const inner = isSlashedIpa ? rawText.slice(1, -1) : rawText;
+
+    const parts = inner.match(/(\s+|\S+)/g) || [];
+    const wordParts = parts.filter((p) => !/^\s+$/.test(p));
+    if (wordParts.length === 0) {
+      phonLine.textContent = rawText;
+      return;
+    }
+
+    const startMs = Number(sub?.startMs) || 0;
+    const endMs = Math.max(startMs + 250, Number(sub?.endMs) || startMs + 2000);
+    const spanMs = Math.max(220, activeSubSpanMs || (endMs - startMs) * 0.92);
+    const refTimeline = activeWordEls;
+
+    const frag = document.createDocumentFragment();
+    if (isSlashedIpa) frag.appendChild(document.createTextNode("/"));
+
+    const totalPhonChars = wordParts.reduce((acc, w) => acc + Math.max(1, w.length), 0) || 1;
+    let accChars = 0;
+    let pIdx = 0;
+
+    for (const part of parts) {
+      if (/^\s+$/.test(part)) {
+        frag.appendChild(document.createTextNode(part));
+        continue;
+      }
+
+      let wStart;
+      let wEnd;
+      if (refTimeline.length > 0 && refTimeline.length === wordParts.length) {
+        wStart = refTimeline[pIdx].startMs;
+        wEnd = refTimeline[pIdx].endMs;
+      } else if (refTimeline.length > 0) {
+        const refIdx = Math.min(refTimeline.length - 1, Math.floor((pIdx * refTimeline.length) / wordParts.length));
+        wStart = refTimeline[refIdx].startMs;
+        wEnd = refTimeline[refIdx].endMs;
+      } else {
+        wStart = startMs + Math.round((accChars / totalPhonChars) * spanMs);
+        wEnd = endMs;
+      }
+      accChars += Math.max(1, part.length);
+
+      const sp = document.createElement("span");
+      sp.className = useGlow ? "lt-word lt-phonetic-word lt-dim" : "lt-word lt-phonetic-word";
+      sp.textContent = part;
+      sp.dataset.text = part;
+      sp.style.setProperty("--lt-i", String(pIdx));
+      frag.appendChild(sp);
+      activePhoneticWordEls.push({ el: sp, startMs: wStart, endMs: wEnd });
+      pIdx++;
+    }
+
+    if (isSlashedIpa) frag.appendChild(document.createTextNode("/"));
+
+    // Ensure monotonic start/end boundaries when phonetic count != original count or Original is hidden
+    if (refTimeline.length !== wordParts.length) {
+      for (let i = 0; i < activePhoneticWordEls.length; i++) {
+        if (i > 0 && activePhoneticWordEls[i].startMs < activePhoneticWordEls[i - 1].startMs) {
+          activePhoneticWordEls[i].startMs = activePhoneticWordEls[i - 1].startMs;
+        }
+      }
+      for (let i = 0; i < activePhoneticWordEls.length; i++) {
+        const nextStart =
+          i + 1 < activePhoneticWordEls.length
+            ? activePhoneticWordEls[i + 1].startMs
+            : activeUsesRealTiming
+              ? endMs
+              : Math.min(endMs, startMs + spanMs);
+        activePhoneticWordEls[i].endMs = Math.max(activePhoneticWordEls[i].startMs + 120, nextStart);
+      }
+    }
+
+    phonLine.appendChild(frag);
   }
 
   function updateTranslationOnly(sub) {
     if (!overlayEl || !sub || !store.config.enabled) return;
-    const mode = store.config.appearance.displayMode || "both";
-    if (mode === "orig" && !store.config.settings.showPhonetic) return;
-    if (mode === "trans" || overlayEl.style.display === "none") {
+    const a = store.config.appearance;
+    const wantOrig = a.showOrig !== false;
+    const wantPhonetic = !!a.showPhonetic;
+    const wantTrans = a.showTrans !== false;
+
+    if (!wantPhonetic && !wantTrans) return;
+    if (!wantOrig || overlayEl.style.display === "none") {
       render(sub);
       return;
     }
 
     let phonLine = overlayEl.querySelector(".lt-overlay-phonetic");
-    if (store.config.settings.showPhonetic && sub.phonetic) {
+    if (wantPhonetic && sub.phonetic) {
       if (!phonLine) {
         phonLine = document.createElement("div");
-        phonLine.className = "lt-overlay-phonetic";
+        phonLine.className = "lt-overlay-phonetic lt-no-anim";
         const origLine = overlayEl.querySelector(".lt-overlay-orig");
         if (origLine && origLine.nextSibling) overlayEl.insertBefore(phonLine, origLine.nextSibling);
         else overlayEl.appendChild(phonLine);
       }
-      phonLine.textContent = sub.phonetic;
+      if (phonLine.textContent !== sub.phonetic || activePhoneticWordEls.length === 0) {
+        populatePhoneticLine(phonLine, sub);
+        if (store.playback.videoEl) updateWordGlow(store.playback.videoEl.currentTime * 1000);
+      }
     } else if (phonLine) {
       phonLine.remove();
+      activePhoneticWordEls = [];
+      lastPhoneticGlowWordIdx = -2;
     }
 
-    if (mode === "orig") return;
     let transLine = overlayEl.querySelector(".lt-overlay-trans");
-    if (sub.trans) {
+    if (wantTrans && sub.trans) {
       if (!transLine) {
         transLine = document.createElement("div");
-        transLine.className = "lt-overlay-trans";
+        transLine.className = "lt-overlay-trans lt-no-anim";
         overlayEl.appendChild(transLine);
       }
       transLine.textContent = sub.trans;
@@ -284,23 +412,27 @@ export function createOverlayRenderer({
     if (!overlayEl) return;
     overlayEl.textContent = "";
     activeWordEls = [];
+    activePhoneticWordEls = [];
     lastGlowWordIdx = -2;
+    lastPhoneticGlowWordIdx = -2;
+    activeUsesRealTiming = false;
 
     if (!sub || !sub.text || !store.config.enabled) {
       overlayEl.style.display = "none";
       return;
     }
 
-    const mode = store.config.appearance.displayMode || "both";
-    const showOrig = mode === "both" || mode === "orig";
-    const showPhonetic = showOrig && !!store.config.settings.showPhonetic && !!sub.phonetic;
-    const showTrans = (mode === "both" || mode === "trans") && !!sub.trans;
+    const a = store.config.appearance;
+    const showOrig = a.showOrig !== false;
+    const showPhonetic = !!a.showPhonetic && !!sub.phonetic;
+    const showTrans = a.showTrans !== false && !!sub.trans;
 
-    if (!showOrig && !showTrans) {
+    if (!showOrig && !showPhonetic && !showTrans) {
       overlayEl.style.display = "none";
       return;
     }
 
+    if (document.hidden) overlayEl.classList.add("lt-no-anim");
     overlayEl.style.display = "flex";
 
     const dragHandle = document.createElement("div");
@@ -327,11 +459,12 @@ export function createOverlayRenderer({
       activeUsesRealTiming = useRealTiming;
 
       const rawDur = Math.max(250, sub.endMs - sub.startMs);
-      const estSpeechMs = Math.max(700, cjkCount * 340 + latinSyllables * 320 + latinWords * 55);
+      const estSpeechMs = Math.max(900, cjkCount * 360 + latinSyllables * 340 + latinWords * 65);
       const maxAllowedDur = store.track.isLrclibActive
-        ? Math.min(rawDur * 0.86, estSpeechMs * 1.15)
-        : Math.min(rawDur * 0.84, estSpeechMs);
+        ? Math.min(rawDur * 0.92, Math.max(rawDur * 0.8, estSpeechMs * 1.15))
+        : Math.min(rawDur * 0.92, Math.max(rawDur * 0.78, estSpeechMs));
       const spanMs = Math.max(220, maxAllowedDur / spd);
+      activeSubSpanMs = spanMs;
 
       let accWeight = 0;
       let wordIdx = 0;
@@ -369,18 +502,25 @@ export function createOverlayRenderer({
       });
       for (let i = 0; i < activeWordEls.length; i++) {
         const nextStart =
-          i + 1 < activeWordEls.length ? activeWordEls[i + 1].startMs : Math.min(sub.endMs, sub.startMs + spanMs);
+          i + 1 < activeWordEls.length
+            ? activeWordEls[i + 1].startMs
+            : useRealTiming
+              ? sub.endMs
+              : Math.min(sub.endMs, sub.startMs + spanMs);
         activeWordEls[i].endMs = Math.max(activeWordEls[i].startMs + 120, nextStart);
       }
       origLine.appendChild(frag);
       overlayEl.appendChild(origLine);
-      if (store.playback.videoEl) updateWordGlow(store.playback.videoEl.currentTime * 1000);
+    } else {
+      const spd = Math.max(0.5, Math.min(3.0, parseFloat(store.config.appearance.glowSpeed) || 1.0));
+      const rawDur = Math.max(250, (Number(sub.endMs) || 2000) - (Number(sub.startMs) || 0));
+      activeSubSpanMs = Math.max(220, (rawDur * 0.92) / spd);
     }
 
     if (showPhonetic) {
       const phonLine = document.createElement("div");
       phonLine.className = "lt-overlay-phonetic";
-      phonLine.textContent = sub.phonetic;
+      populatePhoneticLine(phonLine, sub);
       overlayEl.appendChild(phonLine);
     }
 
@@ -389,6 +529,10 @@ export function createOverlayRenderer({
       transLine.className = "lt-overlay-trans";
       transLine.textContent = sub.trans;
       overlayEl.appendChild(transLine);
+    }
+
+    if (store.playback.videoEl && (activeWordEls.length > 0 || activePhoneticWordEls.length > 0)) {
+      updateWordGlow(store.playback.videoEl.currentTime * 1000);
     }
   }
 

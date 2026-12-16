@@ -7,7 +7,10 @@ export function parseBiliSubtitleJson(jsonData, cacheMap = null) {
       const startMs = Math.round((Number(item.from) || 0) * 1000);
       const endMs = Math.max(startMs + 350, Math.round((Number(item.to) || (Number(item.from) || 0) + 2) * 1000));
       const text = (item.content || "").replace(/\s+/g, " ").trim();
-      return { startMs, endMs, text, trans: (cacheMap && cacheMap.get(text)) || "", phonetic: "" };
+      const cached = cacheMap ? cacheMap.get(text) : null;
+      const trans = typeof cached === "string" ? cached : cached?.trans || "";
+      const phonetic = typeof cached === "object" && cached ? cached.phonetic || "" : "";
+      return { startMs, endMs, text, trans, phonetic };
     })
     .filter((c) => c.text)
     .sort((a, b) => a.startMs - b.startMs);
