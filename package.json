@@ -1,9 +1,17 @@
 {
-  "name": "duaztube-chromium",
+  "name": "polysub-chromium",
   "version": "2.1.0",
   "private": true,
-  "description": "DuazTube Chromium MV3 Extension",
+  "description": "PolySub Chromium MV3 Extension",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "build": "node scripts/build.mjs --prod",
+    "build:dev": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "bench": "node scripts/bench.mjs",
+    "check": "node scripts/check-boundaries.mjs",
+    "test": "npm run build && node scripts/check-boundaries.mjs && node --test tests/*.test.js tests/*/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

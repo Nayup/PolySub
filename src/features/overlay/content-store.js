@@ -1,0 +1,174 @@
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_SETTINGS,
+  mergeAppearance,
+  mergeSettings
+} from "../../core/constants.js";
+import { stripSecretSettings } from "../../core/backup.js";
+
+export function needsRetranslate(oldS, newS) {
+  return (
+    oldS.provider !== newS.provider ||
+    oldS.targetLang !== newS.targetLang ||
+    oldS.customPrompt !== newS.customPrompt ||
+    oldS.geminiModel !== newS.geminiModel ||
+    oldS.groqModel !== newS.groqModel ||
+    oldS.ollamaModel !== newS.ollamaModel ||
+    oldS.customModel !== newS.customModel ||
+    oldS.customUrl !== newS.customUrl ||
+    oldS.showPhonetic !== newS.showPhonetic
+  );
+}
+
+export function createContentStore({ defaultLang = "auto" } = {}) {
+  const playback = {
+    videoEl: null,
+    activeIndex: -1,
+    pausedAtIndex: -1,
+    pendingSeek: null,
+    autoPause: false,
+    loopCurrent: false,
+    loopResumeAt: 0,
+    loopResumeTimer: null
+  };
+
+  const track = {
+    currentVideoId: null,
+    tracks: [],
+    currentTrackIndex: 0,
+    subtitles: [],
+    rawJson3: null,
+    currentLang: defaultLang,
+    isLrclibActive: false,
+    lrcOffsetMs: 0
+  };
+
+  const translation = {
+    translateRunId: 0,
+    isTranslating: false,
+    inflightIndices: new Set(),
+    lastErrorAt: 0
+  };
+
+  const asr = {
+    aiAsrActive: false,
+    asrRunId: 0
+  };
+
+  const config = {
+    enabled: true,
+    settings: stripSecretSettings(mergeSettings(DEFAULT_SETTINGS)),
+    appearance: mergeAppearance(DEFAULT_APPEARANCE)
+  };
+
+  const status = {
+    statusMsg: "",
+    statusIsError: false
+  };
+
+  function cancelActiveTranslation() {
+    translation.translateRunId++;
+    translation.isTranslating = false;
+    translation.inflightIndices.clear();
+    playback.pendingSeek = null;
+  }
+
+  function clearLoopTimer() {
+    playback.loopResumeAt = 0;
+    if (playback.loopResumeTimer) {
+      clearTimeout(playback.loopResumeTimer);
+      playback.loopResumeTimer = null;
+    }
+  }
+
+  function setStatus(msg, isError = false) {
+    status.statusMsg = msg;
+    status.statusIsError = !!isError;
+    if (isError) translation.lastErrorAt = Date.now();
+  }
+
+  function applyStoredSettings(rawSettings, { initFlags = false } = {}) {
+    const prev = config.settings;
+    const next = stripSecretSettings(mergeSettings(rawSettings));
+    config.settings = next;
+    if (initFlags) {
+      config.enabled = next.enabled !== false;
+      playback.autoPause = !!next.defaultAutoPause;
+    }
+    return { prev, next };
+  }
+
+  function applyStoredAppearance(rawAppearance) {
+    const prevGlow = config.appearance.glowMode;
+    const next = mergeAppearance(rawAppearance);
+    config.appearance = next;
+    return { prevGlow, next };
+  }
+
+  function setEnabled(val) {
+    config.enabled = !!val;
+    config.settings.enabled = config.enabled;
+  }
+
+  function setSubtitles(subs, { lang, isLrclib = false, offsetMs = 0, rawJson3 = undefined } = {}) {
+    track.isLrclibActive = isLrclib;
+    track.lrcOffsetMs = offsetMs;
+    if (rawJson3 !== undefined) track.rawJson3 = rawJson3;
+    track.subtitles = subs;
+    playback.activeIndex = -1;
+    playback.pausedAtIndex = -1;
+    if (lang !== undefined) track.currentLang = lang;
+  }
+
+  function resetTrackState({ clearVideoEl = false, lang = defaultLang } = {}) {
+    track.isLrclibActive = false;
+    track.lrcOffsetMs = 0;
+    track.subtitles = [];
+    track.tracks = [];
+    track.currentTrackIndex = 0;
+    track.rawJson3 = null;
+    track.currentLang = lang;
+    playback.activeIndex = -1;
+    playback.pausedAtIndex = -1;
+    playback.pendingSeek = null;
+    if (clearVideoEl) playback.videoEl = null;
+  }
+
+  function getPopupSnapshot({ isWatchPage, site, videoTitle }) {
+    return {
+      isWatchPage: !!isWatchPage,
+      site: site || "other",
+      enabled: config.enabled,
+      autoPause: playback.autoPause,
+      loopCurrent: playback.loopCurrent,
+      aiAsrActive: asr.aiAsrActive,
+      isLrclibActive: track.isLrclibActive,
+      lrcOffsetMs: track.lrcOffsetMs,
+      videoTitle: videoTitle || "",
+      tracks: track.tracks,
+      currentTrackIndex: track.currentTrackIndex,
+      subtitles: track.subtitles,
+      activeIndex: playback.activeIndex,
+      statusMsg: status.statusMsg,
+      statusIsError: status.statusIsError
+    };
+  }
+
+  return {
+    playback,
+    track,
+    translation,
+    asr,
+    config,
+    status,
+    cancelActiveTranslation,
+    clearLoopTimer,
+    setStatus,
+    applyStoredSettings,
+    applyStoredAppearance,
+    setEnabled,
+    setSubtitles,
+    resetTrackState,
+    getPopupSnapshot
+  };
+}

@@ -1,7 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const constants = require("../shared/constants.js");
-const utils = require("../shared/translator-utils.js");
+const constants = {
+  ...require("../src/core/constants.js"),
+  ...require("../src/core/language.js"),
+  ...require("../src/core/shortcuts.js"),
+  ...require("../src/core/backup.js")
+};
+const utils = require("../src/core/translator-utils.js");
 
 test("isAllowedBiliSubUrl blocks SSRF targets and allows only HTTPS bilibili/hdslb", () => {
   assert.equal(utils.isAllowedBiliSubUrl("https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/123.json"), true);

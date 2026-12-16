@@ -1,0 +1,74 @@
+export const STORAGE_KEYS = Object.freeze({
+  SETTINGS: "ltSettings",
+  APPEARANCE: "ltAppearance",
+  SAVED_WORDS: "ltSavedWords",
+  LYRICS_OFFSETS: "ltLyricsOffsets",
+  BING_AUTH: "dtBingAuth",
+  BACKUP_IMPORT: "backupImport"
+});
+
+export const STORAGE_OPS = Object.freeze({
+  PATCH: "patch",
+  RESET: "reset",
+  MIGRATE_GLOW_V2: "migrateGlowV2",
+  APPEND: "append",
+  DELETE: "delete",
+  CLEAR: "clear",
+  SET_OFFSET: "setOffset",
+  IMPORT_BACKUP: "importBackup"
+});
+
+export const CONTENT_SETTINGS_ALLOWLIST = new Set(["enabled"]);
+export const CONTENT_APPEARANCE_ALLOWLIST = new Set(["posX", "posY", "glowV2Migrated"]);
+
+export const MSG = Object.freeze({
+  // Internal Single-Writer Storage Coordinator (approved additive message)
+  STORAGE_MUTATE: "STORAGE_MUTATE",
+
+  // Background SW handlers
+  CHECK_ASR_READY: "CHECK_ASR_READY",
+  CLEAR_CACHE: "CLEAR_CACHE",
+  FETCH_BILI_SUB_URL: "FETCH_BILI_SUB_URL",
+  FETCH_LRCLIB_LYRICS: "FETCH_LRCLIB_LYRICS",
+  TEST_TRANSLATE: "TEST_TRANSLATE",
+  TRANSLATE_BATCH: "TRANSLATE_BATCH",
+  TRANSLATE_WORD: "TRANSLATE_WORD",
+  WHISPER_TRANSCRIBE: "WHISPER_TRANSCRIBE",
+
+  // Content Script handlers (Popup / Floating Popup / Options -> Content)
+  GET_STATE: "GET_STATE",
+  TOGGLE_STATE: "TOGGLE_STATE",
+  SEEK_TO: "SEEK_TO",
+  JUMP_SUB: "JUMP_SUB",
+  REPLAY_TOGGLE: "REPLAY_TOGGLE",
+  SELECT_TRACK: "SELECT_TRACK",
+  RETRANSLATE: "RETRANSLATE",
+  TRANSLATE_FULL_VIDEO: "TRANSLATE_FULL_VIDEO",
+  DOWNLOAD_SUBS: "DOWNLOAD_SUBS",
+  LOAD_CUSTOM_SUBS: "LOAD_CUSTOM_SUBS",
+  LOAD_LRCLIB: "LOAD_LRCLIB",
+  SHIFT_SUB_OFFSET: "SHIFT_SUB_OFFSET",
+  TOGGLE_AI_ASR: "TOGGLE_AI_ASR",
+
+  // Content Script -> Popup broadcasts
+  LT_POPUP_SYNC: "LT_POPUP_SYNC",
+  LT_POPUP_ACTIVE: "LT_POPUP_ACTIVE",
+  LT_POPUP_STATUS: "LT_POPUP_STATUS",
+  LT_POPUP_PATCH_INDICES: "LT_POPUP_PATCH_INDICES",
+  LT_POPUP_FULL_REFRESH: "LT_POPUP_FULL_REFRESH",
+  LT_POPUP_LOOP: "LT_POPUP_LOOP",
+  LT_ENABLED_STATE: "LT_ENABLED_STATE",
+  LT_ASR_STATE: "LT_ASR_STATE"
+});
+
+export const WINDOW_MSG = Object.freeze({
+  // MAIN <-> ISOLATED (YouTube)
+  LT_CAPTIONS_DATA: "LT_CAPTIONS_DATA",
+  LT_TIMEDTEXT_DATA: "LT_TIMEDTEXT_DATA",
+  LT_SELECT_TRACK: "LT_SELECT_TRACK",
+  // MAIN <-> ISOLATED (Bilibili)
+  DT_BILI_TRACKS: "DT_BILI_TRACKS",
+  DT_BILI_JSON: "DT_BILI_JSON",
+  DT_BILI_RESOURCE_URL: "DT_BILI_RESOURCE_URL",
+  DT_BILI_RESCAN: "DT_BILI_RESCAN"
+});

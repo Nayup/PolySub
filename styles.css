@@ -1,4 +1,4 @@
-/* Hide native captions when DuazTube bilingual overlay is enabled */
+/* Hide native captions when PolySub bilingual overlay is enabled */
 body.lt-hide-yt-subs .ytp-caption-window-container {
   display: none !important;
 }
@@ -12,7 +12,7 @@ body.lt-hide-yt-subs .bilibili-player-video-subtitle {
 }
 
 /* Shadow DOM host wrappers (non-intrusive layout isolation) */
-#duaztube-overlay-host {
+#polysub-overlay-host {
   display: block !important;
   position: absolute !important;
   inset: 0 !important;
@@ -23,7 +23,7 @@ body.lt-hide-yt-subs .bilibili-player-video-subtitle {
   overflow: visible !important;
 }
 
-#duaztube-popup-host {
+#polysub-popup-host {
   display: block !important;
   position: fixed !important;
   inset: 0 !important;

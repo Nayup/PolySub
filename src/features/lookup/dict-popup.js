@@ -1,0 +1,310 @@
+import { MSG } from "../../core/messages.js";
+import { inferSpeechLang } from "../../core/language.js";
+import { SHADOW_POPUP_CSS } from "../../effects/shadow-styles.js";
+import { speakText } from "./speech.js";
+
+function appendHighlightedExample(parentEl, sentence, targetWord) {
+  const s = String(sentence || "");
+  const w = String(targetWord || "").trim();
+  if (!w || w.length < 2) {
+    parentEl.textContent = s;
+    return;
+  }
+  const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(${escaped})`, "gi");
+  const parts = s.split(re);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (i % 2 === 1) {
+      const mark = document.createElement("mark");
+      mark.className = "lt-popup-ex-mark";
+      mark.textContent = part;
+      parentEl.appendChild(mark);
+    } else {
+      parentEl.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
+export function createDictPopup({
+  store,
+  sendBgMessage,
+  appendSavedWord,
+  defaultSiteLang = "auto",
+  t,
+  onEnsureOverlay
+}) {
+  let popupHost = null;
+  let popupShadow = null;
+  let popupEl = null;
+
+  function mountPopupHostForFullscreen() {
+    if (!popupHost || !document.body) return;
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    const targetParent = fsEl || document.body;
+    if (popupHost.parentNode !== targetParent) {
+      targetParent.appendChild(popupHost);
+    }
+  }
+
+  document.addEventListener("fullscreenchange", mountPopupHostForFullscreen);
+  document.addEventListener("webkitfullscreenchange", mountPopupHostForFullscreen);
+
+  function ensurePopupHost() {
+    if (!document.body) return;
+    if (!popupHost) {
+      popupHost = document.createElement("div");
+      popupHost.id = "polysub-popup-host";
+      popupShadow = popupHost.attachShadow({ mode: "open" });
+
+      const pStyle = document.createElement("style");
+      pStyle.textContent = SHADOW_POPUP_CSS;
+      popupEl = document.createElement("div");
+      popupEl.id = "lt-dict-popup";
+      popupEl.style.display = "none";
+      popupShadow.append(pStyle, popupEl);
+
+      mountPopupHostForFullscreen();
+
+      document.addEventListener("click", (e) => {
+        if (!popupEl || popupEl.style.display === "none") return;
+        const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
+        const clickedInsidePopup = path.includes(popupEl);
+        const clickedWord = path.some((n) => n?.classList?.contains?.("lt-word"));
+        if (!clickedInsidePopup && !clickedWord) {
+          popupEl.style.display = "none";
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && popupEl && popupEl.style.display !== "none") {
+          hide();
+        }
+      });
+    } else {
+      mountPopupHostForFullscreen();
+    }
+  }
+
+  function hide() {
+    if (popupEl) popupEl.style.display = "none";
+  }
+
+  function positionPopupNearRect(rect) {
+    if (!popupEl || !rect) return;
+    mountPopupHostForFullscreen();
+    popupEl.style.visibility = "hidden";
+    popupEl.style.display = "block";
+    const popRect = popupEl.getBoundingClientRect();
+    const popW = popRect.width || 280;
+    const popH = popRect.height || 140;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1000;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 700;
+
+    let left = rect.left + rect.width / 2 - popW / 2;
+    left = Math.max(10, Math.min(vw - popW - 10, left));
+
+    let top = rect.top - popH - 10;
+    if (top < 10) {
+      top = Math.min(vh - popH - 10, rect.bottom + 10);
+    }
+    top = Math.max(10, top);
+
+    popupEl.style.left = `${Math.round(left)}px`;
+    popupEl.style.top = `${Math.round(top)}px`;
+    popupEl.style.visibility = "visible";
+  }
+
+  function createCloseBtn() {
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "lt-speak-btn lt-close-btn";
+    closeBtn.textContent = "✕";
+    closeBtn.setAttribute("aria-label", "Close");
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      hide();
+    });
+    return closeBtn;
+  }
+
+  function renderSimpleStatus(message) {
+    popupEl.textContent = "";
+    const row = document.createElement("div");
+    row.className = "lt-popup-status-row";
+    const msgEl = document.createElement("span");
+    msgEl.textContent = message;
+    row.append(msgEl, createCloseBtn());
+    popupEl.appendChild(row);
+  }
+
+  function handleWordClick(rawWord, targetRect, contextSentence = "") {
+    if (store.playback.videoEl && !store.playback.videoEl.paused) {
+      store.playback.videoEl.pause();
+    }
+    const cleanWord = String(rawWord || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").trim();
+    if (!cleanWord) return;
+
+    if (typeof onEnsureOverlay === "function") onEnsureOverlay();
+    ensurePopupHost();
+    if (!popupEl) return;
+
+    renderSimpleStatus("...");
+    positionPopupNearRect(targetRect);
+
+    const currentTrack = store.track.tracks[store.track.currentTrackIndex];
+    const sourceLang = store.track.isLrclibActive
+      ? "auto"
+      : currentTrack?.languageCode
+        ? currentTrack.languageCode.replace(/^ai-/, "")
+        : defaultSiteLang;
+    const tl = store.config.settings.targetLang || "vi";
+
+    sendBgMessage({
+      type: MSG.TRANSLATE_WORD,
+      text: cleanWord,
+      contextSentence,
+      sourceLang,
+      targetLang: tl
+    })
+      .then((res) => {
+        popupEl.textContent = "";
+        if (!res || !res.success) {
+          renderSimpleStatus(t("status_word_err") + (res?.error ? ` (${res.error})` : "."));
+          positionPopupNearRect(targetRect);
+          return;
+        }
+        const header = document.createElement("div");
+        header.className = "lt-popup-header";
+        const wordTitle = document.createElement("strong");
+        wordTitle.textContent = cleanWord;
+
+        const actionBtns = document.createElement("div");
+        actionBtns.className = "lt-popup-actions";
+
+        const resolvedSpeakLang = inferSpeechLang(
+          cleanWord,
+          res.detectedLang || "",
+          currentTrack?.languageCode || "",
+          defaultSiteLang !== "auto" ? defaultSiteLang : "en-US"
+        );
+
+        const saveBtn = document.createElement("button");
+        saveBtn.className = "lt-speak-btn";
+        saveBtn.textContent = "☆";
+        saveBtn.title = "Save";
+        saveBtn.addEventListener("click", async () => {
+          await appendSavedWord({
+            word: cleanWord,
+            meaning: res.translation,
+            phonetic: res.phonetic || "",
+            sentence: contextSentence || "",
+            lang: resolvedSpeakLang,
+            videoUrl: location.href,
+            timeSec: store.playback.videoEl ? Math.floor(store.playback.videoEl.currentTime || 0) : null
+          });
+          saveBtn.textContent = "★";
+          saveBtn.style.color = "#ecd08b";
+        });
+
+        const speakBtn = document.createElement("button");
+        speakBtn.className = "lt-speak-btn";
+        speakBtn.textContent = "🔊";
+        speakBtn.title = resolvedSpeakLang;
+        speakBtn.addEventListener("click", () => {
+          speakText(cleanWord, resolvedSpeakLang);
+        });
+
+        actionBtns.append(saveBtn, speakBtn, createCloseBtn());
+        header.append(wordTitle, actionBtns);
+        popupEl.appendChild(header);
+
+        if (res.phonetic) {
+          const phon = document.createElement("div");
+          phon.className = "lt-popup-phonetic";
+          phon.textContent = `/${res.phonetic}/`;
+          popupEl.appendChild(phon);
+        }
+        const mainMean = document.createElement("div");
+        mainMean.className = "lt-popup-meaning";
+        mainMean.textContent = res.translation;
+        popupEl.appendChild(mainMean);
+
+        if (res.aiContextNote) {
+          const aiBox = document.createElement("div");
+          aiBox.className = "lt-popup-ai";
+          aiBox.textContent = `✦ ${res.aiContextNote}`;
+          popupEl.appendChild(aiBox);
+        }
+
+        if (res.dictEntries?.length > 0) {
+          const dictBox = document.createElement("div");
+          dictBox.className = "lt-popup-dict";
+          res.dictEntries.forEach((entry) => {
+            const row = document.createElement("div");
+            const pos = document.createElement("em");
+            pos.textContent = `${entry.pos}: `;
+            row.append(pos, document.createTextNode(entry.terms));
+            dictBox.appendChild(row);
+          });
+          popupEl.appendChild(dictBox);
+        }
+
+        if (Array.isArray(res.examples) && res.examples.length > 0) {
+          const exBox = document.createElement("div");
+          exBox.className = "lt-popup-examples";
+          const exTitle = document.createElement("div");
+          exTitle.className = "lt-popup-ex-title";
+          exTitle.textContent = t("dict_examples");
+          exBox.appendChild(exTitle);
+
+          res.examples.slice(0, 2).forEach((ex) => {
+            if (!ex || !ex.orig) return;
+            const item = document.createElement("div");
+            item.className = "lt-popup-ex-item";
+
+            const row = document.createElement("div");
+            row.className = "lt-popup-ex-row";
+            const orig = document.createElement("span");
+            orig.className = "lt-popup-ex-orig";
+            appendHighlightedExample(orig, ex.orig, cleanWord);
+
+            const exSpeak = document.createElement("button");
+            exSpeak.type = "button";
+            exSpeak.className = "lt-popup-ex-speak";
+            exSpeak.textContent = "🔊";
+            exSpeak.title = resolvedSpeakLang;
+            exSpeak.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              speakText(ex.orig, resolvedSpeakLang);
+            });
+
+            row.append(orig, exSpeak);
+            item.appendChild(row);
+
+            if (ex.trans) {
+              const trans = document.createElement("div");
+              trans.className = "lt-popup-ex-trans";
+              trans.textContent = ex.trans;
+              item.appendChild(trans);
+            }
+            exBox.appendChild(item);
+          });
+          popupEl.appendChild(exBox);
+        }
+        positionPopupNearRect(targetRect);
+      })
+      .catch((err) => {
+        renderSimpleStatus(`${t("status_conn_err")}: ${err?.message || ""}`);
+        positionPopupNearRect(targetRect);
+      });
+  }
+
+  return {
+    ensurePopupHost,
+    mountPopupHostForFullscreen,
+    handleWordClick,
+    hide
+  };
+}

@@ -1,0 +1,261 @@
+import { getApi } from "./api.js";
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_SETTINGS,
+  DEFAULT_SHORTCUTS,
+  SHARED_STORAGE_KEYS,
+  mergeAppearance,
+  mergeSettings
+} from "../core/constants.js";
+import {
+  CONTENT_APPEARANCE_ALLOWLIST,
+  CONTENT_SETTINGS_ALLOWLIST,
+  STORAGE_KEYS,
+  STORAGE_OPS
+} from "../core/messages.js";
+import { sanitizeImportedBackup } from "../core/backup.js";
+import {
+  isAllowedExtensionSender,
+  isExtensionPageSender,
+  isSupportedContentSender
+} from "./sender-auth.js";
+
+export function pickValidatedSettingsPatch(patch, isExtPage) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new Error("Invalid settings patch");
+  }
+  const out = {};
+  for (const k of Object.keys(patch)) {
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, k)) {
+      throw new Error(`Disallowed settings field: ${k}`);
+    }
+    if (!isExtPage && !CONTENT_SETTINGS_ALLOWLIST.has(k)) {
+      throw new Error(`Unauthorized settings field for content script: ${k}`);
+    }
+    const val = patch[k];
+    if (k === "shortcuts") {
+      if (!val || typeof val !== "object" || Array.isArray(val)) throw new Error("Invalid shortcuts");
+      const sc = { ...DEFAULT_SHORTCUTS };
+      for (const sk of Object.keys(DEFAULT_SHORTCUTS)) {
+        if (typeof val[sk] === "string" && val[sk].trim().length === 1) {
+          sc[sk] = val[sk].trim().toLowerCase();
+        }
+      }
+      out.shortcuts = sc;
+    } else if (typeof DEFAULT_SETTINGS[k] === "boolean") {
+      if (typeof val !== "boolean") throw new Error(`Invalid boolean for ${k}`);
+      out[k] = val;
+    } else if (typeof DEFAULT_SETTINGS[k] === "number") {
+      if (typeof val !== "number" || !Number.isFinite(val)) throw new Error(`Invalid number for ${k}`);
+      out[k] = val;
+    } else if (typeof val === "string") {
+      out[k] = val;
+    } else {
+      throw new Error(`Invalid value for ${k}`);
+    }
+  }
+  return out;
+}
+
+export function pickValidatedAppearancePatch(patch, isExtPage) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new Error("Invalid appearance patch");
+  }
+  const out = {};
+  for (const k of Object.keys(patch)) {
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_APPEARANCE, k)) {
+      throw new Error(`Disallowed appearance field: ${k}`);
+    }
+    if (!isExtPage && !CONTENT_APPEARANCE_ALLOWLIST.has(k)) {
+      throw new Error(`Unauthorized appearance field for content script: ${k}`);
+    }
+    const val = patch[k];
+    if (k === "posX" || k === "posY") {
+      if (val !== null && (typeof val !== "number" || !Number.isFinite(val))) {
+        throw new Error(`Invalid coordinate for ${k}`);
+      }
+      out[k] = val;
+    } else if (typeof DEFAULT_APPEARANCE[k] === "boolean") {
+      if (typeof val !== "boolean") throw new Error(`Invalid boolean for ${k}`);
+      out[k] = val;
+    } else if (typeof DEFAULT_APPEARANCE[k] === "number") {
+      if (typeof val !== "number" || !Number.isFinite(val)) throw new Error(`Invalid number for ${k}`);
+      out[k] = val;
+    } else if (typeof val === "string") {
+      out[k] = val;
+    } else {
+      throw new Error(`Invalid value for ${k}`);
+    }
+  }
+  return out;
+}
+
+export function sanitizeSavedWordEntry(entry) {
+  if (!entry || typeof entry !== "object" || typeof entry.word !== "string" || !entry.word.trim()) {
+    throw new Error("Invalid saved word entry");
+  }
+  return {
+    word: String(entry.word).trim().slice(0, 200),
+    meaning: String(entry.meaning || "").trim().slice(0, 500),
+    phonetic: String(entry.phonetic || "").trim().slice(0, 200),
+    sentence: String(entry.sentence || "").trim().slice(0, 1000),
+    lang: typeof entry.lang === "string" ? entry.lang.trim().slice(0, 20) : "",
+    videoUrl: typeof entry.videoUrl === "string" && /^https?:\/\//i.test(entry.videoUrl) ? entry.videoUrl.slice(0, 500) : "",
+    timeSec: typeof entry.timeSec === "number" && Number.isFinite(entry.timeSec) ? Math.max(0, Math.floor(entry.timeSec)) : null,
+    savedAt: typeof entry.savedAt === "number" && Number.isFinite(entry.savedAt) ? entry.savedAt : Date.now()
+  };
+}
+
+export function createStorageCoordinator(api = getApi()) {
+  const storageKeyQueues = new Map();
+
+  function enqueueStorageKey(key, task) {
+    const prev = storageKeyQueues.get(key) || Promise.resolve();
+    const next = prev.catch(() => {}).then(task);
+    storageKeyQueues.set(key, next);
+    return next;
+  }
+
+  function enqueueAllStorageKeys(task) {
+    const pending = SHARED_STORAGE_KEYS.map((k) => (storageKeyQueues.get(k) || Promise.resolve()).catch(() => {}));
+    const next = Promise.all(pending).then(task);
+    SHARED_STORAGE_KEYS.forEach((k) => storageKeyQueues.set(k, next));
+    return next;
+  }
+
+  async function handleStorageMutate(request, sender) {
+    if (!isAllowedExtensionSender(sender, api)) {
+      throw new Error("Unauthorized storage mutation");
+    }
+    const isExtPage = isExtensionPageSender(sender, api);
+    const isContent = !isExtPage && isSupportedContentSender(sender, api);
+    if (!isExtPage && !isContent) {
+      throw new Error("Unauthorized storage mutation sender");
+    }
+
+    const { key, op, payload } = request || {};
+
+    if (key === STORAGE_KEYS.SETTINGS) {
+      if (op !== STORAGE_OPS.PATCH) throw new Error("Unsupported ltSettings op");
+      const validated = pickValidatedSettingsPatch(payload, isExtPage);
+      return enqueueStorageKey(STORAGE_KEYS.SETTINGS, async () => {
+        const res = await api.storage.local.get(STORAGE_KEYS.SETTINGS);
+        const current = mergeSettings(res?.ltSettings);
+        const next = mergeSettings({ ...current, ...validated });
+        await api.storage.local.set({ [STORAGE_KEYS.SETTINGS]: next });
+        return next;
+      });
+    }
+
+    if (key === STORAGE_KEYS.APPEARANCE) {
+      if (op === STORAGE_OPS.RESET) {
+        if (!isExtPage) throw new Error("Unauthorized appearance reset");
+        return enqueueStorageKey(STORAGE_KEYS.APPEARANCE, async () => {
+          const next = mergeAppearance(null);
+          await api.storage.local.set({ [STORAGE_KEYS.APPEARANCE]: next });
+          return next;
+        });
+      }
+      if (op === STORAGE_OPS.MIGRATE_GLOW_V2) {
+        return enqueueStorageKey(STORAGE_KEYS.APPEARANCE, async () => {
+          const res = await api.storage.local.get(STORAGE_KEYS.APPEARANCE);
+          const stored = res?.ltAppearance;
+          const next = mergeAppearance(stored);
+          if (!stored || !stored.glowV2Migrated) {
+            await api.storage.local.set({ [STORAGE_KEYS.APPEARANCE]: next });
+          }
+          return next;
+        });
+      }
+      if (op === STORAGE_OPS.PATCH) {
+        const validated = pickValidatedAppearancePatch(payload, isExtPage);
+        return enqueueStorageKey(STORAGE_KEYS.APPEARANCE, async () => {
+          const res = await api.storage.local.get(STORAGE_KEYS.APPEARANCE);
+          const current = mergeAppearance(res?.ltAppearance);
+          const next = mergeAppearance({ ...current, ...validated });
+          await api.storage.local.set({ [STORAGE_KEYS.APPEARANCE]: next });
+          return next;
+        });
+      }
+      throw new Error("Unsupported ltAppearance op");
+    }
+
+    if (key === STORAGE_KEYS.SAVED_WORDS) {
+      if (op === STORAGE_OPS.APPEND) {
+        const clean = sanitizeSavedWordEntry(payload);
+        return enqueueStorageKey(STORAGE_KEYS.SAVED_WORDS, async () => {
+          const res = await api.storage.local.get(STORAGE_KEYS.SAVED_WORDS);
+          const list = Array.isArray(res?.ltSavedWords) ? [...res.ltSavedWords] : [];
+          if (!list.some((item) => String(item?.word || "").toLowerCase() === clean.word.toLowerCase())) {
+            list.unshift(clean);
+            if (list.length > 5000) list.length = 5000;
+            await api.storage.local.set({ [STORAGE_KEYS.SAVED_WORDS]: list });
+          }
+          return list;
+        });
+      }
+      if (op === STORAGE_OPS.DELETE) {
+        if (!isExtPage) throw new Error("Unauthorized vocab delete");
+        const targetWord = String(payload?.word || "").toLowerCase();
+        const targetSavedAt = payload?.savedAt;
+        return enqueueStorageKey(STORAGE_KEYS.SAVED_WORDS, async () => {
+          const res = await api.storage.local.get(STORAGE_KEYS.SAVED_WORDS);
+          const list = Array.isArray(res?.ltSavedWords) ? [...res.ltSavedWords] : [];
+          const idx = list.findIndex(
+            (item) =>
+              String(item?.word || "").toLowerCase() === targetWord &&
+              (targetSavedAt === undefined || item?.savedAt === targetSavedAt)
+          );
+          if (idx !== -1) {
+            list.splice(idx, 1);
+            await api.storage.local.set({ [STORAGE_KEYS.SAVED_WORDS]: list });
+          }
+          return list;
+        });
+      }
+      if (op === STORAGE_OPS.CLEAR) {
+        if (!isExtPage) throw new Error("Unauthorized vocab clear");
+        return enqueueStorageKey(STORAGE_KEYS.SAVED_WORDS, async () => {
+          await api.storage.local.set({ [STORAGE_KEYS.SAVED_WORDS]: [] });
+          return [];
+        });
+      }
+      throw new Error("Unsupported ltSavedWords op");
+    }
+
+    if (key === STORAGE_KEYS.LYRICS_OFFSETS) {
+      if (op !== STORAGE_OPS.SET_OFFSET) throw new Error("Unsupported ltLyricsOffsets op");
+      const videoId = typeof payload?.videoId === "string" ? payload.videoId.trim().slice(0, 200) : "";
+      const offsetMs = Number(payload?.offsetMs);
+      if (!videoId || !Number.isFinite(offsetMs)) throw new Error("Invalid lyrics offset payload");
+      const rounded = Math.round(offsetMs);
+      return enqueueStorageKey(STORAGE_KEYS.LYRICS_OFFSETS, async () => {
+        const res = await api.storage.local.get(STORAGE_KEYS.LYRICS_OFFSETS);
+        const map = res?.ltLyricsOffsets && typeof res.ltLyricsOffsets === "object" ? { ...res.ltLyricsOffsets } : {};
+        if (rounded === 0) delete map[videoId];
+        else map[videoId] = rounded;
+        const keys = Object.keys(map);
+        if (keys.length > 250) delete map[keys[0]];
+        await api.storage.local.set({ [STORAGE_KEYS.LYRICS_OFFSETS]: map });
+        return map;
+      });
+    }
+
+    if (key === STORAGE_KEYS.BACKUP_IMPORT) {
+      if (!isExtPage || op !== STORAGE_OPS.IMPORT_BACKUP) throw new Error("Unauthorized backup import");
+      const sanitized = sanitizeImportedBackup(payload);
+      return enqueueAllStorageKeys(async () => {
+        await api.storage.local.set(sanitized);
+        return sanitized;
+      });
+    }
+
+    throw new Error(`Disallowed storage key: ${String(key)}`);
+  }
+
+  return {
+    handleStorageMutate,
+    enqueueStorageKey,
+    enqueueAllStorageKeys
+  };
+}
