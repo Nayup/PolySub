@@ -1,0 +1,311 @@
+import { LANG_NAMES, getRequiredOriginsForProvider } from "../../core/constants.js";
+import { detectTextMatchesTarget, isSameLanguage } from "../../core/language.js";
+import { buildTranslationCacheKey, dedupeBatchTexts, getFallbackChain } from "../../core/translator-utils.js";
+import { TRANS_CACHE_TTL_MS } from "../../platform/idb-cache.js";
+import { hasOriginsPermission } from "../../platform/permissions.js";
+import { fetchPhoneticsBatch, translateGoogleSingle } from "../../providers/translation/google.js";
+import { runAIText } from "../../providers/translation/ai-batch.js";
+
+export function createTranslationService({ cacheStore, providerRegistry, api }) {
+  async function runProviderBatch(providerId, texts, sl, tl, settings) {
+    const provider = providerRegistry.get(providerId);
+    return await provider.translateBatch(texts, sl, tl, settings);
+  }
+
+  async function runBatchTranslate(texts, sl, tl, settings, options = {}) {
+    const provider = settings.provider || "google";
+    const forceRefresh = !!options.forceRefresh;
+    const needPhonetic = !!settings.showPhonetic;
+    const results = new Array(texts.length).fill("");
+    const phonetics = new Array(texts.length).fill("");
+    const skipped = new Array(texts.length).fill(false);
+
+    if (texts.length === 0) {
+      return { translations: results, phonetics, skipped, fallbackUsed: null };
+    }
+
+    const wholeSameLang = isSameLanguage(sl, tl);
+    const candidateIndices = [];
+    const candidateKeys = [];
+
+    for (let idx = 0; idx < texts.length; idx++) {
+      const t = String(texts[idx] || "").trim();
+      if (!t || wholeSameLang || (sl === "auto" && detectTextMatchesTarget(t, tl))) {
+        skipped[idx] = true;
+        continue;
+      }
+      candidateIndices.push(idx);
+      candidateKeys.push(buildTranslationCacheKey(provider, settings, sl, tl, t, needPhonetic));
+    }
+
+    const missingIndices = [];
+    const missingTexts = [];
+    const missingKeys = [];
+
+    if (!forceRefresh && candidateIndices.length > 0) {
+      const idbLookupKeys = [];
+      const idbLookupPos = [];
+      candidateIndices.forEach((origIdx, k) => {
+        const cacheKey = candidateKeys[k];
+        if (cacheStore.l1TransCache.has(cacheKey)) {
+          const cached = cacheStore.l1TransCache.get(cacheKey);
+          results[origIdx] = cached.tr || "";
+          phonetics[origIdx] = cached.ph || "";
+        } else {
+          idbLookupKeys.push(cacheKey);
+          idbLookupPos.push(k);
+        }
+      });
+
+      const idbHits = await cacheStore.idbGetMany("translations", idbLookupKeys, TRANS_CACHE_TTL_MS);
+      idbLookupPos.forEach((k) => {
+        const origIdx = candidateIndices[k];
+        const cacheKey = candidateKeys[k];
+        const hit = idbHits.get(cacheKey);
+        if (hit && hit.tr) {
+          cacheStore.l1Set(cacheStore.l1TransCache, cacheKey, { tr: hit.tr, ph: hit.ph || "" });
+          results[origIdx] = hit.tr;
+          phonetics[origIdx] = hit.ph || "";
+        } else {
+          missingIndices.push(origIdx);
+          missingTexts.push(String(texts[origIdx] || "").trim());
+          missingKeys.push(cacheKey);
+        }
+      });
+    } else {
+      candidateIndices.forEach((origIdx, k) => {
+        missingIndices.push(origIdx);
+        missingTexts.push(String(texts[origIdx] || "").trim());
+        missingKeys.push(candidateKeys[k]);
+      });
+    }
+
+    let fallbackUsed = null;
+    if (missingTexts.length > 0) {
+      const { uniqueTexts, indexMap } = dedupeBatchTexts(missingTexts);
+
+      let uniqueTranslated = null;
+      let primaryErr = null;
+      try {
+        uniqueTranslated = await runProviderBatch(provider, uniqueTexts, sl, tl, settings);
+      } catch (err) {
+        primaryErr = err;
+        const fallbacks = getFallbackChain(provider, settings.fallbackProvider);
+        for (const fb of fallbacks) {
+          const reqOrigins = getRequiredOriginsForProvider(fb, settings);
+          if (!(await hasOriginsPermission(reqOrigins, api))) continue;
+          try {
+            uniqueTranslated = await runProviderBatch(fb, uniqueTexts, sl, tl, settings);
+            fallbackUsed = fb;
+            break;
+          } catch {}
+        }
+        if (!uniqueTranslated) throw primaryErr;
+      }
+
+      let uniquePhonetics = new Array(uniqueTexts.length).fill("");
+      if (needPhonetic) {
+        uniquePhonetics = await fetchPhoneticsBatch(uniqueTexts, sl, tl);
+      }
+
+      const now = Date.now();
+      const toPersist = [];
+      missingIndices.forEach((origIdx, k) => {
+        const uIdx = indexMap[k];
+        const tr = uniqueTranslated[uIdx] || "";
+        const ph = uniquePhonetics[uIdx] || "";
+        results[origIdx] = tr;
+        phonetics[origIdx] = ph;
+        if (tr && !fallbackUsed) {
+          const key = missingKeys[k];
+          cacheStore.l1Set(cacheStore.l1TransCache, key, { tr, ph });
+          toPersist.push({ k: key, tr, ph, ts: now });
+        }
+      });
+
+      if (toPersist.length > 0) {
+        cacheStore.idbPutMany("translations", toPersist, 12000).catch(() => {});
+      }
+    }
+
+    if (needPhonetic && wholeSameLang) {
+      const phs = await fetchPhoneticsBatch(texts, sl, tl);
+      phs.forEach((p, i) => {
+        phonetics[i] = p;
+      });
+    }
+
+    return { translations: results, phonetics, skipped, fallbackUsed };
+  }
+
+  function decodeBasicHtmlEntities(str) {
+    return String(str || "")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">");
+  }
+
+  function extractGoogleExamples(data) {
+    const rawList = Array.isArray(data?.[13]?.[0]) ? data[13][0] : [];
+    const candidates = [];
+    const seen = new Set();
+    for (const row of rawList) {
+      const rawHtml = Array.isArray(row) && typeof row[0] === "string" ? row[0] : "";
+      if (!rawHtml) continue;
+      const clean = decodeBasicHtmlEntities(rawHtml.replace(/<[^>]+>/g, ""))
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!clean || clean.length > 180) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push({ orig: clean, trans: "" });
+    }
+    // Prefer full sentences (>= 4 words or >= 18 chars) over 2-word fragments when available
+    candidates.sort((a, b) => {
+      const aFull = a.orig.split(/\s+/).length >= 4 || a.orig.length >= 18 ? 1 : 0;
+      const bFull = b.orig.split(/\s+/).length >= 4 || b.orig.length >= 18 ? 1 : 0;
+      return bFull - aFull;
+    });
+    return candidates.slice(0, 2);
+  }
+
+  function parseAiLookupResponse(rawText) {
+    const raw = String(rawText || "").trim();
+    if (!raw) return { note: "", examples: [] };
+    try {
+      let cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+      const s = cleaned.indexOf("{");
+      const e = cleaned.lastIndexOf("}");
+      if (s !== -1 && e > s) cleaned = cleaned.slice(s, e + 1);
+      const parsed = JSON.parse(cleaned);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const note = typeof parsed.note === "string" ? parsed.note.trim() : "";
+        const examples = Array.isArray(parsed.examples)
+          ? parsed.examples
+              .filter((ex) => ex && typeof ex.orig === "string" && ex.orig.trim())
+              .slice(0, 2)
+              .map((ex) => ({
+                orig: ex.orig.trim().slice(0, 200),
+                trans: typeof ex.trans === "string" ? ex.trans.trim().slice(0, 240) : ""
+              }))
+          : [];
+        if (note || examples.length > 0) return { note, examples };
+      }
+    } catch {}
+    return { note: raw, examples: [] };
+  }
+
+  async function lookupWord(text, sl, tl, settings, contextSentence = "") {
+    let mainTranslation = "";
+    let phonetic = "";
+    let detectedLang = sl && sl !== "auto" ? sl : "";
+    const dictEntries = [];
+    let examples = [];
+
+    try {
+      const data = await translateGoogleSingle(text, sl, tl, true);
+      if (Array.isArray(data?.[0])) {
+        mainTranslation = data[0].map((item) => (Array.isArray(item) && item[0] ? item[0] : "")).join("").trim();
+        const phonItem = data[0].find((item) => Array.isArray(item) && typeof item[3] === "string" && item[3].trim());
+        if (phonItem) phonetic = phonItem[3].trim();
+      }
+      if (typeof data?.[2] === "string" && data[2].trim()) {
+        detectedLang = data[2].trim();
+      }
+      if (Array.isArray(data?.[1])) {
+        data[1].forEach((entry) => {
+          if (Array.isArray(entry) && Array.isArray(entry[1]) && entry[1].length > 0) {
+            dictEntries.push({ pos: entry[0] || "", terms: entry[1].slice(0, 4).join(", ") });
+          }
+        });
+      }
+      examples = extractGoogleExamples(data);
+
+      // Google Translate omits dt=ex examples for sentence-cased / capitalized words (e.g. "Beautiful", "Running").
+      // Retry in lowercase with resolved sourceLang so first-word-of-sentence lookups still get full examples.
+      const lowerText = String(text || "").toLowerCase();
+      if (examples.length === 0 && lowerText && lowerText !== text && !/^[A-Z0-9]{2,}$/.test(text)) {
+        try {
+          const lowerData = await translateGoogleSingle(lowerText, detectedLang || sl, tl, true);
+          examples = extractGoogleExamples(lowerData);
+          if (dictEntries.length === 0 && Array.isArray(lowerData?.[1])) {
+            lowerData[1].forEach((entry) => {
+              if (Array.isArray(entry) && Array.isArray(entry[1]) && entry[1].length > 0) {
+                dictEntries.push({ pos: entry[0] || "", terms: entry[1].slice(0, 4).join(", ") });
+              }
+            });
+          }
+          if (!phonetic && Array.isArray(lowerData?.[0])) {
+            const phonItem = lowerData[0].find((item) => Array.isArray(item) && typeof item[3] === "string" && item[3].trim());
+            if (phonItem) phonetic = phonItem[3].trim();
+          }
+        } catch {}
+      }
+    } catch {
+      try {
+        const simple = await translateGoogleSingle(text, sl, tl, false);
+        if (Array.isArray(simple?.[0])) {
+          mainTranslation = simple[0].map((item) => (Array.isArray(item) && item[0] ? item[0] : "")).join("").trim();
+        }
+        if (typeof simple?.[2] === "string" && simple[2].trim()) {
+          detectedLang = simple[2].trim();
+        }
+      } catch {
+        const bingRes = await runProviderBatch("microsoft", [text], sl, tl, settings);
+        mainTranslation = bingRes[0] || "";
+      }
+    }
+
+    if (!mainTranslation) throw new Error("Không nhận được bản dịch");
+
+    let aiContextNote = "";
+    const isAI = ["gemini", "groq", "ollama", "custom"].includes(settings.provider);
+    if (isAI) {
+      try {
+        const langName = LANG_NAMES[tl] || tl;
+        const contextPart = contextSentence
+          ? ` trong câu phụ đề: "${contextSentence}".`
+          : ".";
+        const prompt = `Với từ/cụm từ "${text}"${contextPart}
+Hãy trả về DUY NHẤT một JSON object hợp lệ (không markdown) theo định dạng:
+{"note": "Giải thích ngắn gọn 1-2 câu bằng ${langName} về nghĩa/sắc thái của từ", "examples": [{"orig": "Câu ví dụ tự nhiên 1 dùng từ này (ngôn ngữ gốc)", "trans": "Bản dịch câu 1 sang ${langName}"}, {"orig": "Câu ví dụ tự nhiên 2 dùng từ này (ngôn ngữ gốc)", "trans": "Bản dịch câu 2 sang ${langName}"}]}`;
+        const rawAi = await runAIText(prompt, settings, true);
+        const parsedAi = parseAiLookupResponse(rawAi);
+        aiContextNote = parsedAi.note;
+        if (parsedAi.examples.length > 0) {
+          examples = parsedAi.examples;
+        }
+      } catch (e) {
+        if (contextSentence) aiContextNote = `(${e.message})`;
+      }
+    }
+
+    // Translate Google dt=ex examples into target language if still untranslated
+    if (examples.length > 0 && examples.some((ex) => !ex.trans)) {
+      try {
+        const exTexts = examples.map((ex) => ex.orig);
+        const exTrans = await runProviderBatch("google", exTexts, detectedLang || sl || "auto", tl, settings);
+        if (Array.isArray(exTrans)) {
+          examples = examples.map((ex, i) => ({
+            orig: ex.orig,
+            trans: ex.trans || exTrans[i] || ""
+          }));
+        }
+      } catch {}
+    }
+
+    return {
+      translation: mainTranslation,
+      phonetic,
+      dictEntries,
+      aiContextNote,
+      detectedLang,
+      examples
+    };
+  }
+
+  return { runBatchTranslate, lookupWord };
+}
