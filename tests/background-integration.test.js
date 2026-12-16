@@ -281,6 +281,38 @@ test("background returns CJK phonetics when showPhonetic is enabled", async () =
   assert.equal(res.phonetics[0], "Nǐ hǎo");
 });
 
+test("background returns marked batch phonetics for Japanese (spaced markers) and non-Latin scripts (Russian, Thai, Arabic, Hindi)", async () => {
+  const { dispatch } = createBgHarness({
+    storedSettings: { provider: "google", targetLang: "vi", showPhonetic: false },
+    fetchImpl: async (url) => {
+      if (url.includes("clients5.google.com")) {
+        return makeRes(["Xin chào", "Cảm ơn", "Tạm biệt", "OK"]);
+      }
+      if (url.includes("dt=rm")) {
+        // Simulate Google Japanese dt=rm turning \n[[1]]\n into " [ [1 ] ] " on a single line
+        return makeRes([
+          [
+            ["Translated", "Orig", null, null],
+            [null, null, null, "Kon'nichiwa [ [1 ] ] arigatō [ [2 ] ] sayōnara"]
+          ]
+        ]);
+      }
+      return makeRes([[["Xin chào"]]]);
+    }
+  });
+
+  const res = await dispatch({
+    type: "TRANSLATE_BATCH",
+    texts: ["こんにちは", "ありがとう", "さようなら", "OK"],
+    sourceLang: "ja",
+    targetLang: "vi",
+    needPhonetic: true
+  });
+  assert.equal(res.success, true);
+  assert.deepEqual(res.translations, ["Xin chào", "Cảm ơn", "Tạm biệt", "OK"]);
+  assert.deepEqual(res.phonetics, ["Kon'nichiwa", "arigatō", "sayōnara", ""]);
+});
+
 test("background lyrics fetches SponsorBlock only when enableSponsorBlock is true", async () => {
   const called = [];
   const { dispatch } = createBgHarness({

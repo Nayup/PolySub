@@ -34,8 +34,10 @@ export const SHADOW_OVERLAY_CSS = `
   }
   #lt-overlay {
     --lt-orig-size: 22px;
+    --lt-phonetic-size: 15px;
     --lt-trans-size: 16px;
     --lt-orig-color: #eef3fb;
+    --lt-phonetic-color: #9de8d4;
     --lt-trans-color: #ecd08b;
     --lt-max-width: 92%;
     --lt-bg: rgba(14, 20, 36, 0.82);
@@ -65,6 +67,10 @@ export const SHADOW_OVERLAY_CSS = `
   #lt-overlay.lt-tab-hidden, #lt-overlay.lt-tab-hidden * {
     animation-play-state: paused !important;
     transition: none !important;
+  }
+  #lt-overlay.lt-no-anim, #lt-overlay.lt-no-anim *,
+  .lt-no-anim, .lt-no-anim * {
+    animation: none !important;
   }
   #lt-overlay.lt-dragging {
     user-select: none;
@@ -104,11 +110,12 @@ export const SHADOW_OVERLAY_CSS = `
     text-shadow: 0 2px 6px rgba(0, 0, 0, 0.88);
   }
   .lt-overlay-phonetic {
+    --lt-orig-color: var(--lt-phonetic-color);
     max-width: 100%;
     overflow-wrap: break-word;
-    font-size: calc(var(--lt-trans-size) * 0.84);
-    color: #9de8d4;
-    line-height: 1.3;
+    font-size: var(--lt-phonetic-size);
+    color: var(--lt-phonetic-color);
+    line-height: 1.32;
     margin-bottom: 3px;
     letter-spacing: 0.2px;
     text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9);
@@ -125,7 +132,10 @@ export const SHADOW_OVERLAY_CSS = `
   .lt-word.lt-word-cjk {
     padding: 1px 1px;
   }
-  .lt-word:hover {
+  .lt-overlay-phonetic .lt-word {
+    cursor: default;
+  }
+  .lt-overlay-orig .lt-word:hover {
     background-color: rgba(var(--lt-glow-rgb), 0.24);
     color: var(--lt-glow-color) !important;
     text-shadow: 0 0 10px rgba(var(--lt-glow-rgb), 0.75), 0 2px 5px rgba(0, 0, 0, 0.9) !important;

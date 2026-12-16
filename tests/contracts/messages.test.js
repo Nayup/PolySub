@@ -15,6 +15,7 @@ test("PR-3 Contracts: wire messages and storage keys match exact extension proto
   assert.equal(MSG.TRANSLATE_WORD, "TRANSLATE_WORD");
   assert.equal(MSG.FETCH_LRCLIB_LYRICS, "FETCH_LRCLIB_LYRICS");
   assert.equal(MSG.FETCH_BILI_SUB_URL, "FETCH_BILI_SUB_URL");
+  assert.equal(MSG.FETCH_TTS_AUDIO, "FETCH_TTS_AUDIO");
   assert.equal(MSG.WHISPER_TRANSCRIBE, "WHISPER_TRANSCRIBE");
   assert.equal(MSG.CHECK_ASR_READY, "CHECK_ASR_READY");
   assert.equal(MSG.TEST_TRANSLATE, "TEST_TRANSLATE");

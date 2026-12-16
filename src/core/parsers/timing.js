@@ -1,13 +1,16 @@
 export function buildEstimatedWords(text, startMs, endMs) {
   const tokens = String(text || "").split(/\s+/).filter(Boolean);
-  const totalChars = tokens.reduce((acc, w) => acc + w.length, 0) || 1;
+  // Add a per-word baseline (+2.5) so short words ("I", "a", "to") don't flash in <70ms
+  const weights = tokens.map((w) => Math.max(1, w.length) + 2.5);
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
   const rawDur = Math.max(250, endMs - startMs);
-  const speechCap = Math.max(700, totalChars * 95 + tokens.length * 55);
-  const spanMs = Math.min(rawDur * 0.85, speechCap);
+  const totalChars = tokens.reduce((acc, w) => acc + w.length, 0) || 1;
+  const speechCap = Math.max(900, totalChars * 115 + tokens.length * 65);
+  const spanMs = Math.min(rawDur * 0.92, Math.max(rawDur * 0.78, speechCap));
   let acc = 0;
-  return tokens.map((tk) => {
-    const wStart = startMs + Math.round((acc / totalChars) * spanMs);
-    acc += tk.length;
+  return tokens.map((tk, idx) => {
+    const wStart = startMs + Math.round((acc / totalWeight) * spanMs);
+    acc += weights[idx];
     return { text: tk, startMs: wStart };
   });
 }
@@ -60,26 +63,35 @@ export function findNearestSubtitleIndex(subs, ms, cur = -1) {
 }
 
 export function mapRealWordStartsToTokens(subWords, wordTokens) {
-  if (!Array.isArray(subWords) || subWords.length === 0) return null;
+  if (!Array.isArray(subWords) || subWords.length === 0 || !Array.isArray(wordTokens) || wordTokens.length === 0) {
+    return null;
+  }
   if (subWords.length === wordTokens.length) {
     return subWords.map((w) => w.startMs);
   }
-  // Map character-timed CJK lyrics onto Intl.Segmenter word tokens
-  const totalSubChars = subWords.reduce((acc, w) => acc + String(w.text || "").length, 0);
-  const totalTkChars = wordTokens.reduce((acc, tk) => acc + tk.text.length, 0);
-  if (Math.abs(totalSubChars - totalTkChars) <= 2) {
-    const charStarts = [];
-    subWords.forEach((w) => {
-      const len = Math.max(1, String(w.text || "").length);
-      for (let c = 0; c < len; c++) charStarts.push(w.startMs);
-    });
-    const mapped = [];
-    let pos = 0;
-    for (const tk of wordTokens) {
-      mapped.push(charStarts[Math.min(pos, charStarts.length - 1)]);
-      pos += tk.text.length;
-    }
-    return mapped;
+  // Build character-level timestamp stream from subWords so CJK Intl.Segmenter tokens,
+  // split contractions, or punctuation differences still keep real YouTube/eLRC word timing.
+  const charStarts = [];
+  subWords.forEach((w) => {
+    const clean = String(w.text || "").replace(/\s+/g, "");
+    const len = Math.max(1, clean.length);
+    for (let c = 0; c < len; c++) charStarts.push(w.startMs);
+  });
+  if (charStarts.length === 0) return null;
+
+  const totalTkChars = wordTokens.reduce((acc, tk) => acc + Math.max(1, String(tk.text || "").replace(/\s+/g, "").length), 0);
+  if (totalTkChars === 0) return null;
+
+  const scale = charStarts.length / totalTkChars;
+  const mapped = [];
+  let pos = 0;
+  let lastMs = charStarts[0];
+  for (const tk of wordTokens) {
+    const charIdx = Math.min(charStarts.length - 1, Math.max(0, Math.round(pos * scale)));
+    const ms = Math.max(lastMs, charStarts[charIdx]);
+    mapped.push(ms);
+    lastMs = ms;
+    pos += Math.max(1, String(tk.text || "").replace(/\s+/g, "").length);
   }
-  return null;
+  return mapped;
 }

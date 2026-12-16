@@ -25,7 +25,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
     origP.textContent = sub.text;
     contentDiv.appendChild(origP);
 
-    if (sub.phonetic) {
+    if (sub.phonetic && store.state.appearance.showPhonetic) {
       const phonP = document.createElement("div");
       phonP.className = "lt-sub-phon";
       phonP.textContent = sub.phonetic;
@@ -160,7 +160,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
       if (rowEl) {
         const node = rowEl.querySelector(".lt-sub-trans");
         if (node) node.textContent = tr || "";
-        if (ph) {
+        if (ph && store.state.appearance.showPhonetic) {
           let phNode = rowEl.querySelector(".lt-sub-phon");
           if (!phNode) {
             phNode = document.createElement("div");

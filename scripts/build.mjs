@@ -73,12 +73,25 @@ function copyManifestIcons(manifest) {
   }
 }
 
+function copyIpaDataAssets() {
+  const srcDir = path.join(ROOT, "assets", "ipa");
+  if (!fs.existsSync(srcDir)) return;
+  const dstDir = path.join(DIST, "data");
+  ensureDir(dstDir);
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith(".tsv.gz")) {
+      fs.copyFileSync(path.join(srcDir, entry.name), path.join(dstDir, entry.name));
+    }
+  }
+}
+
 function copyStaticAssets() {
   ensureDir(DIST);
   const manifest = transformManifest();
   transformHtml("popup.html", "popup.js");
   transformHtml("options.html", "options.js");
   copyManifestIcons(manifest);
+  copyIpaDataAssets();
 }
 
 function cleanDist() {

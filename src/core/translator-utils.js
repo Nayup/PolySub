@@ -36,11 +36,17 @@ export function getProviderModel(provider, settings = {}) {
   return "";
 }
 
-export function buildTranslationCacheKey(provider, settings, sl, tl, text, needPhonetic = false) {
+export function buildTranslationCacheKey(provider, settings, sl, tl, text, needPhonetic = false, ipaAccent = "auto") {
   const model = getProviderModel(provider, settings);
   const isAI = ["gemini", "groq", "ollama", "custom"].includes(provider);
   const promptHash = isAI ? hashString(settings?.customPrompt || "") : "0";
-  const phFlag = needPhonetic ? "p1" : "p0";
+  const phFlag = !needPhonetic
+    ? "p0"
+    : ipaAccent === "en-GB"
+      ? "p1gb"
+      : ipaAccent === "en-US"
+        ? "p1us"
+        : "p1";
   return `${provider}|${model}|${promptHash}|${phFlag}|${sl || "auto"}|${tl || "vi"}|${text}`;
 }
 

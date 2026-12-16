@@ -147,3 +147,48 @@ test("PR-5D ShortcutController blocks editable targets and resolves Telex IME sh
     "replay"
   );
 });
+
+test("Phonetic Layers: mergeAppearance migrates legacy displayMode, supports independent 3-layer flags, and ContentStore inherits legacy showPhonetic", async () => {
+  const { mergeAppearance } = await import("../../src/core/constants.js");
+  const { needsPhoneticRomanization } = await import("../../src/core/language.js");
+  const { createContentStore } = await import("../../src/features/overlay/content-store.js");
+
+  const legacyOrig = mergeAppearance({ displayMode: "orig" });
+  assert.equal(legacyOrig.showOrig, true);
+  assert.equal(legacyOrig.showTrans, false);
+  assert.equal(legacyOrig.showPhonetic, false);
+  assert.equal(legacyOrig.phoneticSize, 15);
+  assert.equal(legacyOrig.phoneticColor, "#9de8d4");
+
+  const legacyTrans = mergeAppearance({ displayMode: "trans" });
+  assert.equal(legacyTrans.showOrig, false);
+  assert.equal(legacyTrans.showTrans, true);
+
+  const customLayers = mergeAppearance({ showOrig: false, showPhonetic: true, showTrans: true, phoneticSize: 20, phoneticColor: "#ff00aa" });
+  assert.equal(customLayers.showOrig, false);
+  assert.equal(customLayers.showPhonetic, true);
+  assert.equal(customLayers.showTrans, true);
+  assert.equal(customLayers.displayMode, "trans");
+  assert.equal(customLayers.phoneticSize, 20);
+  assert.equal(customLayers.phoneticColor, "#ff00aa");
+
+  // Non-Latin script detection covers CJK + Russian, Thai, Arabic, Hindi, Greek
+  assert.equal(needsPhoneticRomanization("你好世界"), true);
+  assert.equal(needsPhoneticRomanization("こんにちは"), true);
+  assert.equal(needsPhoneticRomanization("안녕하세요"), true);
+  assert.equal(needsPhoneticRomanization("Привет мир"), true);
+  assert.equal(needsPhoneticRomanization("สวัสดีครับ"), true);
+  assert.equal(needsPhoneticRomanization("مرحبا بالعالم"), true);
+  assert.equal(needsPhoneticRomanization("नमस्ते दुनिया"), true);
+  assert.equal(needsPhoneticRomanization("Hello world"), false);
+  assert.equal(needsPhoneticRomanization("Xin chào các bạn"), false);
+
+  // ContentStore inherits legacy ltSettings.showPhonetic when ltAppearance.showPhonetic is absent, then respects explicit boolean
+  const store = createContentStore();
+  store.applyStoredAppearance({ displayMode: "both" }, { showPhonetic: true });
+  assert.equal(store.isPhoneticEnabled(), true);
+  const { prevPhonetic, next } = store.applyStoredAppearance({ showPhonetic: false });
+  assert.equal(prevPhonetic, true);
+  assert.equal(next.showPhonetic, false);
+  assert.equal(store.isPhoneticEnabled(), false);
+});

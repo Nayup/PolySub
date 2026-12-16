@@ -15,7 +15,7 @@ function buildTimestampUrl(rawUrl, timeSec) {
   }
 }
 
-export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSavedWords, t }) {
+export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSavedWords, sendBgMessage, t }) {
   const vocabSearchEl = document.getElementById("vocab-search");
 
   async function render() {
@@ -84,7 +84,7 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
       speak.className = "pill-btn";
       speak.textContent = "🔊";
       speak.addEventListener("click", () => {
-        speakText(item.word, inferSpeechLang(item.word, item.lang || ""));
+        speakText(item.word, inferSpeechLang(item.word, item.lang || ""), { sendBgMessage });
       });
       const del = document.createElement("button");
       del.className = "pill-btn danger";

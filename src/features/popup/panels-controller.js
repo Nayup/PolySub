@@ -1,4 +1,4 @@
-import { mergeAppearance } from "../../core/constants.js";
+import { deriveDisplayMode, mergeAppearance } from "../../core/constants.js";
 import { MSG } from "../../core/messages.js";
 import { createScrollablePicker } from "../ui-shared/scrollable-picker.js";
 
@@ -12,6 +12,7 @@ export function createPanelsController({
   lyricsOrigins,
   showStatus,
   renderToggleButtons,
+  onAppearanceUpdated,
   t
 }) {
   const glowPicker = createScrollablePicker(els.appGlowMode, { smartOpenUp: false });
@@ -23,10 +24,15 @@ export function createPanelsController({
 
   function fillAppearanceInputs() {
     const a = store.state.appearance;
-    els.appDisplayMode.value = a.displayMode || "both";
+    if (els.appShowOrig) els.appShowOrig.checked = a.showOrig !== false;
+    if (els.appShowPhonetic) els.appShowPhonetic.checked = !!a.showPhonetic;
+    if (els.appShowTrans) els.appShowTrans.checked = a.showTrans !== false;
+    if (els.appIpaAccent) els.appIpaAccent.value = a.ipaAccent || "auto";
     els.appOrigSize.value = a.origSize || 22;
+    if (els.appPhoneticSize) els.appPhoneticSize.value = a.phoneticSize || 15;
     els.appTransSize.value = a.transSize || 16;
     els.appOrigColor.value = a.origColor || "#eef3fb";
+    if (els.appPhoneticColor) els.appPhoneticColor.value = a.phoneticColor || "#9de8d4";
     els.appTransColor.value = a.transColor || "#ecd08b";
     els.appBgOpacity.value = a.bgOpacity ?? 82;
     els.appBottom.value = a.bottomOffset ?? 58;
@@ -38,6 +44,7 @@ export function createPanelsController({
     if (els.appLineAnim) els.appLineAnim.value = a.lineTransition || "none";
 
     els.valOrigSize.textContent = a.origSize + "px";
+    if (els.valPhoneticSize) els.valPhoneticSize.textContent = (a.phoneticSize || 15) + "px";
     els.valTransSize.textContent = a.transSize + "px";
     els.valBgOpacity.textContent = (a.bgOpacity ?? 82) + "%";
     els.valBottom.textContent = (a.bottomOffset ?? 58) + "px";
@@ -47,13 +54,37 @@ export function createPanelsController({
   }
 
   function readAndBroadcastAppearance(ev) {
+    // Prevent hiding all 3 subtitle layers simultaneously
+    if (
+      els.appShowOrig &&
+      els.appShowPhonetic &&
+      els.appShowTrans &&
+      !els.appShowOrig.checked &&
+      !els.appShowPhonetic.checked &&
+      !els.appShowTrans.checked &&
+      ev?.target &&
+      ev.target.type === "checkbox"
+    ) {
+      ev.target.checked = true;
+    }
+
+    const prevPhonetic = !!store.state.appearance.showPhonetic;
+    const showOrig = els.appShowOrig ? els.appShowOrig.checked : true;
+    const showPhonetic = els.appShowPhonetic ? els.appShowPhonetic.checked : false;
+    const showTrans = els.appShowTrans ? els.appShowTrans.checked : true;
     const resetPos = ev && ev.target === els.appBottom;
     const appearancePatch = {
       ...(resetPos ? { posX: null, posY: null } : {}),
-      displayMode: els.appDisplayMode.value,
+      displayMode: deriveDisplayMode(showOrig, showTrans),
+      showOrig,
+      showPhonetic,
+      showTrans,
+      ipaAccent: els.appIpaAccent ? els.appIpaAccent.value : "auto",
       origSize: parseInt(els.appOrigSize.value, 10),
+      phoneticSize: els.appPhoneticSize ? parseInt(els.appPhoneticSize.value, 10) : 15,
       transSize: parseInt(els.appTransSize.value, 10),
       origColor: els.appOrigColor.value,
+      phoneticColor: els.appPhoneticColor ? els.appPhoneticColor.value : "#9de8d4",
       transColor: els.appTransColor.value,
       bgOpacity: parseInt(els.appBgOpacity.value, 10),
       bottomOffset: parseInt(els.appBottom.value, 10),
@@ -67,6 +98,7 @@ export function createPanelsController({
     };
     store.state.appearance = { ...store.state.appearance, ...appearancePatch };
     els.valOrigSize.textContent = store.state.appearance.origSize + "px";
+    if (els.valPhoneticSize) els.valPhoneticSize.textContent = store.state.appearance.phoneticSize + "px";
     els.valTransSize.textContent = store.state.appearance.transSize + "px";
     els.valBgOpacity.textContent = store.state.appearance.bgOpacity + "%";
     els.valBottom.textContent = store.state.appearance.bottomOffset + "px";
@@ -74,6 +106,9 @@ export function createPanelsController({
     els.valGlowSpeed.textContent = store.state.appearance.glowSpeed.toFixed(1) + "x";
 
     patchAppearance(appearancePatch).catch(() => {});
+    if (prevPhonetic !== showPhonetic && typeof onAppearanceUpdated === "function") {
+      onAppearanceUpdated();
+    }
   }
 
   function closeAllPanelsExcept(keepPanel) {
@@ -119,10 +154,15 @@ export function createPanelsController({
   }
 
   [
-    els.appDisplayMode,
+    els.appShowOrig,
+    els.appShowPhonetic,
+    els.appShowTrans,
+    els.appIpaAccent,
     els.appOrigSize,
+    els.appPhoneticSize,
     els.appTransSize,
     els.appOrigColor,
+    els.appPhoneticColor,
     els.appTransColor,
     els.appBgOpacity,
     els.appBottom,
@@ -134,7 +174,7 @@ export function createPanelsController({
     els.appLineAnim
   ].forEach((el) => {
     if (!el) return;
-    el.addEventListener("input", readAndBroadcastAppearance);
+    if (el.type !== "checkbox") el.addEventListener("input", readAndBroadcastAppearance);
     el.addEventListener("change", readAndBroadcastAppearance);
   });
 
@@ -149,6 +189,7 @@ export function createPanelsController({
     store.state.appearance = mergeAppearance(null);
     fillAppearanceInputs();
     resetAppearance().catch(() => {});
+    if (typeof onAppearanceUpdated === "function") onAppearanceUpdated();
   });
 
   if (els.btnLyrics && els.lyricsPanel) {

@@ -81,18 +81,29 @@ export function createYoutubeMainHook() {
       lastVideoId = currentVideoId;
       capturedForVideo = null;
 
-      const tracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-      const mappedTracks = tracks.map((t) => ({
+      const captionRenderer = playerResponse?.captions?.playerCaptionsTracklistRenderer;
+      const tracks = captionRenderer?.captionTracks || [];
+      const defaultIdx = Number.isInteger(captionRenderer?.audioTracks?.[0]?.defaultCaptionTrackIndex)
+        ? captionRenderer.audioTracks[0].defaultCaptionTrackIndex
+        : -1;
+      const mappedTracks = tracks.map((t, idx) => ({
         languageCode: t.languageCode,
         vssId: t.vssId,
         name: t.name?.simpleText || t.name?.runs?.map((r) => r.text).join("") || t.languageCode,
         baseUrl: t.baseUrl,
-        isAuto: t.kind === "asr"
+        isAuto: t.kind === "asr",
+        isDefault: idx === defaultIdx
       }));
 
       postToPage({ type: "LT_CAPTIONS_DATA", videoId: currentVideoId, tracks: mappedTracks });
       if (mappedTracks.length > 0) {
-        triggerPlayerCaptions(mappedTracks.find((t) => !t.isAuto) || mappedTracks[0]);
+        const preferred =
+          mappedTracks.find((t) => t.isDefault && !t.isAuto) ||
+          mappedTracks.find((t) => t.isDefault) ||
+          mappedTracks.find((t) => /^en\b/i.test(t.languageCode || "") && !t.isAuto) ||
+          mappedTracks.find((t) => !t.isAuto) ||
+          mappedTracks[0];
+        triggerPlayerCaptions(preferred);
       }
     }
 

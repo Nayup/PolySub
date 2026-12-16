@@ -222,12 +222,46 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
 
   onStorageChanged((changes) => {
     if (changes.ltAppearance?.newValue) {
-      const { prevGlow, next } = store.applyStoredAppearance(changes.ltAppearance.newValue);
+      const prevAp = store.config.appearance;
+      const { prevGlow, prevPhonetic, prevIpaAccent, next } = store.applyStoredAppearance(changes.ltAppearance.newValue);
       overlay.applyAppearance();
-      if (store.playback.activeIndex !== -1) overlay.render(store.track.subtitles[store.playback.activeIndex]);
+      const needsDomRebuild =
+        prevAp.showOrig !== next.showOrig ||
+        prevPhonetic !== next.showPhonetic ||
+        prevAp.showTrans !== next.showTrans ||
+        prevGlow !== next.glowMode ||
+        prevAp.glowSpeed !== next.glowSpeed ||
+        prevAp.lineTransition !== next.lineTransition;
+      if (needsDomRebuild && store.playback.activeIndex !== -1) {
+        overlay.render(store.track.subtitles[store.playback.activeIndex]);
+      }
       if (prevGlow !== next.glowMode && store.playback.videoEl && !store.playback.videoEl.paused) {
         playbackSync.stopSyncTimer();
         playbackSync.startSyncTimer();
+      }
+      const phoneticToggled = prevPhonetic !== next.showPhonetic;
+      const accentChanged = prevIpaAccent !== (next.ipaAccent || "auto");
+      if (accentChanged && next.showPhonetic && store.track.subtitles.length > 0) {
+        store.track.subtitles.forEach((s) => {
+          s.phonetic = "";
+          s.phoneticChecked = false;
+        });
+        if (store.playback.activeIndex !== -1) {
+          overlay.updateTranslationOnly(store.track.subtitles[store.playback.activeIndex]);
+        }
+        batchOrchestrator.translateAllSubtitles(store.track.currentLang, null, {
+          fullVideo: !store.config.settings.slidingWindowTranslate,
+          forceRefresh: false
+        });
+      } else if (phoneticToggled || (accentChanged && next.showPhonetic)) {
+        if (!prevPhonetic && next.showPhonetic && store.track.subtitles.length > 0) {
+          batchOrchestrator.translateAllSubtitles(store.track.currentLang, null, {
+            fullVideo: !store.config.settings.slidingWindowTranslate,
+            forceRefresh: false
+          });
+        } else if (typeof adapter.onPhoneticToggle === "function") {
+          adapter.onPhoneticToggle(adapterCtx);
+        }
       }
     }
     if (changes.ltSettings?.newValue) {
@@ -304,7 +338,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
         return false;
       }
       store.setSubtitles(parsed, {
-        lang: msg.sourceLang || adapter.defaultLang,
+        lang: msg.sourceLang || "auto",
         isLrclib: false,
         offsetMs: 0
       });
@@ -365,13 +399,23 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       if (res?.ltSettings) {
         store.applyStoredSettings(res.ltSettings, { initFlags: true });
       }
+      let glowChanged = false;
       if (res?.ltAppearance) {
-        store.applyStoredAppearance(res.ltAppearance);
+        const { prevGlow, next } = store.applyStoredAppearance(res.ltAppearance, res?.ltSettings);
+        glowChanged = prevGlow !== next.glowMode;
         if (!res.ltAppearance.glowV2Migrated) migrateGlowV2(api).catch(() => {});
         overlay.applyAppearance();
       } else {
-        store.applyStoredAppearance(null);
+        const { prevGlow, next } = store.applyStoredAppearance(null, res?.ltSettings);
+        glowChanged = prevGlow !== next.glowMode;
         migrateGlowV2(api).catch(() => {});
+      }
+      if (store.playback.activeIndex !== -1 && store.track.subtitles[store.playback.activeIndex]) {
+        overlay.render(store.track.subtitles[store.playback.activeIndex]);
+      }
+      if (glowChanged && store.playback.videoEl && !store.playback.videoEl.paused) {
+        playbackSync.stopSyncTimer();
+        playbackSync.startSyncTimer();
       }
       document.body?.classList.toggle("lt-hide-yt-subs", store.config.enabled && store.config.settings.autoHideYtSubs);
       playerToggle.update();

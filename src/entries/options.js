@@ -1,4 +1,5 @@
 import { getApi } from "../platform/api.js";
+import { sendRuntimeMessage } from "../platform/messaging.js";
 import { mergeAppearance, mergeSettings } from "../core/constants.js";
 import { applyDtI18n, dtT } from "../i18n/index.js";
 import {
@@ -57,6 +58,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     getSavedWords: () => getSavedWords(api),
     deleteSavedWord: (word, savedAt) => deleteSavedWord(word, savedAt, api),
     clearSavedWords: () => clearSavedWords(api),
+    sendBgMessage: (payload) => sendRuntimeMessage(payload, api),
     t
   });
 
@@ -112,6 +114,13 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     const stored = await getStorageKeys(["ltSettings", "ltAppearance"], api);
     store.settings = mergeSettings(stored?.ltSettings);
     store.appearance = mergeAppearance(stored?.ltAppearance);
+    if (
+      stored?.ltSettings &&
+      typeof stored.ltSettings.showPhonetic === "boolean" &&
+      typeof stored?.ltAppearance?.showPhonetic !== "boolean"
+    ) {
+      store.appearance.showPhonetic = stored.ltSettings.showPhonetic;
+    }
     if (stored?.ltAppearance && !stored.ltAppearance.glowV2Migrated) {
       migrateGlowV2(api).catch(() => {});
     }

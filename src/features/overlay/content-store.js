@@ -87,6 +87,10 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     if (isError) translation.lastErrorAt = Date.now();
   }
 
+  function isPhoneticEnabled() {
+    return !!config.appearance.showPhonetic;
+  }
+
   function applyStoredSettings(rawSettings, { initFlags = false } = {}) {
     const prev = config.settings;
     const next = stripSecretSettings(mergeSettings(rawSettings));
@@ -98,11 +102,17 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     return { prev, next };
   }
 
-  function applyStoredAppearance(rawAppearance) {
+  function applyStoredAppearance(rawAppearance, fallbackSettings = null) {
     const prevGlow = config.appearance.glowMode;
+    const prevPhonetic = !!config.appearance.showPhonetic;
+    const prevIpaAccent = config.appearance.ipaAccent || "auto";
+    const hasExplicitPhonetic = rawAppearance && typeof rawAppearance.showPhonetic === "boolean";
     const next = mergeAppearance(rawAppearance);
+    if (!hasExplicitPhonetic && fallbackSettings && typeof fallbackSettings.showPhonetic === "boolean") {
+      next.showPhonetic = fallbackSettings.showPhonetic;
+    }
     config.appearance = next;
-    return { prevGlow, next };
+    return { prevGlow, prevPhonetic, prevIpaAccent, next };
   }
 
   function setEnabled(val) {
@@ -164,6 +174,7 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     cancelActiveTranslation,
     clearLoopTimer,
     setStatus,
+    isPhoneticEnabled,
     applyStoredSettings,
     applyStoredAppearance,
     setEnabled,

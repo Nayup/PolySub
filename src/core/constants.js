@@ -67,9 +67,15 @@ export const DEFAULT_SETTINGS = {
 
 export const DEFAULT_APPEARANCE = {
   displayMode: "both",
+  showOrig: true,
+  showPhonetic: false,
+  showTrans: true,
+  ipaAccent: "auto",
   origSize: 22,
+  phoneticSize: 15,
   transSize: 16,
   origColor: "#eef3fb",
+  phoneticColor: "#9de8d4",
   transColor: "#ecd08b",
   bgOpacity: 82,
   bottomOffset: 58,
@@ -146,8 +152,32 @@ export function mergeSettings(stored) {
   return merged;
 }
 
+export function deriveDisplayMode(showOrig, showTrans) {
+  if (showOrig && showTrans) return "both";
+  if (showOrig) return "orig";
+  if (showTrans) return "trans";
+  return "none";
+}
+
 export function mergeAppearance(stored) {
-  const app = { ...DEFAULT_APPEARANCE, ...(stored && typeof stored === "object" ? stored : {}) };
+  const raw = stored && typeof stored === "object" ? stored : {};
+  const app = { ...DEFAULT_APPEARANCE, ...raw };
+
+  // Backwards compatibility for profiles saved with legacy displayMode only
+  const hasExplicitOrig = typeof raw.showOrig === "boolean";
+  const hasExplicitTrans = typeof raw.showTrans === "boolean";
+  if (!hasExplicitOrig && typeof raw.displayMode === "string") {
+    app.showOrig = raw.displayMode !== "trans" && raw.displayMode !== "none";
+  }
+  if (!hasExplicitTrans && typeof raw.displayMode === "string") {
+    app.showTrans = raw.displayMode !== "orig" && raw.displayMode !== "none";
+  }
+  app.showOrig = app.showOrig !== false;
+  app.showTrans = app.showTrans !== false;
+  app.showPhonetic = !!app.showPhonetic;
+  app.ipaAccent = ["auto", "en-US", "en-GB"].includes(app.ipaAccent) ? app.ipaAccent : "auto";
+  app.displayMode = deriveDisplayMode(app.showOrig, app.showTrans);
+
   if (stored && !stored.glowV2Migrated && app.glowMode === "spotify") {
     app.glowMode = "none";
   }

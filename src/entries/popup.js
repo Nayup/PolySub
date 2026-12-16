@@ -67,10 +67,15 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     subSearchBar: document.getElementById("sub-search-bar"),
     subSearchInput: document.getElementById("sub-search-input"),
     subList: document.getElementById("sub-list"),
-    appDisplayMode: document.getElementById("app-display-mode"),
+    appShowOrig: document.getElementById("app-show-orig"),
+    appShowPhonetic: document.getElementById("app-show-phonetic"),
+    appShowTrans: document.getElementById("app-show-trans"),
+    appIpaAccent: document.getElementById("app-ipa-accent"),
     appOrigSize: document.getElementById("app-orig-size"),
+    appPhoneticSize: document.getElementById("app-phonetic-size"),
     appTransSize: document.getElementById("app-trans-size"),
     appOrigColor: document.getElementById("app-orig-color"),
+    appPhoneticColor: document.getElementById("app-phonetic-color"),
     appTransColor: document.getElementById("app-trans-color"),
     appBgOpacity: document.getElementById("app-bg-opacity"),
     appBottom: document.getElementById("app-bottom"),
@@ -81,6 +86,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     appBoxStyle: document.getElementById("app-box-style"),
     appLineAnim: document.getElementById("app-line-anim"),
     valOrigSize: document.getElementById("val-orig-size"),
+    valPhoneticSize: document.getElementById("val-phonetic-size"),
     valTransSize: document.getElementById("val-trans-size"),
     valBgOpacity: document.getElementById("val-bg-opacity"),
     valBottom: document.getElementById("val-bottom"),
@@ -185,6 +191,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     lyricsOrigins: OPTIONAL_PROVIDER_ORIGINS.lyrics || [],
     showStatus,
     renderToggleButtons,
+    onAppearanceUpdated: () => subListView.render(false),
     t
   });
 
@@ -426,6 +433,13 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     const stored = await getStorageKeys(["ltSettings", "ltAppearance"], api);
     store.state.settings = mergeSettings(stored?.ltSettings);
     store.state.appearance = mergeAppearance(stored?.ltAppearance);
+    if (
+      stored?.ltSettings &&
+      typeof stored.ltSettings.showPhonetic === "boolean" &&
+      typeof stored?.ltAppearance?.showPhonetic !== "boolean"
+    ) {
+      store.state.appearance.showPhonetic = stored.ltSettings.showPhonetic;
+    }
     if (stored?.ltAppearance && !stored.ltAppearance.glowV2Migrated) {
       migrateGlowV2(api).catch(() => {});
     }

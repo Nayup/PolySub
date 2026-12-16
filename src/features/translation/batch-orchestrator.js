@@ -30,10 +30,11 @@ export function createBatchOrchestrator({
           ? findNearestSubtitleIndex(store.track.subtitles, store.playback.videoEl.currentTime * 1000, store.playback.activeIndex)
           : 0;
 
+    const needPhonetic = store.isPhoneticEnabled();
     const batches = buildPendingBatches(store.track.subtitles, startIdx, BATCH_SIZE, {
       windowAhead: fullVideo ? Infinity : 32,
       windowBehind: fullVideo ? Infinity : 12,
-      needPhonetic: !!store.config.settings.showPhonetic,
+      needPhonetic,
       direction: options.direction || 1
     });
     if (batches.length === 0) return;
@@ -60,6 +61,8 @@ export function createBatchOrchestrator({
           texts,
           sourceLang,
           targetLang: tl,
+          needPhonetic,
+          ipaAccent: store.config.appearance.ipaAccent || "auto",
           forceRefresh
         });
       } catch (err) {
@@ -93,7 +96,7 @@ export function createBatchOrchestrator({
             sub.trans = tr || "";
             if (res.skipped?.[k]) sub.transSkipped = true;
             if (res.phonetics?.[k]) sub.phonetic = res.phonetics[k];
-            if (store.config.settings.showPhonetic) sub.phoneticChecked = true;
+            if (needPhonetic) sub.phoneticChecked = true;
             if (subIndex === store.playback.activeIndex) activeUpdated = true;
           }
         });
@@ -145,7 +148,7 @@ export function createBatchOrchestrator({
     let needsMore = false;
     for (let i = lookBehindStart; i < lookaheadEnd; i++) {
       const s = subs[i];
-      if (s && s.text && ((!s.trans && !s.transSkipped) || (store.config.settings.showPhonetic && !s.phonetic && !s.phoneticChecked))) {
+      if (s && s.text && ((!s.trans && !s.transSkipped) || (store.isPhoneticEnabled() && !s.phonetic && !s.phoneticChecked))) {
         needsMore = true;
         break;
       }

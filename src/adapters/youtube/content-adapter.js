@@ -97,7 +97,14 @@ export function createYoutubeContentAdapter() {
       if (store.track.tracks.length === 0) {
         setStatus(t("status_yt_no_sub"), false);
       } else {
-        const preferredIdx = store.track.tracks.findIndex((tr) => !tr.isAuto);
+        const preferredIdx =
+          store.track.tracks.findIndex((tr) => tr.isDefault && !tr.isAuto) !== -1
+            ? store.track.tracks.findIndex((tr) => tr.isDefault && !tr.isAuto)
+            : store.track.tracks.findIndex((tr) => tr.isDefault) !== -1
+              ? store.track.tracks.findIndex((tr) => tr.isDefault)
+              : store.track.tracks.findIndex((tr) => /^en\b/i.test(tr.languageCode || "") && !tr.isAuto) !== -1
+                ? store.track.tracks.findIndex((tr) => /^en\b/i.test(tr.languageCode || "") && !tr.isAuto)
+                : store.track.tracks.findIndex((tr) => !tr.isAuto);
         store.track.currentTrackIndex = preferredIdx !== -1 ? preferredIdx : 0;
         setStatus(t("msg_loading_sub"), false);
       }
@@ -131,7 +138,8 @@ export function createYoutubeContentAdapter() {
       notifyPopup({ type: MSG.LT_POPUP_SYNC, subtitles: store.track.subtitles, activeIndex: -1 });
 
       if (store.track.subtitles.length > 0) {
-        store.track.currentLang = typeof data.lang === "string" && data.lang ? data.lang.split("-")[0] : "auto";
+        store.track.currentLang =
+          typeof data.lang === "string" && data.lang ? data.lang.replace(/^ai-/i, "").trim() : "auto";
         checkSubtitleTick();
         translateAll(store.track.currentLang);
       } else {
