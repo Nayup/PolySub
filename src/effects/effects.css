@@ -1,0 +1,456 @@
+/* Shared Visual Effects Stylesheet (Shadow DOM Overlay + Options Preview) */
+
+/* 1. Classic Lyric Glow & Wave (100% paint-only, zero child GPU layers) */
+.dt-fx-surface.lt-glow-on .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.44);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 44%, transparent);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.dt-fx-surface.lt-glow-on .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.35), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.38), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-glow-on .lt-word.lt-now {
+  color: var(--lt-glow-color, #7ef7d6);
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.95), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.78), 0 0 28px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.45), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+
+/* 2. Karaoke Sweep (smooth clip-path fill with unclipped neon glow, zero flicker) */
+.dt-fx-surface.lt-fx-karaoke .lt-word {
+  display: inline-block;
+  white-space: nowrap;
+  color: rgba(238, 243, 251, 0.42);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 44%, transparent);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  transition: none;
+}
+.dt-fx-surface.lt-fx-karaoke .lt-word::before {
+  content: attr(data-text);
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: inherit;
+  color: var(--lt-glow-color, #7ef7d6);
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.98), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.78), 0 0 30px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.46), 0 2px 5px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+  visibility: hidden;
+  clip-path: inset(0 100% 0 0);
+}
+.dt-fx-surface.lt-fx-karaoke .lt-word.lt-sung::before {
+  visibility: visible;
+  clip-path: none;
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.52), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.28), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-karaoke .lt-word.lt-now::before {
+  visibility: visible;
+  clip-path: inset(-26px calc(100% - var(--lt-p, 0%)) -26px -26px);
+}
+
+/* 3. Pop / Float */
+.dt-fx-surface.lt-fx-pop .lt-word {
+  display: inline-block;
+}
+.dt-fx-surface.lt-fx-pop .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.5);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 52%, transparent);
+  top: 0;
+}
+.dt-fx-surface.lt-fx-pop .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  top: 0;
+  text-shadow: 0 0 7px rgba(255, 255, 255, 0.28), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.36), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-pop .lt-word.lt-now {
+  color: var(--lt-glow-color, #7ef7d6);
+  top: -4px;
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.98), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.78), 0 0 30px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.46), 0 4px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* 4. Pill Highlight */
+.dt-fx-surface.lt-fx-pill .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.72);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 74%, transparent);
+}
+.dt-fx-surface.lt-fx-pill .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 6px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.25), 0 2px 5px rgba(0, 0, 0, 0.88);
+}
+.dt-fx-surface.lt-fx-pill .lt-word.lt-now {
+  color: #ffffff;
+  background: rgba(var(--lt-glow-rgb, 126, 247, 214), 0.32);
+  box-shadow: 0 0 0 1px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.88), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.62), 0 0 26px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.32);
+  border-radius: 6px;
+  padding: 1px 6px;
+  margin: 0 -4px;
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.75), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.75), 0 1px 4px rgba(0, 0, 0, 0.88);
+}
+
+/* 5. Underline Glow */
+.dt-fx-surface.lt-fx-underline .lt-word {
+  display: inline-block;
+}
+.dt-fx-surface.lt-fx-underline .lt-word::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  bottom: -2px;
+  width: 0;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--lt-glow-color, #7ef7d6);
+  box-shadow: 0 0 8px var(--lt-glow-color, #7ef7d6), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.85), 0 0 26px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.45);
+  transition: width 0.16s ease-out;
+}
+.dt-fx-surface.lt-fx-underline .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.68);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 70%, transparent);
+}
+.dt-fx-surface.lt-fx-underline .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 6px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.28), 0 2px 5px rgba(0, 0, 0, 0.88);
+}
+.dt-fx-surface.lt-fx-underline .lt-word.lt-now {
+  color: var(--lt-glow-color, #7ef7d6);
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.92), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.68), 0 0 28px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.38), 0 2px 6px rgba(0, 0, 0, 0.92);
+}
+.dt-fx-surface.lt-fx-underline .lt-word.lt-now::after {
+  width: calc(100% - 4px);
+}
+
+/* 6. Spotlight Blur */
+.dt-fx-surface.lt-fx-spotlight .lt-word.lt-dim {
+  color: transparent;
+  text-shadow: 0 0 3.8px rgba(238, 243, 251, 0.5);
+}
+.dt-fx-surface.lt-fx-spotlight .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 7px rgba(255, 255, 255, 0.28), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.32), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-spotlight .lt-word.lt-now {
+  color: var(--lt-glow-color, #7ef7d6);
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.98), 0 0 20px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.8), 0 0 34px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.5), 0 2px 6px rgba(0, 0, 0, 0.92);
+}
+
+/* 7. Aurora Gradient */
+@keyframes ltAuroraColor {
+  0%   { color: #7ef7d6; text-shadow: 0 0 8px rgba(126, 247, 214, 1), 0 0 18px rgba(126, 247, 214, 0.82), 0 0 32px rgba(126, 247, 214, 0.52), 0 2px 6px rgba(0, 0, 0, 0.9); }
+  25%  { color: #ffd166; text-shadow: 0 0 8px rgba(255, 209, 102, 1), 0 0 18px rgba(255, 209, 102, 0.82), 0 0 32px rgba(255, 209, 102, 0.52), 0 2px 6px rgba(0, 0, 0, 0.9); }
+  50%  { color: #ff7eb6; text-shadow: 0 0 8px rgba(255, 126, 182, 1), 0 0 18px rgba(255, 126, 182, 0.82), 0 0 32px rgba(255, 126, 182, 0.52), 0 2px 6px rgba(0, 0, 0, 0.9); }
+  75%  { color: #60a5fa; text-shadow: 0 0 8px rgba(96, 165, 250, 1), 0 0 18px rgba(96, 165, 250, 0.82), 0 0 32px rgba(96, 165, 250, 0.52), 0 2px 6px rgba(0, 0, 0, 0.9); }
+  100% { color: #7ef7d6; text-shadow: 0 0 8px rgba(126, 247, 214, 1), 0 0 18px rgba(126, 247, 214, 0.82), 0 0 32px rgba(126, 247, 214, 0.52), 0 2px 6px rgba(0, 0, 0, 0.9); }
+}
+.dt-fx-surface.lt-fx-aurora .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.46);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 46%, transparent);
+}
+.dt-fx-surface.lt-fx-aurora .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.34), 0 0 15px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.32), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-aurora .lt-word.lt-now {
+  animation: ltAuroraColor 2.2s linear infinite;
+}
+
+/* 8. Ocean Wave / Ripple */
+.dt-fx-surface.lt-fx-ripple .lt-word {
+  display: inline-block;
+  transition: color 0.14s ease, text-shadow 0.16s ease;
+}
+.dt-fx-surface.lt-fx-ripple .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.48);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 48%, transparent);
+}
+.dt-fx-surface.lt-fx-ripple .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.3), 0 0 15px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.38), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-ripple .lt-word.lt-near1 {
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 45%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.58), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.34), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-ripple .lt-word.lt-now {
+  color: var(--lt-glow-color, #7ef7d6);
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 1), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.84), 0 0 32px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.52), 0 4px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* 9. Liquid Ribbon */
+.dt-fx-surface.lt-fx-ribbon .lt-word {
+  display: inline-block;
+  transition: color 0.14s ease, text-shadow 0.16s ease;
+}
+.dt-fx-surface.lt-fx-ribbon .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.45);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 46%, transparent);
+}
+.dt-fx-surface.lt-fx-ribbon .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 7px rgba(255, 255, 255, 0.3), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.34), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-ribbon .lt-word.lt-near2 {
+  text-shadow: 0 0 7px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.35), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-ribbon .lt-word.lt-near1 {
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 55%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 9px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.65), 0 0 20px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.38), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-ribbon .lt-word.lt-now {
+  color: var(--lt-glow-color, #7ef7d6);
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.5), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.95), 0 0 32px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.58), 0 4px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* 10. Soundwave Equalizer */
+.dt-fx-surface.lt-fx-equalizer .lt-word {
+  display: inline-block;
+  transition: top 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.12s ease, text-shadow 0.14s ease;
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word::after {
+  content: "";
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: -3px;
+  height: 0;
+  border-radius: 2px;
+  background: var(--lt-glow-color, #7ef7d6);
+  transition: height 0.16s ease-out, box-shadow 0.16s ease-out;
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.5);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 52%, transparent);
+  top: 0;
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  top: 0;
+  text-shadow: 0 0 6px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.28), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word.lt-near2 {
+  top: -1.4px;
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 28%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 7px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.38), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word.lt-near1 {
+  top: -3.4px;
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 62%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.68), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.4), 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word.lt-near1::after {
+  height: 2px;
+  box-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.7);
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word.lt-now {
+  top: -6px;
+  color: var(--lt-glow-color, #7ef7d6);
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 1), 0 0 20px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.85), 0 0 34px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.52), 0 5px 10px rgba(0, 0, 0, 0.92);
+}
+.dt-fx-surface.lt-fx-equalizer .lt-word.lt-now::after {
+  height: 3px;
+  left: 8%;
+  right: 8%;
+  box-shadow: 0 0 10px var(--lt-glow-color, #7ef7d6), 0 0 20px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.85);
+}
+
+/* 11. Jelly Bounce */
+@keyframes ltJellyDrop {
+  0%   { top: 0px; }
+  28%  { top: -7.5px; }
+  55%  { top: 1.5px; }
+  78%  { top: -3px; }
+  100% { top: -1.5px; }
+}
+.dt-fx-surface.lt-fx-jelly .lt-word {
+  display: inline-block;
+}
+.dt-fx-surface.lt-fx-jelly .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.48);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 48%, transparent);
+  top: 0;
+}
+.dt-fx-surface.lt-fx-jelly .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  top: 0;
+  text-shadow: 0 0 7px rgba(255, 255, 255, 0.28), 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.34), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-jelly .lt-word.lt-near1 {
+  top: -2px;
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 42%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.52), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.28), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-jelly .lt-word.lt-now {
+  color: var(--lt-glow-color, #7ef7d6);
+  animation: ltJellyDrop 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 1), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.85), 0 0 32px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.52), 0 4px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* 12. Starlight Drift */
+@keyframes ltStarTwinkle {
+  0%, 100% { text-shadow: 0 0 7px #ffffff, 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.95), 0 0 30px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.52), 0 2px 5px rgba(0, 0, 0, 0.9); }
+  50%      { text-shadow: 0 0 10px #fff6d6, 0 0 24px rgba(var(--lt-glow-rgb, 126, 247, 214), 1), 0 0 40px rgba(236, 208, 139, 0.55), 0 2px 5px rgba(0, 0, 0, 0.9); }
+}
+.dt-fx-surface.lt-fx-starlight .lt-word {
+  display: inline-block;
+  transition: color 0.14s ease, text-shadow 0.16s ease;
+}
+.dt-fx-surface.lt-fx-starlight .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.45);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 46%, transparent);
+}
+.dt-fx-surface.lt-fx-starlight .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.36), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.36), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-starlight .lt-word.lt-near1 {
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 42%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.56), 0 0 18px rgba(236, 208, 139, 0.28), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-starlight .lt-word.lt-now {
+  color: #ffffff;
+  animation: ltStarTwinkle 1.15s ease-in-out infinite;
+}
+
+/* 13. Neon Pulse Wave */
+.dt-fx-surface.lt-fx-pulsewave .lt-word.lt-dim {
+  color: rgba(238, 243, 251, 0.46);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 46%, transparent);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+.dt-fx-surface.lt-fx-pulsewave .lt-word.lt-sung {
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 6px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.26), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-pulsewave .lt-word.lt-near2 {
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 32%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.42), 0 0 16px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.22), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-pulsewave .lt-word.lt-near1 {
+  color: color-mix(in srgb, var(--lt-glow-color, #7ef7d6) 72%, var(--lt-orig-color, #eef3fb));
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.82), 0 0 20px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.54), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-pulsewave .lt-word.lt-now {
+  color: #ffffff;
+  text-shadow: 0 0 6px #ffffff, 0 0 14px rgba(var(--lt-glow-rgb, 126, 247, 214), 1), 0 0 28px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.88), 0 0 42px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.52), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+
+/* 14. Bass Impact */
+@keyframes ltBassSlam {
+  0%   { font-size: 0.72em; top: 3px; left: 0; }
+  20%  { font-size: 1.38em; top: -5px; left: -3px; }
+  40%  { font-size: 1.28em; top: 1px;  left: 3px; }
+  60%  { font-size: 1.24em; top: -3px; left: -1.5px; }
+  80%  { font-size: 1.21em; top: 0px;  left: 1.5px; }
+  100% { font-size: 1.18em; top: -2px; left: 0; }
+}
+.dt-fx-surface.lt-fx-bass .lt-overlay-orig,
+.dt-fx-surface.lt-fx-bass .pv-orig {
+  line-height: 1.62;
+}
+.dt-fx-surface.lt-fx-bass .lt-word {
+  display: inline-block;
+  transition: color 0.1s ease, text-shadow 0.12s ease, font-size 0.14s ease-out;
+}
+.dt-fx-surface.lt-fx-bass .lt-word.lt-dim {
+  font-size: 0.78em;
+  color: rgba(238, 243, 251, 0.36);
+  color: color-mix(in srgb, var(--lt-orig-color, #eef3fb) 36%, transparent);
+}
+.dt-fx-surface.lt-fx-bass .lt-word.lt-sung {
+  font-size: 0.98em;
+  color: var(--lt-orig-color, #eef3fb);
+  text-shadow: 0 0 8px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.38), 0 2px 5px rgba(0, 0, 0, 0.9);
+}
+.dt-fx-surface.lt-fx-bass .lt-word.lt-now {
+  color: #ffffff;
+  animation: ltBassSlam calc(0.32s / var(--lt-spd, 1)) cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+  text-shadow: 0 0 6px #ffffff, 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 1), 0 0 36px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.85), 0 0 52px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.45), 0 3px 8px rgba(0, 0, 0, 0.92);
+}
+
+/* Translation shimmer for Lyric Glow + Wave */
+@keyframes ltTransWave {
+  0%, 100% { color: var(--lt-trans-color, #ecd08b); text-shadow: 0 2px 6px rgba(0, 0, 0, 0.88); }
+  50%      { color: #fff6d6; text-shadow: 0 0 10px rgba(255, 246, 214, 0.65), 0 0 18px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.35), 0 2px 6px rgba(0, 0, 0, 0.88); }
+}
+.dt-fx-surface.lt-glow-wave .lt-overlay-trans,
+.dt-fx-surface.lt-glow-wave .pv-trans {
+  animation: ltTransWave var(--lt-wave-dur, 2.8s) ease-in-out infinite;
+}
+
+/* Container styles: Glassmorphism & Cinema Stroke */
+.dt-fx-surface.lt-box-glass {
+  background: rgba(16, 24, 46, calc(var(--lt-op, 0.82) * 0.62)) !important;
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+}
+.dt-fx-surface.lt-box-cinema {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  padding: 4px 10px;
+}
+.dt-fx-surface.lt-box-cinema .lt-overlay-orig,
+.dt-fx-surface.lt-box-cinema .lt-overlay-phonetic,
+.dt-fx-surface.lt-box-cinema .lt-overlay-trans,
+.dt-fx-surface.lt-box-cinema .pv-orig,
+.dt-fx-surface.lt-box-cinema .pv-trans {
+  -webkit-text-stroke: 0.65px rgba(0, 0, 0, 0.92);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 4px #000, 0 0 10px rgba(0, 0, 0, 0.95), 0 0 2px #000;
+}
+
+/* Line transitions (100% paint-only) */
+@keyframes ltLineSlideIn {
+  from { top: 8px; }
+}
+@keyframes ltLineWordFade {
+  from { color: transparent; text-shadow: 0 0 12px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.45); }
+}
+@keyframes ltLineTransFade {
+  from { color: transparent; text-shadow: none; top: 4px; }
+}
+@keyframes ltLineCascadeWord {
+  from { color: transparent; text-shadow: 0 0 10px rgba(var(--lt-glow-rgb, 126, 247, 214), 0.55); top: 9px; }
+}
+@keyframes ltLineLetterExpand {
+  from { letter-spacing: -1.6px; }
+}
+.dt-fx-surface.lt-anim-slide .lt-overlay-orig,
+.dt-fx-surface.lt-anim-slide .lt-overlay-phonetic,
+.dt-fx-surface.lt-anim-slide .lt-overlay-trans,
+.dt-fx-surface.lt-anim-slide .pv-orig,
+.dt-fx-surface.lt-anim-slide .pv-trans {
+  position: relative;
+  animation: ltLineSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.dt-fx-surface.lt-anim-fade .lt-word {
+  animation: ltLineWordFade 0.36s ease-out backwards;
+}
+.dt-fx-surface.lt-anim-fade .lt-overlay-phonetic,
+.dt-fx-surface.lt-anim-fade .lt-overlay-trans,
+.dt-fx-surface.lt-anim-fade .pv-trans {
+  position: relative;
+  animation: ltLineTransFade 0.38s ease-out 0.06s backwards;
+}
+.dt-fx-surface.lt-anim-cascade .lt-word {
+  display: inline-block;
+  animation: ltLineCascadeWord 0.28s cubic-bezier(0.22, 1, 0.36, 1) calc(min(var(--lt-i, 0), 16) * 0.032s) backwards;
+}
+.dt-fx-surface.lt-anim-cascade .lt-overlay-phonetic,
+.dt-fx-surface.lt-anim-cascade .lt-overlay-trans,
+.dt-fx-surface.lt-anim-cascade .pv-trans {
+  position: relative;
+  animation: ltLineTransFade 0.34s ease-out 0.1s backwards;
+}
+.dt-fx-surface.lt-anim-expand .lt-overlay-orig,
+.dt-fx-surface.lt-anim-expand .pv-orig {
+  animation: ltLineLetterExpand 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.dt-fx-surface.lt-anim-expand .lt-word {
+  animation: ltLineWordFade 0.36s ease-out backwards;
+}
+.dt-fx-surface.lt-anim-expand .lt-overlay-phonetic,
+.dt-fx-surface.lt-anim-expand .lt-overlay-trans,
+.dt-fx-surface.lt-anim-expand .pv-trans {
+  position: relative;
+  animation: ltLineTransFade 0.38s ease-out 0.07s backwards;
+}
