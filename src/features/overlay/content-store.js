@@ -5,19 +5,11 @@ import {
   mergeSettings
 } from "../../core/constants.js";
 import { stripSecretSettings } from "../../core/backup.js";
+import { translationConfigKey } from "../../core/translator-utils.js";
 
 export function needsRetranslate(oldS, newS) {
-  return (
-    oldS.provider !== newS.provider ||
-    oldS.targetLang !== newS.targetLang ||
-    oldS.customPrompt !== newS.customPrompt ||
-    oldS.geminiModel !== newS.geminiModel ||
-    oldS.groqModel !== newS.groqModel ||
-    oldS.ollamaModel !== newS.ollamaModel ||
-    oldS.customModel !== newS.customModel ||
-    oldS.customUrl !== newS.customUrl ||
-    oldS.showPhonetic !== newS.showPhonetic
-  );
+  const key = (s) => translationConfigKey(s.provider || "google", s, "auto", s.targetLang, s.showPhonetic);
+  return key(oldS) !== key(newS);
 }
 
 export function createContentStore({ defaultLang = "auto", ready = true, getVideoId } = {}) {

@@ -1,6 +1,7 @@
+import { saveErrorKey } from "../core/save-feedback.js";
+import { ensureOriginsPermission } from "../platform/permissions.js";
 import { getApi } from "../platform/api.js";
 import {
-  OPTIONAL_PROVIDER_ORIGINS,
   getRequiredOriginsForProvider,
   mergeAppearance,
   mergeSettings
@@ -109,15 +110,8 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     els.statusBanner.style.display = "block";
   }
 
-  async function requestOriginsIfNeeded(origins) {
-    if (!origins || origins.length === 0 || !api.permissions?.request) return true;
-    try {
-      const granted = await api.permissions.request({ origins });
-      if (!granted) showStatus(t("perm_denied_hint"), true);
-      return !!granted;
-    } catch {
-      return true;
-    }
+  function requestOriginsIfNeeded(origins) {
+    return ensureOriginsPermission(origins, api, (key) => showStatus(t(key), true));
   }
 
   const player = createPlayerConnection(api.tabs, store.state);
@@ -182,7 +176,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     resetAppearance: () => resetAppearance(api),
     sendToTab,
     requestOriginsIfNeeded,
-    lyricsOrigins: OPTIONAL_PROVIDER_ORIGINS.lyrics || [],
+    lyricsOrigins: (customQuery) => getRequiredOriginsForProvider("lyrics", {
+      enableSponsorBlock: store.state.settings.enableSponsorBlock, customQuery
+    }),
     showStatus,
     renderToggleButtons,
     onAppearanceUpdated: () => subListView.render(false),
@@ -260,9 +256,11 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   });
 
   if (els.btnAiAsr) {
-    els.btnAiAsr.addEventListener("click", () => {
+    els.btnAiAsr.addEventListener("click", async () => {
       const origins = getRequiredOriginsForProvider("whisper", store.state.settings);
-      requestOriginsIfNeeded(origins).then(() => sendToTab({ type: MSG.TOGGLE_AI_ASR }));
+      if (store.state.pageState.aiAsrActive || await requestOriginsIfNeeded(origins)) {
+        sendToTab({ type: MSG.TOGGLE_AI_ASR });
+      }
     });
   }
 
@@ -276,12 +274,20 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   els.translatorSelect.addEventListener("change", () => {
     const nextProvider = els.translatorSelect.value;
     const origins = getRequiredOriginsForProvider(nextProvider, store.state.settings);
-    requestOriginsIfNeeded(origins).then(async () => {
-      store.state.settings.provider = nextProvider;
+    requestOriginsIfNeeded(origins).then(async (allowed) => {
+      if (els.translatorSelect.value !== nextProvider) return;
+      if (!allowed) {
+        els.translatorSelect.value = store.state.settings.provider;
+        return;
+      }
       try {
         const next = await patchSettings({ provider: nextProvider }, api);
         if (next) store.state.settings = mergeSettings(next);
-      } catch {}
+      } catch (err) {
+        els.translatorSelect.value = store.state.settings.provider;
+        showStatus(t(saveErrorKey(err)), true);
+        return;
+      }
       const needsKey =
         (store.state.settings.provider === "gemini" && !store.state.settings.geminiKey) ||
         (store.state.settings.provider === "groq" && !store.state.settings.groqKey);
@@ -295,11 +301,13 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   if (els.targetLangSelect) {
     els.targetLangSelect.addEventListener("change", async () => {
       const nextLang = els.targetLangSelect.value;
-      store.state.settings.targetLang = nextLang;
       try {
         const next = await patchSettings({ targetLang: nextLang }, api);
         if (next) store.state.settings = mergeSettings(next);
-      } catch {}
+      } catch (err) {
+        els.targetLangSelect.value = store.state.settings.targetLang;
+        showStatus(t(saveErrorKey(err)), true);
+      }
     });
   }
 

@@ -1,6 +1,8 @@
 import { MSG } from "../../core/messages.js";
 import { findNearestSubtitleIndex } from "../../core/parsers/timing.js";
-import { buildPendingBatches } from "../../core/parsers/subtitle-nav.js";
+import {
+  applyPhoneticResult, buildPendingBatches, needsPhonetic, needsSubtitleWork, needsTranslation
+} from "../../core/parsers/subtitle-nav.js";
 
 export function createBatchOrchestrator({
   store,
@@ -35,14 +37,18 @@ export function createBatchOrchestrator({
           ? findNearestSubtitleIndex(store.track.subtitles, store.playback.videoEl.currentTime * 1000, store.playback.activeIndex)
           : 0;
 
+    const needTranslation = !!options.explicit || store.config.appearance.showTrans !== false;
     const needPhonetic = store.isPhoneticEnabled();
     const batches = buildPendingBatches(store.track.subtitles, startIdx, BATCH_SIZE, {
       windowAhead: fullVideo ? Infinity : 32,
       windowBehind: fullVideo ? Infinity : 12,
-      needPhonetic,
+      needTranslation, needPhonetic,
       direction: options.direction || 1
     });
-    if (batches.length === 0) return;
+    if (batches.length === 0) {
+      if (!store.status.statusIsError) setStatus("", false);
+      return;
+    }
 
     store.translation.isTranslating = true;
     setStatus(`${t("status_translating")} (${provider.toUpperCase()})...`, false);
@@ -50,81 +56,80 @@ export function createBatchOrchestrator({
     let lastFallbackUsed = null;
     let consecutiveFailures = 0;
 
-    async function runSingleBatch(indexList) {
-      if (!isCurrent()) return "cancelled";
-
-      const validIndices = indexList.filter((idx) => store.track.subtitles[idx] && store.track.subtitles[idx].text);
-      if (validIndices.length === 0) return "ok";
-
-      validIndices.forEach((idx) => store.translation.inflightIndices.add(idx));
-      const texts = validIndices.map((idx) => store.track.subtitles[idx].text);
-
+    async function requestLayer(indices, phonetic) {
+      if (!indices.length) return;
       let res;
       try {
         res = await sendBgMessage({
           type: MSG.TRANSLATE_BATCH,
-          texts,
+          texts: indices.map((i) => store.track.subtitles[i].text),
           sourceLang,
           targetLang: tl,
-          needPhonetic,
+          needTranslation: !phonetic,
+          needPhonetic: phonetic,
+          allowOnlineOov: needTranslation,
           ipaAccent: store.config.appearance.ipaAccent || "auto",
           forceRefresh
         });
       } catch (err) {
         res = { success: false, error: err?.message || "Extension context invalidated" };
-      } finally {
-        if (store.translation.translateRunId === runId) {
-          validIndices.forEach((idx) => store.translation.inflightIndices.delete(idx));
-        }
       }
-
-      if (!isCurrent()) return "cancelled";
-
+      if (!isCurrent()) return;
       if (!res?.success) {
-        consecutiveFailures++;
+        if (!phonetic) consecutiveFailures++;
         setStatus(`${t("status_translate_err")}: ${res?.error || "?"}`, true);
-        return consecutiveFailures >= 2 ? "abort" : "failed";
+        return;
       }
-
-      consecutiveFailures = 0;
+      if (!phonetic) consecutiveFailures = 0;
       if (res.fallbackUsed && res.fallbackUsed !== lastFallbackUsed) {
         lastFallbackUsed = res.fallbackUsed;
         setStatus(`${provider.toUpperCase()} → ${t("status_fallback")} ${res.fallbackUsed.toUpperCase()}`, false);
       }
 
-      if (Array.isArray(res.translations)) {
-        let activeUpdated = false;
-        res.translations.forEach((tr, k) => {
-          const subIndex = validIndices[k];
-          const sub = store.track.subtitles[subIndex];
-          if (sub) {
-            sub.trans = tr || "";
-            if (res.skipped?.[k]) sub.transSkipped = true;
-            if (res.phonetics?.[k]) sub.phonetic = res.phonetics[k];
-            if (needPhonetic) sub.phoneticChecked = true;
-            if (subIndex === store.playback.activeIndex) activeUpdated = true;
-          }
-        });
-        if (activeUpdated && store.playback.activeIndex !== -1) {
-          onUpdateOverlayTranslation(store.track.subtitles[store.playback.activeIndex]);
+      const subs = indices.map((i) => store.track.subtitles[i]);
+      subs.forEach((sub, k) => {
+        if (phonetic) {
+          applyPhoneticResult(sub, res, k);
+        } else {
+          sub.trans = res.translations?.[k] || "";
+          sub.transSkipped = !!res.skipped?.[k];
         }
-        onNotifyPopup({
-          type: MSG.LT_POPUP_PATCH_INDICES,
-          indices: validIndices,
-          translations: res.translations,
-          phonetics: res.phonetics || []
-        });
+      });
+      if (indices.includes(store.playback.activeIndex)) {
+        onUpdateOverlayTranslation(store.track.subtitles[store.playback.activeIndex]);
       }
-      return "ok";
+      onNotifyPopup({
+        type: MSG.LT_POPUP_PATCH_INDICES, indices,
+        translations: subs.map((s) => s.trans || ""),
+        phonetics: subs.map((s) => s.phonetic || "")
+      });
     }
 
-    if (!isAI && provider !== "mymemory" && batches.length >= 2) {
-      const head = batches.splice(0, 2);
-      const statuses = await Promise.all(head.map(runSingleBatch));
-      if (statuses.includes("cancelled") || statuses.includes("abort")) {
-        if (store.translation.translateRunId === runId) store.translation.isTranslating = false;
-        return;
+    async function runSingleBatch(indices) {
+      if (!isCurrent()) return "cancelled";
+      indices.forEach((i) => store.translation.inflightIndices.add(i));
+      try {
+        // Publish local IPA immediately, even while a remote provider is retrying.
+        const subs = store.track.subtitles;
+        const translate = needTranslation && consecutiveFailures < 2;
+        await Promise.all([
+          requestLayer(translate ? indices.filter((i) => needsTranslation(subs[i])) : [], false),
+          requestLayer(needPhonetic ? indices.filter((i) => needsPhonetic(subs[i])) : [], true)
+        ]);
+      } finally {
+        if (store.translation.translateRunId === runId) {
+          indices.forEach((i) => store.translation.inflightIndices.delete(i));
+        }
       }
+      if (!isCurrent()) return "cancelled";
+      return consecutiveFailures >= 2 && !needPhonetic ? "abort" : "ok";
+    }
+
+    const head = batches.splice(0, isAI || provider === "mymemory" ? 1 : 2);
+    const statuses = await Promise.all(head.map(runSingleBatch));
+    if (statuses.includes("cancelled") || statuses.includes("abort")) {
+      if (store.translation.translateRunId === runId) store.translation.isTranslating = false;
+      return;
     }
 
     for (const indexList of batches) {
@@ -162,7 +167,7 @@ export function createBatchOrchestrator({
     let needsMore = false;
     for (let i = lookBehindStart; i < lookaheadEnd; i++) {
       const s = subs[i];
-      if (s && s.text && ((!s.trans && !s.transSkipped) || (store.isPhoneticEnabled() && !s.phonetic && !s.phoneticChecked))) {
+      if (needsSubtitleWork(s, store.config.appearance)) {
         needsMore = true;
         break;
       }
@@ -177,7 +182,7 @@ export function createBatchOrchestrator({
     store.cancelActiveTranslation();
     store.translation.lastErrorAt = 0;
     if (store.track.subtitles.length === 0) {
-      onEmptySubtitlesRetranslate?.();
+      onEmptySubtitlesRetranslate?.(forceRefresh);
       return;
     }
     store.track.subtitles.forEach((s) => {
@@ -185,6 +190,7 @@ export function createBatchOrchestrator({
       s.phonetic = "";
       s.transSkipped = false;
       s.phoneticChecked = false;
+      s.phoneticAttempts = 0;
     });
     if (store.playback.activeIndex !== -1) {
       onUpdateOverlayTranslation(store.track.subtitles[store.playback.activeIndex]);

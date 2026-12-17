@@ -36,6 +36,7 @@ function loadDistBg(storedSettings, fetchImpl) {
   let handler = null;
   const sandbox = {
     chrome: {
+      permissions: { contains: async () => true },
       runtime: {
         id: "test-ext-id",
         getURL: (p = "") => `chrome-extension://test-ext-id/${p}`,

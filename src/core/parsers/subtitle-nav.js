@@ -15,23 +15,37 @@ export function computeJumpTargetIndex(subs, activeIndex, currentMs, offset) {
   return Math.min(n - 1, nextIdx + (offset - 1));
 }
 
+export function needsTranslation(sub) {
+  return !!sub?.text && !sub.trans && !sub.transSkipped;
+}
+
+export function needsPhonetic(sub) {
+  // Retry a temporary miss only on a later playback update or seek, at most twice.
+  return !!sub?.text && !sub.phonetic && !sub.phoneticChecked && (sub.phoneticAttempts || 0) < 3;
+}
+
+export function needsSubtitleWork(sub, { showTrans = true, showPhonetic = false }) {
+  return (showTrans && needsTranslation(sub)) || (showPhonetic && needsPhonetic(sub));
+}
+
+export function applyPhoneticResult(sub, result, index) {
+  sub.phonetic = result.phonetics?.[index] || "";
+  sub.phoneticChecked = !!sub.phonetic || result.phoneticStatus?.[index] === "unsupported";
+  if (!sub.phoneticChecked) sub.phoneticAttempts = (sub.phoneticAttempts || 0) + 1;
+}
+
 export function buildPendingBatches(subs, startIdx, normalBatchSize, options = {}) {
   const n = subs ? subs.length : 0;
   if (n === 0) return [];
   const windowAhead = Number.isFinite(options.windowAhead) ? options.windowAhead : Infinity;
   const windowBehind = Number.isFinite(options.windowBehind) ? options.windowBehind : Infinity;
-  const needPhonetic = !!options.needPhonetic;
+  const layers = { showTrans: options.needTranslation !== false, showPhonetic: !!options.needPhonetic };
   const direction = Number(options.direction) || 1;
 
   const batches = [];
   const added = new Set();
 
-  function needsWork(sub) {
-    if (!sub || !sub.text) return false;
-    if (!sub.trans && !sub.transSkipped) return true;
-    if (needPhonetic && !sub.phonetic && !sub.phoneticChecked) return true;
-    return false;
-  }
+  const needsWork = (sub) => needsSubtitleWork(sub, layers);
 
   function collectRange(from, to, size) {
     let cur = [];

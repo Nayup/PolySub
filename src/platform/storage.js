@@ -52,8 +52,8 @@ export async function getLyricsOffsets(api = getApi()) {
 
 export async function mutateStorage(key, op, payload, api = getApi()) {
   const res = await sendRuntimeMessage({ type: MSG.STORAGE_MUTATE, key, op, payload }, api);
-  if (!res?.success) {
-    throw new Error(res?.error || `Storage mutation failed (${key}.${op})`);
+  if (res?.success !== true || res.value == null) {
+    throw new Error(res?.error || `NO_ACK (${key}.${op})`);
   }
   return res.value;
 }

@@ -13,9 +13,15 @@
 | 1 · `fdabf6a` | A02 | OFF dừng dịch, hủy lượt nền và dừng thu. Bật lại dịch 8 câu theo hai nhóm 5 và 3. Đã thử với bộ ghi giả, chưa đo Whisper trên âm thanh thật. |
 | 1 · `fdabf6a` | A03 | Next, Prev và Pause chạy một lần. Thử popup thường, cửa sổ nổi, hai iframe và kết nối lại khi mất frame. |
 | 1 · `fdabf6a` | A04, A05 | Đã kiểm tra phản hồi đảo thứ tự, SRT, đổi video, overlay lúc pause, CC khi thiếu bản dịch, toàn màn hình và Bilibili DOM. |
-| 2 | A13 → A15 → A06 → A07 → A10 | Đang triển khai theo thứ tự đã chọn. |
+| 2 | A13 | Đã kiểm tra từ chối, cấp thiếu, lỗi, cấp đủ và thu hồi quyền. Khi lưu cấu hình dịch, chỉ hỏi quyền Whisper nếu có thay đổi liên quan. |
+| 2 | A15 | Chỉ báo thành công sau khi ghi. Đã thử mất kết nối, hết dung lượng, thử lại và lưu độ lệch phụ đề. Khi đủ 5.000 từ, giữ danh sách cũ và báo trước khi thêm từ mới. |
+| 2 | A06 | Với 8 câu khác nhau, Google nhận 2 POST gồm 5 và 3 câu. Đã thử dịch lại, tua ngoài 32 câu đầu, hai tab trùng một phần nội dung và phản hồi đến muộn. |
+| 2 | A07 | Đã thử 7 tổ hợp hiển thị, trùng ngôn ngữ, lỗi dịch và thiếu phiên âm tạm thời. IPA tiếng Anh dùng từ điển cục bộ khi chỉ bật phiên âm. Mỗi câu trong dòng thời gian được thử lại tối đa hai lần khi phát hoặc tua. |
+| 2 | A10 | Đã thử Bilibili khi tạm dừng, đổi vi sang fr, quay lại câu trước, chuyển DOM sang JSON và nhận phản hồi cũ. Hai cổng Ollama dùng cùng model có khóa riêng. |
 
 Đợt 1 đạt 110/110 test Node. Gói production có 16 tệp. Kiểm tra 90 module không phát hiện vòng phụ thuộc tĩnh. Chạy `npm test` và `python tests/e2e/priority_fixes.py` với Playwright Chromium 148.0.7778.96, hồ sơ tạm, trang phát và dịch vụ mô phỏng.
+
+Đợt 2 đạt 136/136 test Node, gồm các ca hồi quy phụ đề YouTube và Lyric Glow. Gói production có 16 tệp. Kiểm tra 92 module không phát hiện vòng phụ thuộc tĩnh. Chạy `npm test`, `python -B tests/e2e/priority_fixes.py` và `python -B tests/e2e/second_batch.py` trên Chromium 148.0.7778.96. Hai bộ kiểm thử trình duyệt dùng hồ sơ tạm, trang phát mô phỏng và từ điển IPA đóng gói. Phản hồi dịch vụ, lỗi ghi và kết quả hộp thoại xin quyền được mô phỏng. Chưa kiểm chứng dịch vụ trực tuyến, hộp thoại cấp quyền thật hoặc Whisper với âm thanh thật.
 
 ## Cách triển khai
 

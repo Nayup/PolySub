@@ -32,22 +32,36 @@ export function getProviderModel(provider, settings = {}) {
   if (provider === "gemini") return (settings.geminiModel || "gemini-2.5-flash").trim();
   if (provider === "groq") return (settings.groqModel || "llama-3.3-70b-versatile").trim();
   if (provider === "ollama") return (settings.ollamaModel || "qwen2.5:7b").trim();
-  if (provider === "custom") return `${(settings.customUrl || "").trim()}|${(settings.customModel || "gpt-4o-mini").trim()}`;
+  if (provider === "custom") return (settings.customModel || "gpt-4o-mini").trim();
   return "";
 }
 
-export function buildTranslationCacheKey(provider, settings, sl, tl, text, needPhonetic = false, ipaAccent = "auto") {
-  const model = getProviderModel(provider, settings);
+function endpointKey(provider, settings) {
+  if (provider !== "ollama" && provider !== "custom") return "";
+  const raw = provider === "ollama"
+    ? (settings.ollamaUrl?.trim() || "http://localhost:11434").replace(/\/+$/, "")
+    : settings.customUrl?.trim() || "";
+  try {
+    const url = new URL(raw);
+    url.hash = "";
+    // Endpoint paths and query parameters may contain credentials.
+    return hashString(url.href);
+  } catch {
+    return hashString(raw);
+  }
+}
+
+export function translationConfigKey(provider, settings = {}, sl, tl, needPhonetic = false, ipaAccent = "auto") {
   const isAI = ["gemini", "groq", "ollama", "custom"].includes(provider);
-  const promptHash = isAI ? hashString(settings?.customPrompt || "") : "0";
-  const phFlag = !needPhonetic
-    ? "p0"
-    : ipaAccent === "en-GB"
-      ? "p1gb"
-      : ipaAccent === "en-US"
-        ? "p1us"
-        : "p1";
-  return `${provider}|${model}|${promptHash}|${phFlag}|${sl || "auto"}|${tl || "vi"}|${text}`;
+  return JSON.stringify([
+    2, provider, endpointKey(provider, settings), getProviderModel(provider, settings),
+    isAI ? hashString(settings.customPrompt) : "", settings.fallbackProvider || "auto",
+    sl || "auto", tl || "vi", needPhonetic ? ipaAccent : ""
+  ]);
+}
+
+export function buildTranslationCacheKey(provider, settings, sl, tl, text, needPhonetic = false, ipaAccent = "auto") {
+  return translationConfigKey(provider, settings, sl, tl, needPhonetic, ipaAccent) + "|" + text;
 }
 
 export function dedupeBatchTexts(texts) {

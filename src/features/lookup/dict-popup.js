@@ -1,3 +1,4 @@
+import { saveErrorKey } from "../../core/save-feedback.js";
 import { MSG } from "../../core/messages.js";
 import { inferSpeechLang } from "../../core/language.js";
 import { SHADOW_POPUP_CSS } from "../../effects/shadow-styles.js";
@@ -199,19 +200,31 @@ export function createDictPopup({
         const saveBtn = document.createElement("button");
         saveBtn.className = "lt-speak-btn";
         saveBtn.textContent = "☆";
-        saveBtn.title = "Save";
+        saveBtn.title = t("save_word");
+        const saveStatus = document.createElement("div");
+        saveStatus.setAttribute("role", "status");
         saveBtn.addEventListener("click", async () => {
-          await appendSavedWord({
-            word: cleanWord,
-            meaning: res.translation,
-            phonetic: res.phonetic || "",
-            sentence: contextSentence || "",
-            lang: resolvedSpeakLang,
-            videoUrl: location.href,
-            timeSec: store.playback.videoEl ? Math.floor(store.playback.videoEl.currentTime || 0) : null
-          });
-          saveBtn.textContent = "★";
-          saveBtn.style.color = "#ecd08b";
+          if (saveBtn.disabled) return;
+          saveBtn.disabled = true;
+          saveStatus.textContent = "";
+          try {
+            await appendSavedWord({
+              word: cleanWord,
+              meaning: res.translation,
+              phonetic: res.phonetic || "",
+              sentence: contextSentence || "",
+              lang: resolvedSpeakLang,
+              videoUrl: location.href,
+              timeSec: store.playback.videoEl ? Math.floor(store.playback.videoEl.currentTime || 0) : null
+            });
+            saveBtn.textContent = "★";
+            saveBtn.title = t("saved_word");
+            saveBtn.style.color = "#ecd08b";
+          } catch (err) {
+            saveBtn.disabled = false;
+            saveStatus.textContent = t(saveErrorKey(err));
+            if (lookupId === id) positionPopupNearRect(targetRect);
+          }
         });
 
         const speakBtn = document.createElement("button");
@@ -224,7 +237,7 @@ export function createDictPopup({
 
         actionBtns.append(saveBtn, speakBtn, createCloseBtn());
         header.append(wordTitle, actionBtns);
-        popupEl.appendChild(header);
+        popupEl.append(header, saveStatus);
 
         if (res.phonetic) {
           const phon = document.createElement("div");

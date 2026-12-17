@@ -124,13 +124,21 @@ export function urlToOriginPattern(rawUrl) {
 
 export function getRequiredOriginsForProvider(provider, settings = {}) {
   if (!provider || provider === "google") return [];
+  if (provider === "lyrics") {
+    if (settings.customQuery) {
+      return OPTIONAL_PROVIDER_ORIGINS.lyrics.filter((origin) => origin !== "https://api-lyrics.simpmusic.org/*");
+    }
+    return settings.enableSponsorBlock
+      ? [...OPTIONAL_PROVIDER_ORIGINS.lyrics, ...OPTIONAL_PROVIDER_ORIGINS.sponsorblock]
+      : OPTIONAL_PROVIDER_ORIGINS.lyrics;
+  }
   if (provider === "custom") {
     const p = urlToOriginPattern(settings.customUrl);
     return p ? [p] : [];
   }
   if (provider === "ollama") {
     const p = urlToOriginPattern(settings.ollamaUrl || DEFAULT_SETTINGS.ollamaUrl);
-    return p ? Array.from(new Set([p, ...OPTIONAL_PROVIDER_ORIGINS.ollama])) : OPTIONAL_PROVIDER_ORIGINS.ollama;
+    return p ? [p] : OPTIONAL_PROVIDER_ORIGINS.ollama;
   }
   if (provider === "whisper") {
     if (settings.whisperMode === "local") {

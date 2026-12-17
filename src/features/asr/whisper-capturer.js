@@ -1,3 +1,4 @@
+import { applyPhoneticResult } from "../../core/parsers/subtitle-nav.js";
 import { MSG } from "../../core/messages.js";
 
 function blobToBase64(blob) {
@@ -161,22 +162,23 @@ export function createWhisperCapturer({
               }));
               let trRes = null;
               const wantPhonetic = store.isPhoneticEnabled();
+              const runId = store.translation.translateRunId;
               try {
                 if (store.canTranslate()) trRes = await sendBgMessage({
                   type: MSG.TRANSLATE_BATCH,
                   texts: newItems.map((x) => x.text),
                   sourceLang: store.track.currentLang,
                   targetLang: store.config.settings.targetLang || "vi",
+                  needTranslation: store.config.appearance.showTrans,
                   needPhonetic: wantPhonetic,
                   ipaAccent: store.config.appearance.ipaAccent || "auto"
                 });
               } catch {}
               if (!active()) return;
-              if (trRes?.success && Array.isArray(trRes.translations)) {
+              if (runId === store.translation.translateRunId && trRes?.success && Array.isArray(trRes.translations)) {
                 newItems.forEach((item, idx) => {
                   item.trans = trRes.translations[idx] || "";
-                  item.phonetic = trRes.phonetics?.[idx] || "";
-                  if (wantPhonetic) item.phoneticChecked = true;
+                  if (wantPhonetic) applyPhoneticResult(item, trRes, idx);
                 });
               }
               store.track.subtitles.push(...newItems);

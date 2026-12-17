@@ -1,6 +1,6 @@
 import { MSG } from "../../core/messages.js";
 import { findNearestSubtitleIndex, findSubtitleIndex } from "../../core/parsers/timing.js";
-import { computeJumpTargetIndex } from "../../core/parsers/subtitle-nav.js";
+import { computeJumpTargetIndex, needsSubtitleWork } from "../../core/parsers/subtitle-nav.js";
 
 export function createPlaybackSync({
   store,
@@ -180,7 +180,7 @@ export function createPlaybackSync({
     const ms = v.currentTime * 1000;
     const idx = findNearestSubtitleIndex(store.track.subtitles, ms, store.playback.activeIndex);
     const sub = store.track.subtitles[idx];
-    if (sub && !sub.trans && !sub.transSkipped) {
+    if (needsSubtitleWork(sub, store.config.appearance)) {
       if (!(store.translation.isTranslating && store.translation.inflightIndices.has(idx))) {
         onTranslateFromIndex(idx, { fullVideo: !store.config.settings.slidingWindowTranslate, direction: 1 });
       }
@@ -274,7 +274,7 @@ export function createPlaybackSync({
     onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: targetIdx });
 
     if (store.canTranslate() && !store.asr.aiAsrActive && Date.now() - store.translation.lastErrorAt >= 3000) {
-      if (!targetSub.trans && !targetSub.transSkipped) {
+      if (needsSubtitleWork(targetSub, store.config.appearance)) {
         if (!(store.translation.isTranslating && store.translation.inflightIndices.has(targetIdx))) {
           onTranslateFromIndex(targetIdx, {
             fullVideo: !store.config.settings.slidingWindowTranslate,

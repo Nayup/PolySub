@@ -1,5 +1,6 @@
 import { getRequiredOriginsForProvider } from "../../core/constants.js";
 import { MSG } from "../../core/messages.js";
+import { sendRuntimeMessage } from "../../platform/messaging.js";
 
 export function createProvidersTab({ store, api, saveSettingsPatch, requestOriginsIfNeeded, showToast, t }) {
   const pvProvider = document.getElementById("pv-provider");
@@ -90,44 +91,40 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
     if (pvWhisperMode) patch.whisperMode = pvWhisperMode.value;
     if (pvWhisperLang) patch.whisperLang = pvWhisperLang.value;
     if (pvWhisperUrl) patch.whisperLocalUrl = pvWhisperUrl.value.trim();
-    Object.assign(store.settings, patch);
     return patch;
   }
 
-  document.getElementById("btn-save-providers")?.addEventListener("click", () => {
-    const patch = collectProviderPatch();
-    const origins = Array.from(
-      new Set([
-        ...getRequiredOriginsForProvider(store.settings.provider, store.settings),
-        ...getRequiredOriginsForProvider("whisper", store.settings)
-      ])
-    );
-    requestOriginsIfNeeded(origins).then(() => {
-      setPvDirty(false);
-      saveSettingsPatch(patch);
-    });
+  document.getElementById("btn-save-providers")?.addEventListener("click", async () => {
+    const fields = collectProviderPatch();
+    const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => store.settings[key] !== value));
+    const origins = getRequiredOriginsForProvider(fields.provider, fields);
+    const changedWhisper = "whisperMode" in patch || "whisperLang" in patch ||
+      ("whisperLocalUrl" in patch && fields.whisperMode === "local");
+    const required = changedWhisper ? [...origins, ...getRequiredOriginsForProvider("whisper", fields)] : origins;
+    if (!await requestOriginsIfNeeded([...new Set(required)])) return;
+    if (await saveSettingsPatch(patch)) {
+      const latest = collectProviderPatch();
+      setPvDirty(Object.keys(fields).some((key) => fields[key] !== latest[key]));
+    }
   });
 
-  document.getElementById("btn-test-provider")?.addEventListener("click", () => {
-    collectProviderPatch();
-    const origins = getRequiredOriginsForProvider(store.settings.provider, store.settings);
+  document.getElementById("btn-test-provider")?.addEventListener("click", async () => {
+    const settings = { ...store.settings, ...collectProviderPatch() };
     const resEl = document.getElementById("test-result");
+    resEl.textContent = "";
+    if (!await requestOriginsIfNeeded(getRequiredOriginsForProvider(settings.provider, settings))) return;
     resEl.style.color = "var(--accent)";
     resEl.textContent = "...";
-    requestOriginsIfNeeded(origins).then(() => {
-      api.runtime.sendMessage(
-        { type: MSG.TEST_TRANSLATE, texts: ["I've got to get away and let you go"], settings: store.settings },
-        (res) => {
-          if (res?.success) {
-            const fb = res.fallbackUsed ? ` (${t("status_fallback")}: ${res.fallbackUsed})` : "";
-            resEl.textContent = `✔ "${res.translations[0]}"${fb}`;
-          } else {
-            resEl.style.color = "#ff8fa3";
-            resEl.textContent = `✘ ${res?.error || "Error"}`;
-          }
-        }
-      );
-    });
+    const res = await sendRuntimeMessage(
+      { type: MSG.TEST_TRANSLATE, texts: ["I've got to get away and let you go"], settings }, api
+    );
+    if (res?.success) {
+      const fb = res.fallbackUsed ? ` (${t("status_fallback")}: ${res.fallbackUsed})` : "";
+      resEl.textContent = `✔ "${res.translations[0]}"${fb}`;
+    } else {
+      resEl.style.color = "#ff8fa3";
+      resEl.textContent = `✘ ${res?.error || t("status_conn_err")}`;
+    }
   });
 
   document.getElementById("btn-clear-cache")?.addEventListener("click", () => {
@@ -137,15 +134,15 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
   });
 
   prCustomPrompt?.addEventListener("input", () => setPrDirty(true));
-  document.getElementById("btn-save-prompt")?.addEventListener("click", () => {
+  async function savePrompt() {
     const customPrompt = prCustomPrompt.value.trim();
-    setPrDirty(false);
-    saveSettingsPatch({ customPrompt });
-  });
+    setPrDirty(true);
+    if (await saveSettingsPatch({ customPrompt })) setPrDirty(customPrompt !== prCustomPrompt.value.trim());
+  }
+  document.getElementById("btn-save-prompt")?.addEventListener("click", savePrompt);
   document.getElementById("btn-reset-prompt")?.addEventListener("click", () => {
     prCustomPrompt.value = "";
-    setPrDirty(false);
-    saveSettingsPatch({ customPrompt: "" });
+    savePrompt();
   });
 
   return { fillProviders, fillPrompt, setPvDirty, setPrDirty };

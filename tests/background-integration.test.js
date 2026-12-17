@@ -13,6 +13,7 @@ function createBgHarness({ storedSettings = {}, fetchImpl }) {
   const sessionData = {};
 
   const chromeMock = {
+    permissions: { contains: async () => true },
     runtime: {
       getURL: (p = "") => `chrome-extension://test-ext-id/${p}`,
       onMessage: {

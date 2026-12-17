@@ -1,7 +1,7 @@
 import { MSG, WINDOW_MSG } from "../../core/messages.js";
 import { needsPhoneticRomanization } from "../../core/language.js";
 import { parseBiliSubtitleJson } from "../../core/parsers/bilibili.js";
-import { isAllowedBiliSubUrl } from "../../core/translator-utils.js";
+import { buildTranslationCacheKey, isAllowedBiliSubUrl } from "../../core/translator-utils.js";
 import { isBiliWatchLocation, postToPage } from "../base.js";
 
 export function createBilibiliContentAdapter() {
@@ -66,6 +66,7 @@ export function createBilibiliContentAdapter() {
   function loadBiliJsonData(jsonData, trackLang, ctx, request) {
     const { store, commitTrack } = ctx;
     if (!store.canProcess() || !store.isCurrent(request)) return false;
+    // The final language is inferred below. Reuse only the worker cache after detection.
     const parsed = parseBiliSubtitleJson(jsonData);
     if (parsed.length === 0) return false;
 
@@ -99,7 +100,7 @@ export function createBilibiliContentAdapter() {
     return Array.from(nodes).map((el) => el.textContent.trim()).filter(Boolean).join(" ");
   }
 
-  function handleBiliDomTextChange() {
+  function handleBiliDomTextChange(forceRefresh = false) {
     if (!runtimeCtx) return;
     const { store, ensureOverlayUI, renderOverlay, updateOverlayTranslationOnly, sendBgMessage } = runtimeCtx;
     if (!store.canProcess() || getVideoId() !== store.track.currentVideoId ||
@@ -116,7 +117,15 @@ export function createBilibiliContentAdapter() {
     ensureOverlayUI();
     const needPhonetic = store.isPhoneticEnabled();
     const ipaAccent = store.config.appearance.ipaAccent || "auto";
-    const cacheKey = `${needPhonetic ? `p1:${ipaAccent}` : "p0"}::${text}`;
+    const { settings, appearance } = store.config;
+    const needTranslation = appearance.showTrans !== false;
+    const lineSourceLang =
+      !needsPhoneticRomanization(text, "auto") && /[A-Za-z]/.test(text) && (store.track.currentLang || "").toLowerCase().startsWith("zh")
+        ? "auto"
+        : store.track.currentLang || "auto";
+    const cacheKey = (needTranslation ? "tr:" : "ph:") + buildTranslationCacheKey(
+      settings.provider, settings, lineSourceLang, settings.targetLang, text, needPhonetic, ipaAccent
+    );
     const cached = biliDomCache.get(cacheKey);
     if (cached) {
       renderOverlay({ startMs: 0, endMs: 4000, text, trans: cached.trans || "", phonetic: cached.phonetic || "" });
@@ -126,17 +135,13 @@ export function createBilibiliContentAdapter() {
 
     if (!store.canTranslate()) return;
     const runId = store.translation.translateRunId;
-    const lineSourceLang =
-      !needsPhoneticRomanization(text, "auto") && /[A-Za-z]/.test(text) && (store.track.currentLang || "").toLowerCase().startsWith("zh")
-        ? "auto"
-        : store.track.currentLang || "auto";
 
     sendBgMessage({
       type: MSG.TRANSLATE_BATCH,
       texts: [text],
       sourceLang: lineSourceLang,
-      targetLang: store.config.settings.targetLang || "vi",
-      needPhonetic,
+      targetLang: settings.targetLang || "vi",
+      needTranslation, needPhonetic, forceRefresh,
       ipaAccent
     })
       .then((res) => {
@@ -145,8 +150,12 @@ export function createBilibiliContentAdapter() {
         const tr = res?.translations?.[0] || "";
         const ph = res?.phonetics?.[0] || "";
         if (res?.success && (tr || ph)) {
-          if (biliDomCache.size >= 500) biliDomCache.delete(biliDomCache.keys().next().value);
-          biliDomCache.set(cacheKey, { trans: tr, phonetic: ph });
+          const complete = (!needTranslation || tr || res.skipped?.[0]) &&
+            (!needPhonetic || ph || res.phoneticStatus?.[0] === "unsupported");
+          if (complete && !res.fallbackUsed) {
+            if (biliDomCache.size >= 500) biliDomCache.delete(biliDomCache.keys().next().value);
+            biliDomCache.set(cacheKey, { trans: tr, phonetic: ph });
+          }
           if (lastBiliDomText === text) {
             updateOverlayTranslationOnly({
               text,
@@ -251,10 +260,10 @@ export function createBilibiliContentAdapter() {
     }
   }
 
-  function onEmptySubtitlesRetranslate() {
+  function onEmptySubtitlesRetranslate(forceRefresh) {
     biliDomCache.clear();
     lastBiliDomText = "";
-    handleBiliDomTextChange();
+    handleBiliDomTextChange(forceRefresh);
     return true;
   }
 
@@ -291,7 +300,7 @@ export function createBilibiliContentAdapter() {
       if (wrap !== biliObservedWrap) {
         biliObservedWrap = wrap;
         if (biliDomObserver) biliDomObserver.disconnect();
-        biliDomObserver = new MutationObserver(handleBiliDomTextChange);
+        biliDomObserver = new MutationObserver(() => handleBiliDomTextChange());
         biliDomObserver.observe(wrap, { childList: true, subtree: true, characterData: true });
         handleBiliDomTextChange();
       }

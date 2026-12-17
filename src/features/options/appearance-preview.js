@@ -1,3 +1,4 @@
+import { saveErrorKey } from "../../core/save-feedback.js";
 import { deriveDisplayMode, hexToRgbStr, mergeAppearance } from "../../core/constants.js";
 import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
 import { applyEffectClasses, getGlowEffect } from "../../effects/registry.js";
@@ -358,7 +359,7 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
     if (ev && ev.target === apLineAnim && store.appearance.lineTransition !== "none") {
       replayPreviewLineAnim();
     }
-    patchAppearance(appearancePatch).catch(() => {});
+    patchAppearance(appearancePatch).catch((err) => showToast(t(saveErrorKey(err))));
   }
 
   glowSwatches.forEach((sw) =>
@@ -396,16 +397,16 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
   });
 
   document.getElementById("ap-reset-pos")?.addEventListener("click", () => {
-    store.appearance = { ...store.appearance, posX: null, posY: null };
-    patchAppearance({ posX: null, posY: null }).catch(() => {});
-    showToast(t("toast_pos_reset"));
+    patchAppearance({ posX: null, posY: null }).then(() => showToast(t("toast_pos_reset")))
+      .catch((err) => showToast(t(saveErrorKey(err))));
   });
 
   document.getElementById("ap-reset")?.addEventListener("click", () => {
-    store.appearance = mergeAppearance(null);
-    fill();
-    resetAppearance().catch(() => {});
-    showToast();
+    resetAppearance().then((saved) => {
+      store.appearance = mergeAppearance(saved);
+      fill();
+      showToast();
+    }).catch((err) => showToast(t(saveErrorKey(err))));
   });
 
   document.addEventListener("visibilitychange", () => syncPreviewLoopState(!document.hidden));

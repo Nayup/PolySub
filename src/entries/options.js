@@ -1,3 +1,5 @@
+import { saveErrorKey } from "../core/save-feedback.js";
+import { ensureOriginsPermission } from "../platform/permissions.js";
 import { getApi } from "../platform/api.js";
 import { sendRuntimeMessage } from "../platform/messaging.js";
 import { mergeAppearance, mergeSettings } from "../core/constants.js";
@@ -40,15 +42,8 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     toastHideTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
   }
 
-  async function requestOriginsIfNeeded(origins) {
-    if (!origins || origins.length === 0 || !api.permissions?.request) return true;
-    try {
-      const granted = await api.permissions.request({ origins });
-      if (!granted) showToast(t("perm_denied_hint"));
-      return !!granted;
-    } catch {
-      return true;
-    }
+  function requestOriginsIfNeeded(origins) {
+    return ensureOriginsPermission(origins, api, (key) => showToast(t(key)));
   }
 
   const srtTab = createSrtTab({ api, t });
@@ -58,6 +53,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     getSavedWords: () => getSavedWords(api),
     deleteSavedWord: (word, savedAt) => deleteSavedWord(word, savedAt, api),
     clearSavedWords: () => clearSavedWords(api),
+    showToast,
     sendBgMessage: (payload) => sendRuntimeMessage(payload, api),
     t
   });
@@ -72,18 +68,19 @@ import { createSrtTab } from "../features/options/srt-tab.js";
 
   let generalTab = null;
 
-  function saveSettingsPatch(partial, msg) {
-    store.settings = mergeSettings({ ...store.settings, ...partial });
-    patchSettings(partial, api)
-      .then((next) => {
-        if (next) store.settings = mergeSettings(next);
-      })
-      .catch(() => {});
+  async function saveSettingsPatch(partial, msg) {
+    try {
+      store.settings = mergeSettings(await patchSettings(partial, api));
+    } catch (err) {
+      showToast(t(saveErrorKey(err)));
+      return false;
+    }
     applyDtI18n(store.settings.uiLang);
     appearancePreview.glowPicker.sync();
     generalTab.updateOverviewBanner();
     generalTab.applyTheme();
     showToast(msg);
+    return true;
   }
 
   generalTab = createGeneralTab({

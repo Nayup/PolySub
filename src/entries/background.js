@@ -1,4 +1,5 @@
 import { getApi } from "../platform/api.js";
+import { requireProviderPermission } from "../platform/permissions.js";
 import { mergeSettings } from "../core/constants.js";
 import { MSG } from "../core/messages.js";
 import { isAllowedBiliSubUrl } from "../core/translator-utils.js";
@@ -92,6 +93,9 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        await requireProviderPermission("lyrics", {
+          enableSponsorBlock: settings.enableSponsorBlock, customQuery: request.customQuery
+        }, api);
         const data = await lyricsService.fetchLyrics(request, settings);
         sendResponse({ success: true, ...data });
       } catch (err) {
@@ -158,7 +162,11 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           request.sourceLang || "auto",
           tl,
           settings,
-          { forceRefresh: !!request.forceRefresh, needPhonetic, ipaAccent }
+          {
+            forceRefresh: !!request.forceRefresh,
+            needTranslation: request.needTranslation !== false,
+            needPhonetic, ipaAccent, allowOnlineOov: request.allowOnlineOov
+          }
         );
         sendResponse({ success: true, ...out });
       } catch (err) {
@@ -172,6 +180,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        await requireProviderPermission("whisper", settings, api);
         const payload = request.audioBase64 || request.bytes;
         const segments = await callWhisperASR(payload, request.mimeType, settings);
         sendResponse({ success: true, segments });
@@ -186,6 +195,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        await requireProviderPermission("whisper", settings, api);
         if ((settings.whisperMode || "groq") === "groq" && !settings.groqKey?.trim()) {
           sendResponse({ ready: false, error: "Cần nhập Groq API Key trong ⚙️ Cấu hình trình dịch để tạo sub AI miễn phí." });
           return;
@@ -222,8 +232,10 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           throw new Error("Unauthorized test request");
         }
         const s = mergeSettings(request.settings);
+        await requireProviderPermission(s.provider, s, api);
         const tl = s.targetLang || "vi";
-        const out = await translationService.runBatchTranslate(request.texts || ["I love you so"], "en", tl, s, { forceRefresh: true });
+        const out = await translationService.runBatchTranslate(request.texts || ["I love you so"], "en", tl, s,
+          { forceRefresh: true, needPhonetic: false });
         sendResponse({ success: true, translations: out.translations, fallbackUsed: out.fallbackUsed });
       } catch (err) {
         sendResponse({ success: false, error: err.message });

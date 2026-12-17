@@ -1,8 +1,8 @@
-import { LANG_NAMES, getRequiredOriginsForProvider } from "../../core/constants.js";
+import { LANG_NAMES } from "../../core/constants.js";
 import { detectTextMatchesTarget, isSameLanguage } from "../../core/language.js";
 import { buildTranslationCacheKey, dedupeBatchTexts, getFallbackChain } from "../../core/translator-utils.js";
 import { TRANS_CACHE_TTL_MS } from "../../platform/idb-cache.js";
-import { hasOriginsPermission } from "../../platform/permissions.js";
+import { requireProviderPermission } from "../../platform/permissions.js";
 import { fetchPhoneticsBatch, translateGoogleSingle } from "../../providers/translation/google.js";
 import { fetchMultilingualExamples } from "../../providers/translation/examples.js";
 import { runAIText } from "../../providers/translation/ai-batch.js";
@@ -22,148 +22,152 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
 
   async function runProviderBatch(providerId, texts, sl, tl, settings) {
     settings.signal?.throwIfAborted();
+    await requireProviderPermission(providerId, settings, api);
+    settings.signal?.throwIfAborted();
     const provider = providerRegistry.get(providerId);
     return await provider.translateBatch(texts, normalizeProviderSourceLang(sl), tl, settings);
   }
 
+  // Reserve each line before the first IndexedDB read. A later forced refresh
+  // owns the cache write, even when the original request finishes last.
+  const pending = new Map();
+
+  async function loadRows(rows, field, settings, forceRefresh, fetchRows) {
+    const owns = (row) => pending.get(row.key) === row;
+    try {
+      const hits = forceRefresh ? new Map() :
+        await cacheStore.idbGetMany("translations", rows.map((r) => r.key), TRANS_CACHE_TTL_MS);
+      settings.signal?.throwIfAborted();
+      const missing = [];
+      for (const row of rows) {
+        const hit = hits.get(row.key);
+        if (!hit?.[field]) {
+          missing.push(row);
+          continue;
+        }
+        row.value = hit;
+        if (owns(row)) cacheStore.l1Set(cacheStore.l1TransCache, row.key, hit);
+      }
+      if (!missing.length) return;
+      const { values, fallbackUsed } = await fetchRows(missing.map((r) => r.text));
+      settings.signal?.throwIfAborted();
+      const records = [];
+      missing.forEach((row, i) => {
+        const value = values[i] || "";
+        row.value = { [field]: value, fallbackUsed };
+        if (!value || fallbackUsed || !owns(row)) return;
+        cacheStore.l1Set(cacheStore.l1TransCache, row.key, row.value);
+        records.push({ k: row.key, [field]: value, ts: Date.now() });
+      });
+      if (records.length) cacheStore.idbPutMany("translations", records, 12000).catch(() => {});
+    } finally {
+      for (const row of rows) if (owns(row)) pending.delete(row.key);
+    }
+  }
+
+  async function cachedRows(texts, keyFor, field, settings, forceRefresh, fetchRows) {
+    const { uniqueTexts, indexMap } = dedupeBatchTexts(texts);
+    const fresh = [];
+    const rows = uniqueTexts.map((text) => {
+      const key = keyFor(text);
+      if (!forceRefresh) {
+        const active = pending.get(key);
+        if (active && active.signal === settings.signal) return active;
+        const hit = cacheStore.l1TransCache.get(key);
+        if (hit?.[field]) return { value: hit };
+      }
+      const row = { text, key, signal: settings.signal };
+      pending.set(key, row);
+      fresh.push(row);
+      return row;
+    });
+    if (fresh.length) {
+      const work = loadRows(fresh, field, settings, forceRefresh, fetchRows);
+      for (const row of fresh) row.work = work;
+    }
+    await Promise.all(rows.map((row) => row.work));
+    return indexMap.map((i) => rows[i].value);
+  }
+
+  async function translateWithFallback(provider, texts, sl, tl, settings) {
+    try {
+      return { values: await runProviderBatch(provider, texts, sl, tl, settings) };
+    } catch (err) {
+      settings.signal?.throwIfAborted();
+      if (err.code === "PERMISSION_REQUIRED") throw err;
+      for (const fb of getFallbackChain(provider, settings.fallbackProvider)) {
+        try {
+          return { values: await runProviderBatch(fb, texts, sl, tl, settings), fallbackUsed: fb };
+        } catch {
+          settings.signal?.throwIfAborted();
+        }
+      }
+      throw err;
+    }
+  }
+
   async function runBatchTranslate(texts, sl, tl, settings, options = {}) {
     const provider = settings.provider || "google";
-    const forceRefresh = !!options.forceRefresh;
-    const needPhonetic = options.needPhonetic !== undefined ? !!options.needPhonetic : !!settings.showPhonetic;
+    const needTranslation = options.needTranslation !== false;
+    const needPhonetic = options.needPhonetic ?? !!settings.showPhonetic;
     const ipaAccent = options.ipaAccent || "auto";
-    const results = new Array(texts.length).fill("");
-    const phonetics = new Array(texts.length).fill("");
-    const skipped = new Array(texts.length).fill(false);
-
-    if (texts.length === 0) {
-      return { translations: results, phonetics, skipped, fallbackUsed: null };
-    }
-
-    const wholeSameLang = isSameLanguage(sl, tl);
-    const candidateIndices = [];
-    const candidateKeys = [];
-
-    for (let idx = 0; idx < texts.length; idx++) {
-      const t = String(texts[idx] || "").trim();
-      if (!t || wholeSameLang || (sl === "auto" && detectTextMatchesTarget(t, tl))) {
-        skipped[idx] = true;
-        continue;
-      }
-      candidateIndices.push(idx);
-      candidateKeys.push(buildTranslationCacheKey(provider, settings, sl, tl, t, needPhonetic, ipaAccent));
-    }
-
-    const missingIndices = [];
-    const missingTexts = [];
-    const missingKeys = [];
-
-    if (!forceRefresh && candidateIndices.length > 0) {
-      const idbLookupKeys = [];
-      const idbLookupPos = [];
-      candidateIndices.forEach((origIdx, k) => {
-        const cacheKey = candidateKeys[k];
-        if (cacheStore.l1TransCache.has(cacheKey)) {
-          const cached = cacheStore.l1TransCache.get(cacheKey);
-          results[origIdx] = cached.tr || "";
-          phonetics[origIdx] = cached.ph || "";
-        } else {
-          idbLookupKeys.push(cacheKey);
-          idbLookupPos.push(k);
-        }
-      });
-
-      const idbHits = await cacheStore.idbGetMany("translations", idbLookupKeys, TRANS_CACHE_TTL_MS);
-      idbLookupPos.forEach((k) => {
-        const origIdx = candidateIndices[k];
-        const cacheKey = candidateKeys[k];
-        const hit = idbHits.get(cacheKey);
-        if (hit && hit.tr) {
-          cacheStore.l1Set(cacheStore.l1TransCache, cacheKey, { tr: hit.tr, ph: hit.ph || "" });
-          results[origIdx] = hit.tr;
-          phonetics[origIdx] = hit.ph || "";
-        } else {
-          missingIndices.push(origIdx);
-          missingTexts.push(String(texts[origIdx] || "").trim());
-          missingKeys.push(cacheKey);
-        }
-      });
-    } else {
-      candidateIndices.forEach((origIdx, k) => {
-        missingIndices.push(origIdx);
-        missingTexts.push(String(texts[origIdx] || "").trim());
-        missingKeys.push(candidateKeys[k]);
-      });
-    }
-
+    const lines = texts.map((text) => String(text || "").trim());
+    const translations = lines.map(() => "");
+    const phonetics = lines.map(() => "");
+    const sameLang = isSameLanguage(sl, tl);
+    const skipped = lines.map((line) => !line || sameLang || (sl === "auto" && detectTextMatchesTarget(line, tl)));
+    const phoneticStatus = lines.map((line) => {
+      if (!needPhonetic) return "off";
+      if (!line || (phoneticRegistry?.resolveForLine && !phoneticRegistry.resolveForLine(line, sl))) return "unsupported";
+      return "retry";
+    });
     let fallbackUsed = null;
-    if (missingTexts.length > 0) {
-      const { uniqueTexts, indexMap } = dedupeBatchTexts(missingTexts);
+    let translationError = null;
 
-      let uniqueTranslated = null;
-      let primaryErr = null;
-      try {
-        uniqueTranslated = await runProviderBatch(provider, uniqueTexts, sl, tl, settings);
-      } catch (err) {
-        settings.signal?.throwIfAborted();
-        primaryErr = err;
-        const fallbacks = getFallbackChain(provider, settings.fallbackProvider);
-        for (const fb of fallbacks) {
-          const reqOrigins = getRequiredOriginsForProvider(fb, settings);
-          if (!(await hasOriginsPermission(reqOrigins, api))) continue;
-          try {
-            uniqueTranslated = await runProviderBatch(fb, uniqueTexts, sl, tl, settings);
-            fallbackUsed = fb;
-            break;
-          } catch {}
-        }
-        if (!uniqueTranslated) throw primaryErr;
-      }
-
-      settings.signal?.throwIfAborted();
-      let uniquePhonetics = new Array(uniqueTexts.length).fill("");
-      if (needPhonetic) {
-        uniquePhonetics = await runPhoneticsBatch(uniqueTexts, sl, tl, { ipaAccent, signal: settings.signal });
-      }
-
-      settings.signal?.throwIfAborted();
-      const now = Date.now();
-      const toPersist = [];
-      missingIndices.forEach((origIdx, k) => {
-        const uIdx = indexMap[k];
-        const tr = uniqueTranslated[uIdx] || "";
-        const ph = uniquePhonetics[uIdx] || "";
-        results[origIdx] = tr;
-        phonetics[origIdx] = ph;
-        if (tr && !fallbackUsed) {
-          const key = missingKeys[k];
-          cacheStore.l1Set(cacheStore.l1TransCache, key, { tr, ph });
-          toPersist.push({ k: key, tr, ph, ts: now });
-        }
+    async function fillTranslations() {
+      if (!needTranslation) return;
+      const list = lines.filter((_, i) => !skipped[i]);
+      const rows = await cachedRows(list,
+        (text) => buildTranslationCacheKey(provider, settings, sl, tl, text),
+        "tr", settings, options.forceRefresh,
+        (batch) => translateWithFallback(provider, batch, sl, tl, settings));
+      let j = 0;
+      skipped.forEach((skip, i) => {
+        if (skip) return;
+        const row = rows[j++];
+        translations[i] = row.tr;
+        if (row.fallbackUsed) fallbackUsed = row.fallbackUsed;
       });
-
-      if (toPersist.length > 0) {
-        cacheStore.idbPutMany("translations", toPersist, 12000).catch(() => {});
-      }
     }
 
-    if (needPhonetic) {
-      const skippedIdx = [];
-      const skippedTexts = [];
-      for (let i = 0; i < texts.length; i++) {
-        if (skipped[i] && texts[i] && !phonetics[i]) {
-          skippedIdx.push(i);
-          skippedTexts.push(texts[i]);
-        }
-      }
-      if (skippedTexts.length > 0) {
-        const phs = await runPhoneticsBatch(skippedTexts, sl, tl, { ipaAccent, signal: settings.signal });
-        skippedIdx.forEach((origI, k) => {
-          phonetics[origI] = phs[k] || "";
-        });
-      }
+    async function fillPhonetics() {
+      if (!needPhonetic) return;
+      const list = lines.filter((_, i) => phoneticStatus[i] === "retry");
+      const rows = await cachedRows(list,
+        (text) => buildTranslationCacheKey(provider, settings, sl, tl, text, true, ipaAccent),
+        "ph", settings, options.forceRefresh,
+        async (batch) => ({ values: await runPhoneticsBatch(batch, sl, tl, {
+          ipaAccent, signal: settings.signal, allowOnlineOov: options.allowOnlineOov ?? needTranslation
+        }) }));
+      let j = 0;
+      phoneticStatus.forEach((status, i) => {
+        if (status !== "retry") return;
+        phonetics[i] = rows[j++].ph;
+        if (phonetics[i]) phoneticStatus[i] = "ready";
+      });
     }
 
-    return { translations: results, phonetics, skipped, fallbackUsed };
+    settings.signal?.throwIfAborted();
+    await Promise.all([
+      fillTranslations().catch((error) => {
+        if (!needPhonetic) throw error;
+        translationError = error.message || String(error);
+      }),
+      // A failed romanization stays retryable without losing a successful translation.
+      fillPhonetics().catch(() => {})
+    ]);
+    settings.signal?.throwIfAborted();
+    return { translations, phonetics, skipped, phoneticStatus, fallbackUsed, translationError };
   }
 
   function decodeBasicHtmlEntities(str) {
@@ -315,6 +319,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
         const prompt = `Với từ/cụm từ "${text}"${contextPart}
 Hãy trả về DUY NHẤT một JSON object hợp lệ (không markdown) theo định dạng:
 {"note": "Giải thích ngắn gọn 1-2 câu bằng ${langName} về nghĩa/sắc thái của từ", "examples": [{"orig": "Câu ví dụ tự nhiên 1 dùng từ này (ngôn ngữ gốc)", "trans": "Bản dịch câu 1 sang ${langName}"}, {"orig": "Câu ví dụ tự nhiên 2 dùng từ này (ngôn ngữ gốc)", "trans": "Bản dịch câu 2 sang ${langName}"}]}`;
+        await requireProviderPermission(settings.provider, settings, api);
         const rawAi = await runAIText(prompt, settings, true);
         const parsedAi = parseAiLookupResponse(rawAi);
         aiContextNote = parsedAi.note;

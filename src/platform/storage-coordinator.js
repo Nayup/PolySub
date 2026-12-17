@@ -174,11 +174,18 @@ export function createStorageCoordinator(api = getApi()) {
           const res = await api.storage.local.get(STORAGE_KEYS.SAVED_WORDS);
           const list = Array.isArray(res?.ltSavedWords) ? [...res.ltSavedWords] : [];
           if (!list.some((item) => String(item?.word || "").toLowerCase() === clean.word.toLowerCase())) {
+            if (list.length >= 5000) throw new Error("VOCAB_FULL");
+            const local = api.storage.local;
+            if (local.QUOTA_BYTES && local.getBytesInUse) {
+              const used = await local.getBytesInUse(null);
+              const overhead = !res.ltSavedWords ? STORAGE_KEYS.SAVED_WORDS.length + 2 : Number(list.length > 0);
+              const bytes = new TextEncoder().encode(JSON.stringify(clean)).byteLength;
+              if (used + bytes + overhead > local.QUOTA_BYTES) throw new Error("STORAGE_QUOTA");
+            }
             list.unshift(clean);
-            if (list.length > 5000) list.length = 5000;
             await api.storage.local.set({ [STORAGE_KEYS.SAVED_WORDS]: list });
           }
-          return list;
+          return { saved: true };
         });
       }
       if (op === STORAGE_OPS.DELETE) {

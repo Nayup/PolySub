@@ -1,3 +1,4 @@
+import { saveErrorKey } from "../core/save-feedback.js";
 import { getApi } from "../platform/api.js";
 import { MSG, WINDOW_MSG } from "../core/messages.js";
 import { parseSrtOrVtt } from "../core/parsers/srt-vtt.js";
@@ -71,7 +72,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   const dictPopup = createDictPopup({
     store,
     sendBgMessage,
-    appendSavedWord: (entry) => appendSavedWord(entry, api).catch(() => null),
+    appendSavedWord: (entry) => appendSavedWord(entry, api),
     defaultSiteLang: adapter.defaultLang,
     t,
     onEnsureOverlay: () => ensureOverlayUI()
@@ -104,8 +105,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     setStatus,
     onUpdateOverlayTranslation: (sub) => overlay.updateTranslationOnly(sub),
     onNotifyPopup: notifyPopup,
-    onEmptySubtitlesRetranslate: () =>
-      typeof adapter.onEmptySubtitlesRetranslate === "function" ? adapter.onEmptySubtitlesRetranslate() : false
+    onEmptySubtitlesRetranslate: (forceRefresh) => adapter.onEmptySubtitlesRetranslate?.(forceRefresh)
   });
 
   const playbackSync = createPlaybackSync({
@@ -115,7 +115,9 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     onRenderOverlay: (sub) => overlay.render(sub),
     onUpdateWordGlow: (ms) => overlay.updateWordGlow(ms),
     onNotifyPopup: notifyPopup,
-    onMaybeTranslateNextWindow: (idx, dir) => batchOrchestrator.maybeTranslateNextWindow(idx, dir),
+    onMaybeTranslateNextWindow: (idx, dir) => {
+      if (!resumingTrack) batchOrchestrator.maybeTranslateNextWindow(idx, dir);
+    },
     onTranslateFromIndex: (idx, opts) => batchOrchestrator.translateAllSubtitles(store.track.currentLang, idx, opts)
   });
 
@@ -174,15 +176,23 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     });
   }
 
+  let resumingTrack = false;
   function resumeTrack() {
     if (!store.canProcess()) return;
-    ensureOverlayUI();
+    // Binding the video can immediately emit the first tick. Only resumeTrack
+    // starts the initial window. Later ticks advance it as playback moves.
+    resumingTrack = true;
+    try {
+      ensureOverlayUI();
+      playbackSync.checkSubtitleTick();
+    } finally {
+      resumingTrack = false;
+    }
     if (!store.track.subtitles.length) {
       adapter.onEnabledWithoutSubtitles?.();
       return;
     }
     if (!store.translation.isTranslating) batchOrchestrator.translateAllSubtitles(store.track.currentLang);
-    playbackSync.checkSubtitleTick();
     if (store.playback.videoEl && !store.playback.videoEl.paused) playbackSync.startSyncTimer();
   }
 
@@ -227,9 +237,9 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       // The storage event may have already applied this transition.
       if (id === toggleId && store.config.enabled !== saved.enabled) setEnabledState(saved.enabled);
       return { success: true, enabled: store.config.enabled };
-    } catch {
+    } catch (err) {
       notifyPopup({ type: MSG.LT_ENABLED_STATE, enabled: store.config.enabled });
-      return { success: false, error: t("status_conn_err") };
+      return { success: false, error: t(saveErrorKey(err)) };
     }
   }
 
@@ -298,10 +308,13 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     const phoneticChanged = oldA.showPhonetic !== nextA.showPhonetic || oldA.ipaAccent !== nextA.ipaAccent;
     const layersChanged = phoneticChanged || oldA.showTrans !== nextA.showTrans || oldA.showOrig !== nextA.showOrig;
     const refresh = needsRetranslate(oldS, nextS);
+    const workChanged = phoneticChanged || oldA.showTrans !== nextA.showTrans;
+    if (workChanged && !refresh) store.cancelActiveTranslation();
     if (phoneticChanged && nextA.showPhonetic) {
       for (const sub of store.track.subtitles) {
         sub.phonetic = "";
         sub.phoneticChecked = false;
+        sub.phoneticAttempts = 0;
       }
     }
     if (newAppearance) overlay.applyAppearance();
@@ -314,14 +327,13 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     if (!store.canProcess() || merged) return;
     if (!refresh && layersChanged) {
       if (!store.canTranslate()) {
-        store.cancelActiveTranslation();
         setStatus("");
-      } else if (store.track.subtitles.length && (phoneticChanged || oldA.showTrans !== nextA.showTrans)) {
+      } else if (store.track.subtitles.length && workChanged) {
         batchOrchestrator.translateAllSubtitles(store.track.currentLang);
       }
       adapter.onPhoneticToggle?.();
     }
-    if (!refresh && oldS.slidingWindowTranslate && !nextS.slidingWindowTranslate) {
+    if (!refresh && !workChanged && oldS.slidingWindowTranslate && !nextS.slidingWindowTranslate) {
       batchOrchestrator.translateAllSubtitles(store.track.currentLang, null, { fullVideo: true });
     }
     if (newAppearance && store.playback.activeIndex !== -1) {
@@ -384,9 +396,10 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
         lyrics.loadLrclibForCurrentVideo(msg.customQuery || "").then(sendResponse);
         return true;
       case MSG.SHIFT_SUB_OFFSET:
-        lyrics.applySubOffset(msg.reset ? 0 : store.track.lrcOffsetMs + (Number(msg.deltaMs) || 0));
-        sendResponse({ success: true, lrcOffsetMs: store.track.lrcOffsetMs });
-        return false;
+        lyrics.shiftOffsetBy(Number(msg.deltaMs) || 0, msg.reset)
+          .then(() => sendResponse({ success: true, lrcOffsetMs: store.track.lrcOffsetMs }))
+          .catch((err) => sendResponse({ success: false, error: t(saveErrorKey(err)) }));
+        return true;
       case MSG.TOGGLE_STATE:
         if (msg.key === "autoPause") store.playback.autoPause = !!msg.value;
         else if (msg.key === "loopCurrent") playbackSync.setLoopCurrent(msg.value);

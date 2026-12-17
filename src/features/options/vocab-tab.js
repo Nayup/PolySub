@@ -1,3 +1,4 @@
+import { saveErrorKey } from "../../core/save-feedback.js";
 import { inferSpeechLang } from "../../core/language.js";
 import { speakText } from "../lookup/speech.js";
 import { triggerTextDownload } from "../ui-shared/download-file.js";
@@ -15,7 +16,7 @@ function buildTimestampUrl(rawUrl, timeSec) {
   }
 }
 
-export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSavedWords, sendBgMessage, t }) {
+export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSavedWords, sendBgMessage, showToast, t }) {
   const vocabSearchEl = document.getElementById("vocab-search");
 
   async function render() {
@@ -90,8 +91,12 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
       del.className = "pill-btn danger";
       del.textContent = "✕";
       del.addEventListener("click", async () => {
-        await deleteSavedWord(item.word, item.savedAt);
-        render();
+        try {
+          await deleteSavedWord(item.word, item.savedAt);
+          render();
+        } catch (err) {
+          showToast(t(saveErrorKey(err)));
+        }
       });
       btns.append(speak, del);
       card.append(left, btns);
@@ -108,8 +113,12 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
 
   document.getElementById("btn-clear-vocab")?.addEventListener("click", async () => {
     if (!window.confirm(t("vb_confirm_clear"))) return;
-    await clearSavedWords();
-    render();
+    try {
+      await clearSavedWords();
+      render();
+    } catch (err) {
+      showToast(t(saveErrorKey(err)));
+    }
   });
 
   document.getElementById("btn-export-csv")?.addEventListener("click", async () => {

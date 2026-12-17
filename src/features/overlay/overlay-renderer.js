@@ -1,3 +1,4 @@
+import { saveErrorKey } from "../../core/save-feedback.js";
 import { hexToRgbStr } from "../../core/constants.js";
 import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
 import { buildWordTimeline } from "../../core/parsers/timing.js";
@@ -140,8 +141,9 @@ export function createOverlayRenderer({
       store.config.appearance.posX = null;
       store.config.appearance.posY = null;
       applyAppearance();
-      patchAppearance({ posX: null, posY: null }).catch(() => {});
-      showToast(t("toast_pos_reset"));
+      patchAppearance({ posX: null, posY: null })
+        .then(() => showToast(t("toast_pos_reset")))
+        .catch((err) => showToast(t(saveErrorKey(err))));
     });
 
     handle.addEventListener("pointerdown", (e) => {
@@ -174,7 +176,7 @@ export function createOverlayRenderer({
         patchAppearance({
           posX: store.config.appearance.posX,
           posY: store.config.appearance.posY
-        }).catch(() => {});
+        }).catch((err) => showToast(t(saveErrorKey(err))));
       };
 
       window.addEventListener("pointermove", onMove);

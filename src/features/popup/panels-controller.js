@@ -1,3 +1,4 @@
+import { saveErrorKey } from "../../core/save-feedback.js";
 import { deriveDisplayMode, mergeAppearance } from "../../core/constants.js";
 import { MSG } from "../../core/messages.js";
 import { createScrollablePicker } from "../ui-shared/scrollable-picker.js";
@@ -105,7 +106,7 @@ export function createPanelsController({
     els.valMaxWidth.textContent = store.state.appearance.maxWidth + "%";
     els.valGlowSpeed.textContent = store.state.appearance.glowSpeed.toFixed(1) + "x";
 
-    patchAppearance(appearancePatch).catch(() => {});
+    patchAppearance(appearancePatch).catch((err) => showStatus(t(saveErrorKey(err)), true));
     if (prevPhonetic !== showPhonetic && typeof onAppearanceUpdated === "function") {
       onAppearanceUpdated();
     }
@@ -128,6 +129,7 @@ export function createPanelsController({
       showStatus(t(store.getSiteEmptyKeys().msg), true);
       return;
     }
+    if (els.btnLrcSearch?.disabled || !await requestOriginsIfNeeded(lyricsOrigins(customQuery))) return;
     if (els.btnLrcSearch) els.btnLrcSearch.disabled = true;
     showStatus(t("status_lrc_searching"), false);
     const res = await sendToTab({ type: MSG.LOAD_LRCLIB, customQuery });
@@ -180,16 +182,16 @@ export function createPanelsController({
 
   if (els.btnResetPos) {
     els.btnResetPos.addEventListener("click", () => {
-      store.state.appearance = { ...store.state.appearance, posX: null, posY: null };
-      patchAppearance({ posX: null, posY: null }).catch(() => {});
+      patchAppearance({ posX: null, posY: null }).catch((err) => showStatus(t(saveErrorKey(err)), true));
     });
   }
 
   els.btnResetAppearance.addEventListener("click", () => {
-    store.state.appearance = mergeAppearance(null);
-    fillAppearanceInputs();
-    resetAppearance().catch(() => {});
-    if (typeof onAppearanceUpdated === "function") onAppearanceUpdated();
+    resetAppearance().then((saved) => {
+      store.state.appearance = mergeAppearance(saved);
+      fillAppearanceInputs();
+      onAppearanceUpdated?.();
+    }).catch((err) => showStatus(t(saveErrorKey(err)), true));
   });
 
   if (els.btnLyrics && els.lyricsPanel) {
@@ -202,9 +204,7 @@ export function createPanelsController({
           els.lrcQuery.value = store.state.pageState.videoTitle;
         }
         updateOffsetDisplay(store.state.pageState.lrcOffsetMs || 0);
-        requestOriginsIfNeeded(lyricsOrigins).then(() => {
-          if (!store.state.pageState.isLrclibActive && store.state.pageState.isWatchPage) triggerLrclibFetch("");
-        });
+        if (!store.state.pageState.isLrclibActive && store.state.pageState.isWatchPage) triggerLrclibFetch("");
       }
       renderToggleButtons();
     });
@@ -212,12 +212,12 @@ export function createPanelsController({
 
   if (els.btnLrcSearch && els.lrcQuery) {
     els.btnLrcSearch.addEventListener("click", () => {
-      requestOriginsIfNeeded(lyricsOrigins).then(() => triggerLrclibFetch(els.lrcQuery.value.trim()));
+      triggerLrclibFetch(els.lrcQuery.value.trim());
     });
     els.lrcQuery.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        requestOriginsIfNeeded(lyricsOrigins).then(() => triggerLrclibFetch(els.lrcQuery.value.trim()));
+        triggerLrclibFetch(els.lrcQuery.value.trim());
       }
     });
   }

@@ -37,7 +37,14 @@ export function createLyricsController({
     });
   }
 
-  function applySubOffset(newOffsetMs, persist = true) {
+  async function applySubOffset(newOffsetMs, persist = true) {
+    if (persist) {
+      const subs = store.track.subtitles;
+      const meta = getVideoMusicMeta();
+      if (!meta.videoId) throw new Error("Missing video");
+      await saveOffset(meta.videoId, newOffsetMs);
+      if (subs !== store.track.subtitles) return;
+    }
     store.track.lrcOffsetMs = newOffsetMs;
     shiftLines(store.track.subtitles, newOffsetMs);
     hideOverlay();
@@ -51,10 +58,17 @@ export function createLyricsController({
       subtitles: store.track.subtitles,
       activeIndex: store.playback.activeIndex
     });
-    if (persist) {
-      const meta = getVideoMusicMeta();
-      if (meta.videoId) saveOffset(meta.videoId, newOffsetMs).catch(() => {});
-    }
+  }
+
+  // Calculate each delta from the last acknowledged offset, including rapid clicks.
+  let pendingOffset = Promise.resolve();
+  function shiftOffsetBy(delta, reset) {
+    const subs = store.track.subtitles;
+    pendingOffset = pendingOffset.catch(() => {}).then(() => {
+      if (subs !== store.track.subtitles) return;
+      return applySubOffset(reset ? 0 : store.track.lrcOffsetMs + delta);
+    });
+    return pendingOffset;
   }
 
   async function loadLrclibForCurrentVideo(customQuery = "") {
@@ -149,6 +163,7 @@ export function createLyricsController({
 
   return {
     applySubOffset,
+    shiftOffsetBy,
     loadLrclibForCurrentVideo
   };
 }
