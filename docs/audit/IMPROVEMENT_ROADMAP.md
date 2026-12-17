@@ -1,6 +1,6 @@
 # Lộ trình cải thiện PolySub
 
-**Đang triển khai** · 17/12/2026 · `develop@9e2e850`
+**Đang triển khai** · 18/12/2026 · `develop@9e2e850`
 [Quyết định phát hành](FULL_PROJECT_AUDIT.md) · [Bản đồ luồng](ARCHITECTURE_MAP.md) · [Bằng chứng, công sức và rủi ro theo mã](TECHNICAL_DEBT.md)
 
 ## Tiến độ trên develop
@@ -13,15 +13,47 @@
 | 1 · `fdabf6a` | A02 | OFF dừng dịch, hủy lượt nền và dừng thu. Bật lại dịch 8 câu theo hai nhóm 5 và 3. Đã thử với bộ ghi giả, chưa đo Whisper trên âm thanh thật. |
 | 1 · `fdabf6a` | A03 | Next, Prev và Pause chạy một lần. Thử popup thường, cửa sổ nổi, hai iframe và kết nối lại khi mất frame. |
 | 1 · `fdabf6a` | A04, A05 | Đã kiểm tra phản hồi đảo thứ tự, SRT, đổi video, overlay lúc pause, CC khi thiếu bản dịch, toàn màn hình và Bilibili DOM. |
-| 2 | A13 | Đã kiểm tra từ chối, cấp thiếu, lỗi, cấp đủ và thu hồi quyền. Khi lưu cấu hình dịch, chỉ hỏi quyền Whisper nếu có thay đổi liên quan. |
-| 2 | A15 | Chỉ báo thành công sau khi ghi. Đã thử mất kết nối, hết dung lượng, thử lại và lưu độ lệch phụ đề. Khi đủ 5.000 từ, giữ danh sách cũ và báo trước khi thêm từ mới. |
-| 2 | A06 | Với 8 câu khác nhau, Google nhận 2 POST gồm 5 và 3 câu. Đã thử dịch lại, tua ngoài 32 câu đầu, hai tab trùng một phần nội dung và phản hồi đến muộn. |
-| 2 | A07 | Đã thử 7 tổ hợp hiển thị, trùng ngôn ngữ, lỗi dịch và thiếu phiên âm tạm thời. IPA tiếng Anh dùng từ điển cục bộ khi chỉ bật phiên âm. Mỗi câu trong dòng thời gian được thử lại tối đa hai lần khi phát hoặc tua. |
-| 2 | A10 | Đã thử Bilibili khi tạm dừng, đổi vi sang fr, quay lại câu trước, chuyển DOM sang JSON và nhận phản hồi cũ. Hai cổng Ollama dùng cùng model có khóa riêng. |
+| Sửa phụ đề · `3532697` | YouTube, Lyric Glow | Dùng bản chép lời khi phụ đề gốc trả rỗng. Ưu tiên mốc từ có sẵn và ước lượng trong khoảng của từng câu khi thiếu mốc. |
+| 2 · `bfffb79` | A13 | Đã kiểm tra từ chối, cấp thiếu, lỗi, cấp đủ và thu hồi quyền. Khi lưu cấu hình dịch, chỉ hỏi quyền Whisper nếu có thay đổi liên quan. |
+| 2 · `bfffb79` | A15 | Chỉ báo thành công sau khi ghi. Đã thử mất kết nối, hết dung lượng, thử lại và lưu độ lệch phụ đề. Khi đủ 5.000 từ, giữ danh sách cũ và báo trước khi thêm từ mới. |
+| 2 · `bfffb79` | A06 | Với 8 câu khác nhau, Google nhận 2 POST gồm 5 và 3 câu. Đã thử dịch lại, tua ngoài 32 câu đầu, hai tab trùng một phần nội dung và phản hồi đến muộn. |
+| 2 · `bfffb79` | A07 | Đã thử 7 tổ hợp hiển thị, trùng ngôn ngữ, lỗi dịch và thiếu phiên âm tạm thời. IPA tiếng Anh dùng từ điển cục bộ khi chỉ bật phiên âm. Mỗi câu trong dòng thời gian được thử lại tối đa hai lần khi phát hoặc tua. |
+| 2 · `bfffb79` | A10 | Đã thử Bilibili khi tạm dừng, đổi vi sang fr, quay lại câu trước, chuyển DOM sang JSON và nhận phản hồi cũ. Hai cổng Ollama dùng cùng model có khóa riêng. |
+| 3 | A16 | Loại mốc không hợp lệ, xếp thứ tự và ghép các dòng cùng thời điểm. Tua hai chiều cho cùng kết quả với các câu cách nhau 100 ms. |
+| 3 | A29 | Nút **0s** lưu độ lệch 0 cho video. Nút **Tự động** xóa lựa chọn thủ công và dùng lại mốc tự động nếu có. Đã kiểm tra mốc từ khi chỉnh, đặt lại và tải lại LyricsPlus, eLRC và SimpMusic với dữ liệu mô phỏng. |
+| 3 | A28 | Danh sách trình dịch, cấu hình lô dịch, quyền và khóa cache dùng chung thông tin. Popup và Options ghi trường vừa chỉnh. Thử hai cửa sổ đổi hai trường khác nhau và một trình dịch giả. |
+| 3 | A09 | Kiểm tra kết quả từng dòng của cả 7 trình dịch bằng phản hồi mô phỏng. Chỉ gửi dòng lỗi sang dịch vụ dự phòng được phép dùng. MyMemory yêu cầu ngôn ngữ nguồn cụ thể và chia dòng theo byte UTF-8. |
+| 3 | A14 | Hiện tiến độ dịch và cho thử lại các câu thiếu. Xuất một phần cần xác nhận. SRT chỉ dịch bỏ các câu chưa có bản dịch. Đã đọc lại file tải xuống ở 5 định dạng và thử đổi phụ đề trước khi xác nhận. |
 
 Đợt 1 đạt 110/110 test Node. Gói production có 16 tệp. Kiểm tra 90 module không phát hiện vòng phụ thuộc tĩnh. Chạy `npm test` và `python tests/e2e/priority_fixes.py` với Playwright Chromium 148.0.7778.96, hồ sơ tạm, trang phát và dịch vụ mô phỏng.
 
 Đợt 2 đạt 136/136 test Node, gồm các ca hồi quy phụ đề YouTube và Lyric Glow. Gói production có 16 tệp. Kiểm tra 92 module không phát hiện vòng phụ thuộc tĩnh. Chạy `npm test`, `python -B tests/e2e/priority_fixes.py` và `python -B tests/e2e/second_batch.py` trên Chromium 148.0.7778.96. Hai bộ kiểm thử trình duyệt dùng hồ sơ tạm, trang phát mô phỏng và từ điển IPA đóng gói. Phản hồi dịch vụ, lỗi ghi và kết quả hộp thoại xin quyền được mô phỏng. Chưa kiểm chứng dịch vụ trực tuyến, hộp thoại cấp quyền thật hoặc Whisper với âm thanh thật.
+
+Đợt 3 bổ sung `python -B tests/e2e/third_batch.py`. Chạy lại `npm test` và cả ba bộ kiểm thử Chromium. Gói production có 16 tệp, kiểm tra 93 module và 148/148 test Node đạt.
+
+### Đợt 4–7 · 18/12/2026
+
+Gói nội bộ có 23 tệp. Đã chạy 161/161 test Node và 6 bộ kiểm thử Chromium trên bản giải nén. Bảng này ghi nhận thay đổi sau kiểm toán trên cây làm việc. [Kết quả kiểm tra và điều kiện mở beta](BETA_READINESS.md) tách phần đã đo trên Chromium khỏi các điều kiện cần kiểm chứng thêm.
+
+| Đợt | Mã | Thay đổi |
+|---|---|---|
+| 4 | A08 | Thu đoạn kế tiếp độc lập với mạng. Giữ thời gian theo video, ghi rõ độ trễ khi đọc lại và báo khoảng bị bỏ khi hàng đợi đầy. Thử MediaRecorder và Whisper tiny.en với một câu tổng hợp, chưa chấm độ chính xác trên tiếng nói tự nhiên. |
+| 4 | A20 | Timeout bao gồm đọc phản hồi, hạn mức chung cho dịch, chia lô và dự phòng. Thiếu dữ liệu phiên âm trong 15 dòng chỉ phát một yêu cầu. |
+| 4 | A18, A19 | Tra từ theo nguồn đang phát. Giữ nguồn phiên âm từng từ, đánh dấu phần chưa biết, ước lượng và giọng US thay thế. Kiểm tra read và live trên hai giọng. |
+| 5 | A17, A21 | Nâng cấp cấu hình giao diện phiên bản 3 tại nơi ghi. Danh sách popup đồng bộ theo lượt chọn nguồn, xóa phiên âm cũ và lọc lại kết quả. |
+| 5 | A22, A23 | Điều khiển bằng phím từ danh sách tới tra từ và lưu. Thêm nhãn, trạng thái, bố cục hẹp, ngôn ngữ tài liệu và mẫu phát âm theo giọng. |
+| 6 | A24 | Tháo sự kiện trình phát cũ, giới hạn chuyển động trang trí riêng với thời điểm tô sáng từ. Hỗ trợ tùy chọn giảm chuyển động. |
+| 6 | A25, A26 | Dọn cache trong giao dịch ghi của từng kho. Xóa đồng bộ qua thông báo thay đổi bộ nhớ. Mở tối đa 50 từ mỗi trang. Whisper chỉ gửi phần nối thêm khi thứ tự cho phép. |
+| 7 | A11, A12 | Giới hạn dịch vụ đám mây khi dùng trình dịch cục bộ. Đóng gói [công bố dữ liệu](../../PRIVACY.txt), [thông báo nguồn](../../THIRD_PARTY_NOTICES.txt) và bản sao giấy phép. Quyết định phân phối vẫn để mở. |
+| 7 | A27, A30 | Thêm quy trình CI, kiểm tra bản ZIP giải nén và so sánh watch với bản dựng sạch khi cập nhật tệp tĩnh. |
+
+### Kiểm tra video người dùng báo lỗi
+
+Trong [video YouTube được báo lỗi](https://www.youtube.com/watch?v=i7MtYfUhfiQ&list=RDi7MtYfUhfiQ&index=2), phạm vi kiểm tra là 00:00–05:00. Bản chép lời tiếng Anh tại thời điểm thử có 6 câu có chữ, bắt đầu ở 00:59,920 · 01:35,380 · 01:38,560 · 02:01,880 · 02:54,590 · 03:02,940. Đã thử tua đến từng câu, khoảng trống và tua ngược, cả khi bật và tắt gộp câu.
+
+Một lượt phát liên tục từ đầu bị YouTube gián đoạn ở 00:59,846. Khi mở trực tiếp từ giây 59, đo được Glow xuất hiện ở 00:59,928–00:59,939 cho câu đầu tại các tốc độ 0,5×, 1× và 2×. Ở 1× trong đoạn 02:54–03:09, hiệu ứng lần lượt đi qua 14 và 6 từ của hai câu. Những số liệu này đối chiếu hiển thị với đồng hồ phát. Cả 6 câu đều thiếu mốc từng từ. Chưa đo độ lệch so với giọng hát hay kiểm tra liên tục toàn bộ 5 phút.
+
+Với [Fly Away](https://www.youtube.com/watch?v=cMg8KaMdDYo), bản chép lời công khai trả câu đầu kéo dài từ 13.200 đến 20.880 ms, có 17 token và không kèm mốc từng từ. Chạy hàm dựng mốc của PolySub với tốc độ mặc định cho “away” đầu tiên ở 14.325 ms và “with” ở 15.026 ms. Hàm phân bổ 701 ms cho “away” vì đếm hai âm tiết, so với khoảng 375 ms cho từ một âm tiết. Mỗi câu tự căn lại theo mốc đầu và cuối. Lượt phát thử không nhận được phụ đề qua timedtext. Đây là phép tính trên bản chép lời, chưa xác nhận nguồn đang chọn ở máy người dùng hay mốc trong giọng hát.
 
 ## Cách triển khai
 

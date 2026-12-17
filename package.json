@@ -7,6 +7,7 @@
     "build": "node scripts/build.mjs --prod",
     "build:dev": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
+    "test:e2e": "python -B tests/e2e/verify_release.py",
     "bench": "node scripts/bench.mjs",
     "check": "node scripts/check-boundaries.mjs",
     "test": "npm run build && node scripts/check-boundaries.mjs && node --test tests/*.test.js tests/*/*.test.js"

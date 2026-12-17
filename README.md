@@ -33,7 +33,7 @@ PolySub uses a **Modular Feature-based Architecture** with 3 Registries (Site Ad
 
 ## Build & Installation (Load Unpacked)
 
-Requires Node.js 18+:
+Use Node.js 24 for the build and test suite.
 
 ```bash
 npm install
@@ -57,7 +57,9 @@ npm run bench       # Hot-path performance benchmark + dist/ size report
 npm test            # Full pipeline: build + boundary check + unit/integration/security tests
 ```
 
-For an optional Chromium regression run, install Python Playwright and its Chromium build, then run `python tests/e2e/priority_fixes.py` after `npm test`. The script loads `dist/` in a temporary profile with simulated players and network responses.
+To exercise the internal ZIP after the Node suite, install Python Playwright 1.60.0 and Chromium (`python -m playwright install chromium`) and run `npm run test:e2e`. The scripts use temporary profiles, controlled network responses and synthetic audio. Run `python -B tests/e2e/performance.py` separately on an idle machine. Run `node scripts/build-ipa-dict.mjs --verify` for the online dictionary reproduction check.
+
+Read [the privacy notice](PRIVACY.txt) before testing with personal content. Ollama and custom loopback translation block cloud fallback and online helpers by default. Check the configured endpoints for both translation and Whisper. In the popup, use Up and Down to choose a line, Enter to seek or Right to focus a word in the video with original subtitles enabled. Move between words with Left and Right. Enter opens lookup and Escape closes it.
 
 ## Git Workflow
 
@@ -70,4 +72,4 @@ This repository follows a clean Git Flow + Conventional Commits convention:
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+Project code uses the [MIT license](LICENSE). The [third-party data notices](THIRD_PARTY_NOTICES.txt) list separate terms for both IPA dictionaries. External distribution is pending review.
