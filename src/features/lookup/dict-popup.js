@@ -88,7 +88,9 @@ export function createDictPopup({
     }
   }
 
+  let lookupId = 0;
   function hide() {
+    lookupId++;
     if (popupEl) popupEl.style.display = "none";
   }
 
@@ -141,6 +143,8 @@ export function createDictPopup({
   }
 
   function handleWordClick(rawWord, targetRect, contextSentence = "") {
+    if (!store.canProcess()) return;
+    const id = ++lookupId;
     if (store.playback.videoEl && !store.playback.videoEl.paused) {
       store.playback.videoEl.pause();
     }
@@ -170,6 +174,7 @@ export function createDictPopup({
       targetLang: tl
     })
       .then((res) => {
+        if (lookupId !== id || !store.canProcess()) return;
         popupEl.textContent = "";
         if (!res || !res.success) {
           renderSimpleStatus(t("status_word_err") + (res?.error ? ` (${res.error})` : "."));
@@ -297,6 +302,7 @@ export function createDictPopup({
         positionPopupNearRect(targetRect);
       })
       .catch((err) => {
+        if (lookupId !== id || !store.canProcess()) return;
         renderSimpleStatus(`${t("status_conn_err")}: ${err?.message || ""}`);
         positionPopupNearRect(targetRect);
       });

@@ -12,13 +12,18 @@ export function createBatchOrchestrator({
   onEmptySubtitlesRetranslate
 }) {
   async function translateAllSubtitles(sourceLang, startAt = null, options = {}) {
+    if (!store.canTranslate(options.explicit) || store.asr.aiAsrActive) return;
     const provider = store.config.settings.provider || "google";
     const isAI = ["gemini", "groq", "ollama", "custom"].includes(provider);
     const BATCH_SIZE = provider === "mymemory" ? 7 : isAI ? 14 : 15;
     const BATCH_DELAY = provider === "mymemory" ? 320 : isAI ? 450 : 140;
     const targetVideoId = store.track.currentVideoId;
+    store.translation.cancelDelay?.();
     const runId = ++store.translation.translateRunId;
+    const isCurrent = () => store.canTranslate(options.explicit) && store.isCurrentVideo(targetVideoId) &&
+      store.translation.translateRunId === runId;
     store.translation.inflightIndices.clear();
+    store.translation.isTranslating = false;
     const tl = store.config.settings.targetLang || "vi";
     const fullVideo = options.fullVideo !== undefined ? !!options.fullVideo : !store.config.settings.slidingWindowTranslate;
     const forceRefresh = !!options.forceRefresh;
@@ -46,7 +51,7 @@ export function createBatchOrchestrator({
     let consecutiveFailures = 0;
 
     async function runSingleBatch(indexList) {
-      if (store.track.currentVideoId !== targetVideoId || store.translation.translateRunId !== runId) return "cancelled";
+      if (!isCurrent()) return "cancelled";
 
       const validIndices = indexList.filter((idx) => store.track.subtitles[idx] && store.track.subtitles[idx].text);
       if (validIndices.length === 0) return "ok";
@@ -73,7 +78,7 @@ export function createBatchOrchestrator({
         }
       }
 
-      if (store.track.currentVideoId !== targetVideoId || store.translation.translateRunId !== runId) return "cancelled";
+      if (!isCurrent()) return "cancelled";
 
       if (!res?.success) {
         consecutiveFailures++;
@@ -123,7 +128,16 @@ export function createBatchOrchestrator({
     }
 
     for (const indexList of batches) {
-      await new Promise((r) => setTimeout(r, BATCH_DELAY));
+      if (!isCurrent()) return;
+      await new Promise((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          store.translation.cancelDelay = null;
+          resolve();
+        };
+        const timer = setTimeout(finish, BATCH_DELAY);
+        store.translation.cancelDelay = finish;
+      });
       const outcome = await runSingleBatch(indexList);
       if (outcome === "cancelled" || outcome === "abort") {
         if (store.translation.translateRunId === runId) store.translation.isTranslating = false;
@@ -138,7 +152,7 @@ export function createBatchOrchestrator({
   }
 
   function maybeTranslateNextWindow(currentIdx, direction = 1) {
-    if (!store.config.settings.slidingWindowTranslate || store.asr.aiAsrActive || store.translation.isTranslating) return;
+    if (!store.canTranslate() || !store.config.settings.slidingWindowTranslate || store.asr.aiAsrActive || store.translation.isTranslating) return;
     if (Date.now() - store.translation.lastErrorAt < 3500) return;
     const subs = store.track.subtitles;
     if (subs.length === 0 || currentIdx < 0) return;
@@ -159,12 +173,11 @@ export function createBatchOrchestrator({
   }
 
   function retranslateAll(forceRefresh = true) {
+    if (forceRefresh && !store.canTranslate()) return;
+    store.cancelActiveTranslation();
     store.translation.lastErrorAt = 0;
     if (store.track.subtitles.length === 0) {
-      if (typeof onEmptySubtitlesRetranslate === "function" && onEmptySubtitlesRetranslate()) {
-        return;
-      }
-      store.cancelActiveTranslation();
+      onEmptySubtitlesRetranslate?.();
       return;
     }
     store.track.subtitles.forEach((s) => {

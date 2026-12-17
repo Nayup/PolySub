@@ -2,11 +2,16 @@ import { sleep } from "../platform/api.js";
 import { parseRetryAfterMs } from "../core/translator-utils.js";
 
 export async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+  const signal = options.signal;
+  if (signal?.aborted) throw new Error("Request cancelled");
   const ctrl = new AbortController();
+  const cancel = () => ctrl.abort();
+  signal?.addEventListener("abort", cancel, { once: true });
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     return await fetch(url, { ...options, signal: ctrl.signal });
   } catch (err) {
+    if (signal?.aborted) throw new Error("Request cancelled");
     if (err && err.name === "AbortError") {
       const te = new Error(`Hết thời gian chờ (${Math.round(timeoutMs / 1000)}s)`);
       te.name = "AbortError";
@@ -15,6 +20,7 @@ export async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
     }
     throw err;
   } finally {
+    signal?.removeEventListener("abort", cancel);
     clearTimeout(timer);
   }
 }

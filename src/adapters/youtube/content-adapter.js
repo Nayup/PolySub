@@ -1,4 +1,4 @@
-import { MSG, WINDOW_MSG } from "../../core/messages.js";
+import { WINDOW_MSG } from "../../core/messages.js";
 import { parseJson3Events } from "../../core/parsers/json3.js";
 import { extractYtVideoIdFromLocation, isValidYtVideoId, postToPage } from "../base.js";
 
@@ -66,134 +66,84 @@ export function createYoutubeContentAdapter() {
     return { videoId, title, channel, duration };
   }
 
-  function selectTrack(track) {
-    if (track) {
-      postToPage({ type: WINDOW_MSG.LT_SELECT_TRACK, track });
-    }
+  function selectTrack(track, { store }) {
+    const request = store.beginSelection("youtube", store.track.tracks.indexOf(track));
+    postToPage({ type: WINDOW_MSG.LT_SELECT_TRACK, track, requestId: request.id });
   }
 
   function handlePageMessage(data, ctx) {
-    const { store, stopAiAsr, ensureOverlayUI, renderOverlay, setStatus, t, notifyPopup, checkSubtitleTick, translateAll } = ctx;
+    const { store, setStatus, t, notifyTrack, commitTrack } = ctx;
+    const activeVid = extractYtVideoIdFromLocation();
+    if (!activeVid || (data.videoId && data.videoId !== activeVid)) return false;
 
     if (data.type === WINDOW_MSG.LT_CAPTIONS_DATA) {
-      if (!isWatchPage()) return true;
-      const vid = data.videoId;
-      const activeVid = extractYtVideoIdFromLocation();
-      if (!isValidYtVideoId(vid) || (activeVid && vid !== activeVid)) return true;
-      if (!Array.isArray(data.tracks) || data.tracks.length > 100) return true;
-
-      stopAiAsr();
-      store.cancelActiveTranslation();
-      ensureOverlayUI();
-      store.track.isLrclibActive = false;
-      store.track.lrcOffsetMs = 0;
-      store.track.currentVideoId = vid;
-      store.track.tracks = data.tracks;
-      store.track.subtitles = [];
-      store.track.rawJson3 = null;
-      store.playback.activeIndex = -1;
-      renderOverlay(null);
-
-      if (store.track.tracks.length === 0) {
-        setStatus(t("status_yt_no_sub"), false);
-      } else {
-        const preferredIdx =
-          store.track.tracks.findIndex((tr) => tr.isDefault && !tr.isAuto) !== -1
-            ? store.track.tracks.findIndex((tr) => tr.isDefault && !tr.isAuto)
-            : store.track.tracks.findIndex((tr) => tr.isDefault) !== -1
-              ? store.track.tracks.findIndex((tr) => tr.isDefault)
-              : store.track.tracks.findIndex((tr) => /^en\b/i.test(tr.languageCode || "") && !tr.isAuto) !== -1
-                ? store.track.tracks.findIndex((tr) => /^en\b/i.test(tr.languageCode || "") && !tr.isAuto)
-                : store.track.tracks.findIndex((tr) => !tr.isAuto);
-        store.track.currentTrackIndex = preferredIdx !== -1 ? preferredIdx : 0;
-        setStatus(t("msg_loading_sub"), false);
+      if (!isValidYtVideoId(data.videoId) || !Array.isArray(data.tracks) || data.tracks.length > 100) return true;
+      if (store.hasManualSelection() && store.track.tracks.length) return true;
+      const tracks = data.tracks.filter((tr) => typeof tr?.languageCode === "string");
+      store.track.tracks = tracks;
+      if (!store.hasManualSelection()) {
+        const preferred =
+          tracks.find((tr) => tr.languageCode === store.track.currentLang) ||
+          tracks.find((tr) => tr.isDefault && !tr.isAuto) ||
+          tracks.find((tr) => tr.isDefault) ||
+          tracks.find((tr) => /^en\b/i.test(tr.languageCode) && !tr.isAuto) ||
+          tracks.find((tr) => !tr.isAuto);
+        store.track.currentTrackIndex = Math.max(0, tracks.indexOf(preferred));
+        if (store.track.selection) store.track.selection.index = store.track.currentTrackIndex;
+        if (!store.track.subtitles.length) setStatus(t(tracks.length ? "msg_loading_sub" : "status_yt_no_sub"));
       }
-      notifyPopup({
-        type: MSG.LT_POPUP_FULL_REFRESH,
-        tracks: store.track.tracks,
-        currentTrackIndex: store.track.currentTrackIndex,
-        subtitles: store.track.subtitles,
-        activeIndex: -1
-      });
+      notifyTrack();
       return true;
     }
 
-    if (data.type === WINDOW_MSG.LT_TIMEDTEXT_DATA) {
-      if (!isWatchPage()) return true;
-      const activeVid = extractYtVideoIdFromLocation();
-      if (
-        data.videoId &&
-        ((store.track.currentVideoId && data.videoId !== store.track.currentVideoId) ||
-          (activeVid && data.videoId !== activeVid))
-      ) {
-        return true;
-      }
-      if (!data.data || !Array.isArray(data.data.events) || data.data.events.length > 20000) return true;
-
-      stopAiAsr();
-      store.cancelActiveTranslation();
-      ensureOverlayUI();
-      const parsed = parseJson3Events(data.data, store.config.settings.mergeShortSubs);
-      store.setSubtitles(parsed, { isLrclib: false, offsetMs: 0, rawJson3: data.data });
-      notifyPopup({ type: MSG.LT_POPUP_SYNC, subtitles: store.track.subtitles, activeIndex: -1 });
-
-      if (store.track.subtitles.length > 0) {
-        store.track.currentLang =
-          typeof data.lang === "string" && data.lang ? data.lang.replace(/^ai-/i, "").trim() : "auto";
-        checkSubtitleTick();
-        translateAll(store.track.currentLang);
-      } else {
-        setStatus(t("status_no_sub_found"), false);
-      }
+    if (data.type !== WINDOW_MSG.LT_TIMEDTEXT_DATA) return false;
+    if (!Array.isArray(data.data?.events) || data.data.events.length > 20000) return true;
+    const lang = typeof data.lang === "string" && data.lang ? data.lang.replace(/^ai-/i, "").trim() : "auto";
+    let selection = store.track.pending || store.track.selection;
+    if (store.hasManualSelection()) {
+      if (selection.source !== "youtube" || !store.isCurrent(selection)) return true;
+      const expected = store.track.tracks[selection.index];
+      if (!expected || expected.languageCode !== lang ||
+        (data.requestId !== undefined && data.requestId !== selection.id) ||
+        (data.isAuto !== undefined && !!expected.isAuto !== data.isAuto)) return true;
+    } else {
+      if (data.requestId) return true;
+      const idx = store.track.tracks.findIndex((tr) => tr.languageCode === lang);
+      selection = store.beginSelection("youtube", idx < 0 ? store.track.currentTrackIndex : idx, false);
+    }
+    const parsed = parseJson3Events(data.data, store.config.settings.mergeShortSubs);
+    if (!parsed.length) {
+      if (store.track.pending === selection) store.track.pending = null;
+      setStatus(t("status_no_sub_found"));
+      notifyTrack();
       return true;
     }
-
-    return false;
+    commitTrack(selection, parsed, { lang, rawJson3: data.data });
+    return true;
   }
 
-  function handleMergeShortSubsChange(newMergeShortSubs, ctx) {
-    const { store, retranslateAll } = ctx;
-    if (!store.track.isLrclibActive && store.track.rawJson3) {
-      store.cancelActiveTranslation();
-      const parsed = parseJson3Events(store.track.rawJson3, newMergeShortSubs);
-      store.setSubtitles(parsed, { isLrclib: false, offsetMs: 0 });
-      retranslateAll(false);
-      return true;
-    }
-    return false;
+  function handleMergeShortSubsChange(merge, { store, commitTrack }) {
+    const { source, rawJson3, selection, currentLang } = store.track;
+    if (source !== "youtube" || !rawJson3 || store.track.pending) return false;
+    return commitTrack(selection, parseJson3Events(rawJson3, merge), { lang: currentLang, rawJson3 });
   }
 
   function startLifecycle(ctx) {
-    const { store, stopAiAsr, stopSyncTimer, ensureOverlayUI, hideOverlay, ensurePlayerToggleButton, isToggleMounted } = ctx;
-    let lastYtHref = location.href;
-
-    const onYtNavigate = () => {
-      stopAiAsr();
-      store.cancelActiveTranslation();
-      stopSyncTimer();
-      store.track.isLrclibActive = false;
-      store.track.lrcOffsetMs = 0;
-      store.playback.videoEl = null;
-      if (isWatchPage()) {
-        setTimeout(() => {
-          ensureOverlayUI();
-        }, 450);
-      } else {
-        hideOverlay();
-      }
+    const { syncVideo, ensureOverlayUI, ensurePlayerToggleButton, isToggleMounted } = ctx;
+    const onNavigate = () => {
+      syncVideo();
+      if (isWatchPage()) ensureOverlayUI();
     };
-
-    window.addEventListener("yt-navigate-finish", onYtNavigate);
+    window.addEventListener("yt-navigate-finish", onNavigate);
+    window.addEventListener("yt-page-data-updated", onNavigate);
+    window.addEventListener("popstate", onNavigate);
     setInterval(() => {
       if (document.hidden) return;
-      if (location.href !== lastYtHref) {
-        lastYtHref = location.href;
-        onYtNavigate();
-      }
-      if (isWatchPage() && !isToggleMounted()) {
-        ensurePlayerToggleButton();
-      }
-    }, 1000);
+      syncVideo();
+      if (!isWatchPage()) return;
+      if (!isToggleMounted()) ensurePlayerToggleButton();
+      if (ctx.store.playback.videoEl !== getVideoElement()) ensureOverlayUI();
+    }, 600);
   }
 
   return {
@@ -215,7 +165,10 @@ export function createYoutubeContentAdapter() {
     isEmbedFrame: (loc) => (loc.pathname || "").startsWith("/embed/"),
     isWatchPage,
     getPlayerContainer,
+    hasNativeCaptions: () => !!getPlayerContainer()?.querySelector(".ytp-caption-window-container")?.textContent?.trim(),
     getVideoElement,
+    getVideoId: extractYtVideoIdFromLocation,
+    setEnabled: (enabled) => postToPage({ type: WINDOW_MSG.LT_PLAYER_ENABLED, enabled }),
     getToggleMountPoint,
     getVideoMusicMeta,
     selectTrack,

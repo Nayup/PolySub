@@ -17,6 +17,7 @@ import {
   resetAppearance
 } from "../platform/storage.js";
 import { createPopupStore } from "../features/popup/popup-store.js";
+import { createPlayerConnection } from "../features/popup/player-connection.js";
 import { createSubtitleListView } from "../features/popup/subtitle-list-view.js";
 import { createPanelsController } from "../features/popup/panels-controller.js";
 
@@ -119,25 +120,18 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     }
   }
 
+  const player = createPlayerConnection(api.tabs, store.state);
+
   async function sendToTab(msg) {
-    if (!store.state.activeTabId) return null;
-    try {
-      const topRes = await api.tabs.sendMessage(store.state.activeTabId, msg, { frameId: 0 });
-      if (topRes && (msg.type !== MSG.GET_STATE || topRes.isWatchPage)) {
-        return topRes;
-      }
-      try {
-        const anyRes = await api.tabs.sendMessage(store.state.activeTabId, msg);
-        if (anyRes && (msg.type !== MSG.GET_STATE || anyRes.isWatchPage)) return anyRes;
-      } catch {}
-      return topRes || null;
-    } catch {
-      try {
-        return await api.tabs.sendMessage(store.state.activeTabId, msg);
-      } catch {
-        return null;
-      }
+    const tabId = store.state.activeTabId;
+    const result = await player.send(msg);
+    if (tabId && tabId === store.state.activeTabId && (!result || result.disconnected)) {
+      await resolveAndConnectTab(tabId, true);
+      showStatus(t("status_conn_err"), true);
+    } else if (result?.success === false && result.error) {
+      showStatus(result.error, true);
     }
+    return result;
   }
 
   function renderToggleButtons() {
@@ -259,12 +253,10 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   });
 
   els.trackSelect.addEventListener("change", () => {
-    store.state.pageState.currentTrackIndex = parseInt(els.trackSelect.value, 10);
-    store.state.pageState.isLrclibActive = false;
-    store.state.pageState.lrcOffsetMs = 0;
-    panels.updateOffsetDisplay(0);
-    renderToggleButtons();
-    sendToTab({ type: MSG.SELECT_TRACK, index: store.state.pageState.currentTrackIndex });
+    const index = parseInt(els.trackSelect.value, 10);
+    sendToTab({ type: MSG.SELECT_TRACK, index }).then((res) => {
+      if (!res?.success) renderTracks();
+    });
   });
 
   if (els.btnAiAsr) {
@@ -339,7 +331,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
 
   api.runtime.onMessage.addListener((msg, sender) => {
     if (!msg || typeof msg !== "object") return;
-    if (!store.isMessageFromActiveTab(sender)) return;
+    if (store.state.activeFrameId === null || !store.isMessageFromActiveTab(sender)) return;
     const ps = store.state.pageState;
 
     if (msg.type === MSG.LT_ENABLED_STATE) {
@@ -365,13 +357,19 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       ps.tracks = msg.tracks || [];
       ps.currentTrackIndex = msg.currentTrackIndex || 0;
       ps.subtitles = msg.subtitles || [];
-      ps.activeIndex = -1;
+      ps.activeIndex = msg.activeIndex ?? -1;
+      ps.isLrclibActive = !!msg.isLrclibActive;
+      ps.lrcOffsetMs = msg.lrcOffsetMs || 0;
+      panels.updateOffsetDisplay(ps.lrcOffsetMs);
+      renderToggleButtons();
       renderTracks();
       subListView.render(true);
     }
   });
 
-  async function resolveAndConnectTab(preferredTabId = null) {
+  let connectionId = 0;
+  async function resolveAndConnectTab(preferredTabId = null, pinned = false) {
+    const id = ++connectionId;
     let targetTab = null;
     if (preferredTabId) {
       try {
@@ -380,24 +378,26 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
         targetTab = null;
       }
     }
-    if (!targetTab && !isFloatingMode) {
+    if (!targetTab && !pinned && !isFloatingMode) {
       const tabs = await api.tabs.query({ active: true, currentWindow: true });
       targetTab = tabs[0] || null;
     }
-    if (!targetTab) {
+    if (!targetTab && !pinned) {
       try {
         const videoTabs = await api.tabs.query({ url: ["*://*.youtube.com/*", "*://*.bilibili.com/*"] });
         targetTab = videoTabs.find((tb) => tb.active) || videoTabs[0] || null;
       } catch {}
     }
 
+    if (id !== connectionId) return;
     store.state.activeTabId = targetTab?.id || null;
     const tabUrl = targetTab?.url || "";
     if (tabUrl.includes("youtube.com")) store.state.currentSite = "youtube";
     else if (tabUrl.includes("bilibili.com")) store.state.currentSite = "bilibili";
     else store.state.currentSite = "other";
 
-    const remote = await sendToTab({ type: MSG.GET_STATE });
+    const remote = await player.discover(store.state.activeTabId);
+    if (id !== connectionId) return;
     if (remote) {
       store.state.pageState = remote;
       if (remote.site) store.state.currentSite = remote.site;

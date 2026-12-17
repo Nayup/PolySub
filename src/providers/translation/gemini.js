@@ -12,7 +12,7 @@ export async function callGemini(prompt, settings, expectJson = false) {
       safeFetchJson(
         url,
         {
-          method: "POST",
+          method: "POST", signal: settings.signal,
           headers: {
             "Content-Type": "application/json",
             "x-goog-api-key": key

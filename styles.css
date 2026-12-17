@@ -1,4 +1,4 @@
-/* Hide native captions when PolySub bilingual overlay is enabled */
+/* Hide native captions only while the overlay has a visible replacement. */
 body.lt-hide-yt-subs .ytp-caption-window-container {
   display: none !important;
 }

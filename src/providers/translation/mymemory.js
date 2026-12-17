@@ -3,12 +3,12 @@ import { isSameLanguage } from "../../core/language.js";
 import { splitMarkedTranslation } from "../../core/translator-utils.js";
 import { safeFetchJson, withRetry } from "../http.js";
 
-async function translateMyMemoryRequest(q, src, target, email) {
+async function translateMyMemoryRequest(q, src, target, email, signal) {
   const emailParam = email ? `&de=${encodeURIComponent(email)}` : "";
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=${encodeURIComponent(src)}|${encodeURIComponent(target)}${emailParam}`;
   const data = await withRetry(
     async () => {
-      const json = await safeFetchJson(url, {}, 12000, "MyMemory");
+      const json = await safeFetchJson(url, { signal }, 12000, "MyMemory");
       if (json.responseStatus && Number(json.responseStatus) !== 200) {
         const err = new Error(json.responseDetails || `MyMemory lỗi mã ${json.responseStatus}`);
         err.status = Number(json.responseStatus);
@@ -21,7 +21,7 @@ async function translateMyMemoryRequest(q, src, target, email) {
   return data.responseData?.translatedText || "";
 }
 
-export async function translateMyMemoryBatch(texts, sl, tl, email) {
+export async function translateMyMemoryBatch(texts, sl, tl, email, signal) {
   const src = !sl || sl === "auto" ? "en" : sl;
   const target = tl || "vi";
   if (isSameLanguage(src, target)) return texts.map(() => "");
@@ -32,16 +32,16 @@ export async function translateMyMemoryBatch(texts, sl, tl, email) {
 
   async function processChunk(items) {
     if (items.length === 1) {
-      return [await translateMyMemoryRequest(items[0].slice(0, 450), src, target, email)];
+      return [await translateMyMemoryRequest(items[0].slice(0, 450), src, target, email, signal)];
     }
     const joined = items.map((t, idx) => (idx === 0 ? t : `[[${idx}]] ${t}`).replace(/\n+/g, " ")).join(" ");
-    const translatedFull = await translateMyMemoryRequest(joined, src, target, email);
+    const translatedFull = await translateMyMemoryRequest(joined, src, target, email, signal);
     const marked = splitMarkedTranslation(translatedFull, items.length, items);
     if (marked) return marked;
 
     const singleResults = [];
     for (const item of items) {
-      singleResults.push(await translateMyMemoryRequest(item.slice(0, 450), src, target, email));
+      singleResults.push(await translateMyMemoryRequest(item.slice(0, 450), src, target, email, signal));
       await sleep(350);
     }
     return singleResults;
@@ -69,5 +69,5 @@ export const mymemoryProvider = {
   id: "mymemory",
   isAI: false,
   translateBatch: (texts, sl, tl, settings = {}) =>
-    translateMyMemoryBatch(texts, sl, tl, settings.mymemoryEmail?.trim())
+    translateMyMemoryBatch(texts, sl, tl, settings.mymemoryEmail?.trim(), settings.signal)
 };

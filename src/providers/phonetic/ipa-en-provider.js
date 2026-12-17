@@ -84,7 +84,7 @@ export function createEnglishIpaProvider({ dictLoader } = {}) {
       ) {
         const candidates = Array.from(oovWords).slice(0, MAX_ONLINE_OOV_PER_BATCH);
         const fetched = await Promise.all(
-          candidates.map(async (w) => [w, await dictLoader.lookupOnlineOovEn(w)])
+          candidates.map(async (w) => [w, await dictLoader.lookupOnlineOovEn(w, options.signal)])
         );
         const enrichedAny = fetched.some(([, ipa]) => !!ipa);
         if (enrichedAny) {

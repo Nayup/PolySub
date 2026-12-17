@@ -1,6 +1,6 @@
 import { safeFetchJson, withRetry } from "../http.js";
 
-export async function callOpenAICompatible(prompt, endpoint, apiKey, model, label = "AI") {
+export async function callOpenAICompatible(prompt, endpoint, apiKey, model, label = "AI", signal) {
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
   const data = await withRetry(
@@ -8,7 +8,7 @@ export async function callOpenAICompatible(prompt, endpoint, apiKey, model, labe
       safeFetchJson(
         endpoint,
         {
-          method: "POST",
+          method: "POST", signal,
           headers,
           body: JSON.stringify({
             model,

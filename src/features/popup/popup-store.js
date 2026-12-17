@@ -4,6 +4,7 @@ export function createPopupStore({ initialTabId = null, isFloatingMode = false }
   const state = {
     isFloatingMode: !!isFloatingMode,
     activeTabId: Number.isFinite(initialTabId) && initialTabId > 0 ? initialTabId : null,
+    activeFrameId: null,
     currentSite: "other",
     subSearchQuery: "",
     settings: mergeSettings(DEFAULT_SETTINGS),
@@ -32,6 +33,7 @@ export function createPopupStore({ initialTabId = null, isFloatingMode = false }
 
   function isMessageFromActiveTab(sender) {
     if (sender?.tab?.id && state.activeTabId && sender.tab.id !== state.activeTabId) return false;
+    if (state.activeFrameId !== null && sender?.frameId !== state.activeFrameId) return false;
     return true;
   }
 

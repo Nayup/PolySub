@@ -35,7 +35,7 @@ export async function callWhisperASR(audioPayload, mimeType, settings) {
   }
 
   const data = await withRetry(
-    () => safeFetchJson(url, { method: "POST", headers, body: form }, 35000, "Whisper"),
+    () => safeFetchJson(url, { method: "POST", headers, body: form, signal: settings.signal }, 35000, "Whisper"),
     { maxRetries: 1, baseDelayMs: 1200 }
   );
 

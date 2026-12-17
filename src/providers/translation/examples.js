@@ -157,12 +157,12 @@ function collectNestedSentences(node, out, depth = 0) {
   }
 }
 
-async function fetchYoudaoExamples(word, lang) {
+async function fetchYoudaoExamples(word, lang, signal) {
   const le = YOUDAO_LE_MAP[lang];
   if (!le) return [];
   const url = `https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4&q=${encodeURIComponent(word)}&le=${encodeURIComponent(le)}`;
   try {
-    const data = await safeFetchJson(url, { credentials: "omit" }, 3500, "Youdao Examples");
+    const data = await safeFetchJson(url, { credentials: "omit", signal }, 3500, "Youdao Examples");
     if (!data || typeof data !== "object" || Array.isArray(data)) return [];
 
     const candidates = [];
@@ -192,12 +192,12 @@ async function fetchYoudaoExamples(word, lang) {
   }
 }
 
-async function fetchTatoebaExamples(word, lang) {
+async function fetchTatoebaExamples(word, lang, signal) {
   const iso3 = TATOEBA_LANG_MAP[lang];
   if (!iso3) return [];
   const url = `https://api.tatoeba.org/unstable/sentences?lang=${encodeURIComponent(iso3)}&q=${encodeURIComponent(word)}&sort=relevance&limit=10`;
   try {
-    const data = await safeFetchJson(url, { credentials: "omit" }, 3500, "Tatoeba Examples");
+    const data = await safeFetchJson(url, { credentials: "omit", signal }, 3500, "Tatoeba Examples");
     const rows = Array.isArray(data?.data) ? data.data : [];
     const candidates = rows.map((r) => r?.text).filter((t) => typeof t === "string" && t.trim());
     return rankAndPickExamples(candidates, word, lang, false);
@@ -206,7 +206,7 @@ async function fetchTatoebaExamples(word, lang) {
   }
 }
 
-export async function fetchMultilingualExamples(word, lang = "auto") {
+export async function fetchMultilingualExamples(word, lang = "auto", signal) {
   const cleanWord = String(word || "").replace(/\s+/g, " ").trim();
   if (!cleanWord || cleanWord.length > 60) return [];
   const resolvedLang = resolveExampleLang(cleanWord, lang);
@@ -221,10 +221,10 @@ export async function fetchMultilingualExamples(word, lang = "auto") {
 
   let results = [];
   if (YOUDAO_LE_MAP[resolvedLang]) {
-    results = await fetchYoudaoExamples(cleanWord, resolvedLang);
+    results = await fetchYoudaoExamples(cleanWord, resolvedLang, signal);
   }
   if (results.length === 0 && TATOEBA_LANG_MAP[resolvedLang]) {
-    results = await fetchTatoebaExamples(cleanWord, resolvedLang);
+    results = await fetchTatoebaExamples(cleanWord, resolvedLang, signal);
   }
 
   if (results.length > 0) {

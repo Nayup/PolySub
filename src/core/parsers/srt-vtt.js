@@ -19,9 +19,14 @@ export function parseSrtOrVtt(rawText) {
     const timeLineIdx = lines.findIndex((l) => l.includes("-->"));
     if (timeLineIdx === -1) continue;
     const timeParts = lines[timeLineIdx].split("-->");
-    if (timeParts.length < 2) continue;
-    const startMs = timeStrToMs(timeParts[0]);
-    const endMs = timeStrToMs(timeParts[1].trim().split(/\s+/)[0]);
+    if (timeParts.length !== 2) continue;
+    const start = timeParts[0].trim();
+    const end = timeParts[1].trim().split(/\s+/)[0];
+    const timestamp = /^(?:\d+:)?\d+:[0-5]?\d(?:[,.]\d+)?$/;
+    if (!timestamp.test(start) || !timestamp.test(end)) continue;
+    const startMs = timeStrToMs(start);
+    const endMs = timeStrToMs(end);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
     const text = lines.slice(timeLineIdx + 1).join(" ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
     if (text && endMs > startMs) subs.push({ startMs, endMs, text, trans: "", phonetic: "" });
   }

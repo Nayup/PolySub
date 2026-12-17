@@ -37,13 +37,21 @@ function setTtsCache(key, value) {
   }
 }
 
+// Enabled is shared across tabs. Invalidate existing requests even if the
+// user switches back on before a provider's retry delay has elapsed.
+let processing = new AbortController();
+api.storage.onChanged?.addListener((changes, area) => {
+  if (area !== "local" || changes.ltSettings?.newValue?.enabled !== false) return;
+  processing.abort();
+  processing = new AbortController();
+});
+
 async function getStoredSettings() {
-  try {
-    const res = await api.storage.local.get("ltSettings");
-    return mergeSettings(res?.ltSettings);
-  } catch {
-    return mergeSettings(null);
-  }
+  const signal = processing.signal;
+  const res = await api.storage.local.get("ltSettings");
+  const settings = mergeSettings(res?.ltSettings);
+  if (!settings.enabled || signal.aborted) throw new Error("PolySub is off");
+  return { ...settings, signal };
 }
 
 async function getStoredAppearanceRaw() {
@@ -60,6 +68,11 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (!request || typeof request !== "object") return false;
   if (!isAllowedExtensionSender(sender, api)) {
     sendResponse({ success: false, error: "Unauthorized sender" });
+    return false;
+  }
+
+  if (request.type === MSG.GET_FRAME_ID) {
+    sendResponse({ frameId: sender.frameId });
     return false;
   }
 
@@ -117,7 +130,8 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           sendResponse({ success: true, ...cached });
           return;
         }
-        const out = await fetchGoogleTtsAudio(cleanText, normLang);
+        const signal = isExtensionPageSender(sender, api) ? undefined : (await getStoredSettings()).signal;
+        const out = await fetchGoogleTtsAudio(cleanText, normLang, signal);
         setTtsCache(cacheKey, out);
         sendResponse({ success: true, ...out });
       } catch (err) {
@@ -190,8 +204,9 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (!isBilibiliSender(sender, api) || !isAllowedBiliSubUrl(request.url)) {
           throw new Error("Blocked disallowed subtitle URL");
         }
+        const { signal } = await getStoredSettings();
         const safeUrl = request.url.startsWith("//") ? "https:" + request.url : request.url.trim();
-        const data = await safeFetchJson(safeUrl, { credentials: "omit" }, 10000, "Bilibili Subtitle");
+        const data = await safeFetchJson(safeUrl, { credentials: "omit", signal }, 10000, "Bilibili Subtitle");
         sendResponse({ success: true, data });
       } catch (err) {
         sendResponse({ success: false, error: err.message });

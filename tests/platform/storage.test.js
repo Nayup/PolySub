@@ -99,3 +99,70 @@ test("PR-3 Platform storage client routes mutations through STORAGE_MUTATE and n
   assert.equal(seenChanges.length, 1);
   off();
 });
+
+test("A01 invalid groups and all-invalid words never replace existing data", async () => {
+  const { createStorageCoordinator } = await import("../../src/platform/storage-coordinator.js");
+  const { importBackup } = await import("../../src/platform/storage.js");
+  const initial = { ltSavedWords: [{ word: "keep" }], ltSettings: { enabled: false } };
+  const { api, store, setCoordinator } = createMockApi(initial);
+  setCoordinator(createStorageCoordinator(api));
+  for (const bad of [
+    { ltSavedWords: [{}] }, { ltSavedWords: null }, { ltSavedWords: ["x"] },
+    { ltAppearance: [] }, { ltLyricsOffsets: { vid: "oops" } }, { ltSettings: { enabled: 1 } }
+  ]) {
+    await assert.rejects(importBackup({ ltSettings: { enabled: true }, ...bad }, initial, api));
+    assert.deepEqual(store, initial);
+  }
+  await assert.rejects(importBackup({ ltSavedWords: [] }, undefined, api));
+});
+
+test("A01 preview, partial legacy settings, explicit empty list, offsets and recovery", async () => {
+  const { createStorageCoordinator } = await import("../../src/platform/storage-coordinator.js");
+  const { importBackup } = await import("../../src/platform/storage.js");
+  const { backupPreview } = await import("../../src/features/options/backup-tab.js");
+  const { dtT } = await import("../../src/i18n/index.js");
+  const initial = {
+    ltSavedWords: [{ word: "keep" }],
+    ltSettings: { enabled: false, geminiKey: "existing", shortcuts: { prev: "z" } },
+    ltAppearance: { transSize: 25 }, ltLyricsOffsets: { old: 500 }
+  };
+  const { api, store, setCoordinator } = createMockApi(initial);
+  setCoordinator(createStorageCoordinator(api));
+  const backup = {
+    ltSavedWords: [], ltSettings: { shortcuts: { next: "b" } },
+    ltAppearance: { displayMode: "orig" }, ltLyricsOffsets: { new: -500 }
+  };
+  const preview = backupPreview(backup, initial, 0, (key) => dtT("en", key));
+  assert.match(preview, /delete 1/);
+  assert.match(preview, /delete all saved words/);
+  await importBackup(backup, initial, api);
+  assert.equal(store.ltSettings.geminiKey, "existing");
+  assert.equal(store.ltSettings.enabled, false);
+  assert.equal(store.ltSettings.shortcuts.prev, "z");
+  assert.equal(store.ltSettings.shortcuts.next, "b");
+  assert.equal(store.ltAppearance.transSize, 25);
+  assert.equal(store.ltAppearance.showTrans, false);
+  assert.deepEqual(store.ltSavedWords, []);
+  assert.deepEqual(store.ltLyricsOffsets, { new: -500 });
+  assert.equal(store.ltBackupRecovery.ltSettings.geminiKey, undefined);
+  await importBackup(store.ltBackupRecovery, structuredClone(store), api);
+  assert.equal(store.ltSavedWords[0].word, "keep");
+  assert.deepEqual(store.ltLyricsOffsets, { old: 500 });
+  assert.equal(store.ltAppearance.showTrans, true);
+});
+
+test("A01 concurrent edits invalidate the preview and quota failures preserve data", async () => {
+  const { createStorageCoordinator } = await import("../../src/platform/storage-coordinator.js");
+  const { importBackup, appendSavedWord } = await import("../../src/platform/storage.js");
+  const { api, store, setCoordinator } = createMockApi({ ltSavedWords: [] });
+  setCoordinator(createStorageCoordinator(api));
+  const expected = structuredClone(store);
+  const append = appendSavedWord({ word: "new" }, api);
+  await assert.rejects(importBackup({ ltSavedWords: [] }, expected, api), /BACKUP_CHANGED/);
+  await append;
+  assert.equal(store.ltSavedWords[0].word, "new");
+  api.storage.local.set = async () => { throw new Error("quota"); };
+  await assert.rejects(importBackup({ ltSavedWords: [] }, structuredClone(store), api), /quota/);
+  assert.equal(store.ltSavedWords.length, 1);
+  assert.equal(store.ltBackupRecovery, undefined);
+});

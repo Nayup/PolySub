@@ -1,6 +1,10 @@
 import { extractYtVideoIdFromLocation, postToPage } from "../base.js";
 
 export function createYoutubeMainHook() {
+  let enabled = false;
+  let selection = null;
+  let captureId = 0;
+  let lastDelivered = 0;
   let lastVideoId = null;
   let capturedForVideo = null;
   let ytExtractToken = 0;
@@ -17,7 +21,7 @@ export function createYoutubeMainHook() {
 
   function triggerPlayerCaptions(track) {
     const player = getYtPlayer();
-    if (!player) return;
+    if (!enabled || !player) return;
     const expectedVid = extractYtVideoIdFromLocation();
     try {
       if (typeof player.loadModule === "function") player.loadModule("captions");
@@ -40,7 +44,7 @@ export function createYoutubeMainHook() {
           } else {
             ccBtn.click();
             setTimeout(() => {
-              if (extractYtVideoIdFromLocation() === expectedVid && capturedForVideo !== expectedVid) ccBtn.click();
+              if (enabled && extractYtVideoIdFromLocation() === expectedVid && capturedForVideo !== expectedVid) ccBtn.click();
             }, 140);
           }
         } catch {}
@@ -49,6 +53,7 @@ export function createYoutubeMainHook() {
   }
 
   function scheduleYtExtract(force = false, delayMs = 0) {
+    if (!enabled) return;
     const token = ++ytExtractToken;
     if (ytExtractTimer) {
       clearTimeout(ytExtractTimer);
@@ -79,6 +84,7 @@ export function createYoutubeMainHook() {
 
       if (currentVideoId === lastVideoId) return;
       lastVideoId = currentVideoId;
+      if (selection?.videoId !== currentVideoId) selection = null;
       capturedForVideo = null;
 
       const captionRenderer = playerResponse?.captions?.playerCaptionsTracklistRenderer;
@@ -103,7 +109,7 @@ export function createYoutubeMainHook() {
           mappedTracks.find((t) => /^en\b/i.test(t.languageCode || "") && !t.isAuto) ||
           mappedTracks.find((t) => !t.isAuto) ||
           mappedTracks[0];
-        triggerPlayerCaptions(preferred);
+        triggerPlayerCaptions(selection?.track || preferred);
       }
     }
 
@@ -119,19 +125,28 @@ export function createYoutubeMainHook() {
     matches: (loc) => (loc.hostname || "").includes("youtube.com"),
     isEmbedFrame: (loc) => (loc.pathname || "").startsWith("/embed/"),
     isSubRequest: (url) => typeof url === "string" && url.includes("/api/timedtext"),
-    handleCapturedJson(url, data) {
+    captureContext() {
+      const videoId = extractYtVideoIdFromLocation();
+      return { videoId, captureId: ++captureId, requestId: selection?.videoId === videoId ? selection.id : 0 };
+    },
+    handleCapturedJson(url, data, context) {
       try {
         const u = new URL(url, window.location.origin);
-        const vid = u.searchParams.get("v") || extractYtVideoIdFromLocation();
+        const vid = u.searchParams.get("v") || context.videoId;
+        const currentRequest = selection?.videoId === vid ? selection.id : 0;
+        if (vid !== extractYtVideoIdFromLocation() || context.requestId !== currentRequest ||
+            context.captureId < lastDelivered) return;
         const lang = u.searchParams.get("lang") || "";
         const tlang = u.searchParams.get("tlang") || "";
         if (!tlang && Array.isArray(data?.events)) {
+          lastDelivered = context.captureId;
           capturedForVideo = vid;
           if (ytCcFallbackTimer) {
             clearTimeout(ytCcFallbackTimer);
             ytCcFallbackTimer = null;
           }
-          postToPage({ type: "LT_TIMEDTEXT_DATA", videoId: vid, lang, data });
+          postToPage({ type: "LT_TIMEDTEXT_DATA", videoId: vid, lang, data,
+            requestId: context.requestId, isAuto: u.searchParams.get("kind") === "asr" });
         }
       } catch {}
     },
@@ -140,6 +155,7 @@ export function createYoutubeMainHook() {
       let lastObservedUrl = location.href;
       const onYtNav = () => {
         const vid = extractYtVideoIdFromLocation();
+        if (selection?.videoId !== vid) selection = null;
         if (!vid) {
           ytExtractToken++;
           lastVideoId = null;
@@ -166,7 +182,18 @@ export function createYoutubeMainHook() {
 
       window.addEventListener("message", (event) => {
         if (event.source !== window || event.origin !== TARGET_ORIGIN) return;
-        if (event.data?.type === "LT_SELECT_TRACK") {
+        if (event.data?.type === "LT_PLAYER_ENABLED") {
+          enabled = !!event.data.enabled;
+          if (!enabled) {
+            ytExtractToken++;
+            clearTimeout(ytExtractTimer);
+            clearTimeout(ytCcFallbackTimer);
+          } else if (document.readyState !== "loading") {
+            scheduleYtExtract(!capturedForVideo, 100);
+          }
+        }
+        if (enabled && event.data?.type === "LT_SELECT_TRACK") {
+          selection = { videoId: extractYtVideoIdFromLocation(), id: event.data.requestId, track: event.data.track };
           capturedForVideo = null;
           triggerPlayerCaptions(event.data.track);
         }

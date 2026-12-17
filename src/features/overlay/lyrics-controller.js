@@ -8,13 +8,12 @@ export function createLyricsController({
   saveOffset,
   getVideoMusicMeta,
   getVideoElement,
-  stopAiAsr,
-  ensureOverlayUI,
+  commitTrack,
+  hideOverlay,
   setStatus,
   t,
   onCheckSubtitleTick,
-  onNotifyPopup,
-  onTranslateAll
+  onNotifyPopup
 }) {
   async function getSavedVideoOffset(videoId) {
     if (!videoId) return null;
@@ -25,9 +24,8 @@ export function createLyricsController({
     return null;
   }
 
-  function applySubOffset(newOffsetMs, persist = true) {
-    store.track.lrcOffsetMs = newOffsetMs;
-    store.track.subtitles.forEach((s) => {
+  function shiftLines(lines, newOffsetMs) {
+    lines.forEach((s) => {
       if (s.origStartMs === undefined) s.origStartMs = s.startMs;
       if (s.origEndMs === undefined) s.origEndMs = s.endMs;
       s.startMs = Math.max(0, s.origStartMs + newOffsetMs);
@@ -36,6 +34,13 @@ export function createLyricsController({
         s.words = s.origWords.map((w) => ({ text: w.text, startMs: Math.max(0, w.startMs + newOffsetMs) }));
       }
     });
+  }
+
+  function applySubOffset(newOffsetMs, persist = true) {
+    store.track.lrcOffsetMs = newOffsetMs;
+    shiftLines(store.track.subtitles, newOffsetMs);
+    hideOverlay();
+    store.clearLoopTimer();
     store.playback.activeIndex = -1;
     store.playback.pausedAtIndex = -1;
     store.playback.pendingSeek = null;
@@ -52,10 +57,11 @@ export function createLyricsController({
   }
 
   async function loadLrclibForCurrentVideo(customQuery = "") {
-    stopAiAsr();
-    store.cancelActiveTranslation();
-    ensureOverlayUI();
+    const cancelled = { success: false, cancelled: true };
+    if (!store.canProcess()) return cancelled;
     const meta = getVideoMusicMeta();
+    const request = store.beginSelection("lyrics");
+    const current = () => store.canProcess() && store.isCurrent(request);
     setStatus(t("status_lrc_searching"), false);
 
     try {
@@ -68,6 +74,7 @@ export function createLyricsController({
         customQuery: customQuery || ""
       });
 
+      if (!current()) return cancelled;
       if (!res?.success || (!res.syncedLyrics && !Array.isArray(res.structuredLines))) {
         const errMsg = res?.error || t("status_lrc_not_found");
         setStatus(errMsg, true);
@@ -79,7 +86,10 @@ export function createLyricsController({
 
       let parsed = [];
       if (Array.isArray(res.structuredLines) && res.structuredLines.length > 0) {
-        parsed = res.structuredLines.map((l) => ({
+        parsed = res.structuredLines.filter((line) =>
+          typeof line?.text === "string" && line.text.trim() && Number.isFinite(line.startMs) &&
+          Number.isFinite(line.endMs) && line.endMs > line.startMs
+        ).map((l) => ({
           startMs: l.startMs,
           endMs: l.endMs,
           origStartMs: l.startMs,
@@ -99,10 +109,8 @@ export function createLyricsController({
         return { success: false, error: t("status_lrc_empty") };
       }
 
-      store.setSubtitles(parsed, { lang: "auto", isLrclib: true, offsetMs: 0 });
-      if (!store.track.currentVideoId) store.track.currentVideoId = meta.videoId || location.href;
-
       const savedOffset = await getSavedVideoOffset(meta.videoId);
+      if (!current()) return cancelled;
       let appliedOffset = 0;
       let offsetTag = "";
       if (savedOffset !== null && savedOffset !== 0) {
@@ -113,17 +121,12 @@ export function createLyricsController({
         offsetTag = ` • Auto Intro +${(res.autoOffsetMs / 1000).toFixed(1)}s`;
       }
 
-      if (appliedOffset !== 0) {
-        applySubOffset(appliedOffset, false);
-      } else {
-        onNotifyPopup({ type: MSG.LT_POPUP_SYNC, subtitles: store.track.subtitles, activeIndex: -1 });
-        onCheckSubtitleTick();
-      }
+      if (appliedOffset) shiftLines(parsed, appliedOffset);
+      if (!commitTrack(request, parsed, { lang: "auto", isLrclib: true, offsetMs: appliedOffset })) return cancelled;
 
       const srcLabel = res.source || "LRCLIB";
       const displayTitle = [res.artistName, res.trackName].filter(Boolean).join(" - ") || meta.title;
       setStatus(`🎵 [${srcLabel}] ${displayTitle}${offsetTag}`, false);
-      onTranslateAll("auto");
 
       return {
         success: true,
@@ -134,9 +137,12 @@ export function createLyricsController({
         count: parsed.length
       };
     } catch (err) {
+      if (!current()) return cancelled;
       const msg = err?.message || t("status_lrc_err");
       setStatus(msg, true);
       return { success: false, error: msg };
+    } finally {
+      if (store.track.pending === request) store.track.pending = null;
     }
   }
 

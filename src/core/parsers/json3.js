@@ -2,7 +2,7 @@ import { buildEstimatedWords, clampOverlappingSubs } from "./timing.js";
 
 export function parseJson3Events(json3Data, mergeShortSubs = true) {
   const rawEvents = (json3Data?.events || []).filter(
-    (ev) => ev.segs && ev.segs.some((s) => s.utf8 && s.utf8.replace(/\n/g, "").trim() !== "")
+    (ev) => Array.isArray(ev?.segs) && ev.segs.some((s) => typeof s?.utf8 === "string" && s.utf8.trim())
   );
 
   const cleaned = [];
@@ -17,7 +17,8 @@ export function parseJson3Events(json3Data, mergeShortSubs = true) {
     let fullText = "";
 
     for (const s of ev.segs) {
-      const piece = (s.utf8 || "").replace(/\s+/g, " ");
+      if (typeof s?.utf8 !== "string") continue;
+      const piece = s.utf8.replace(/\s+/g, " ");
       if (!piece) continue;
       if (typeof s.tOffsetMs === "number" && s.tOffsetMs > 0) hasTiming = true;
       const segAbsMs = startMs + (typeof s.tOffsetMs === "number" ? s.tOffsetMs : 0);

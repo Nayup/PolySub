@@ -8,6 +8,7 @@ const ROOT = path.resolve(__dirname, "..");
 
 function createBgHarness({ storedSettings = {}, fetchImpl }) {
   let messageHandler = null;
+  let onChanged;
   const storageData = { ltSettings: storedSettings };
   const sessionData = {};
 
@@ -21,6 +22,7 @@ function createBgHarness({ storedSettings = {}, fetchImpl }) {
       }
     },
     storage: {
+      onChanged: { addListener(fn) { onChanged = fn; } },
       local: {
         async get(keys) {
           if (typeof keys === "string") return { [keys]: storageData[keys] };
@@ -83,8 +85,39 @@ function createBgHarness({ storedSettings = {}, fetchImpl }) {
     });
   }
 
-  return { dispatch, storageData };
+  function setEnabled(enabled) {
+    storageData.ltSettings = { ...storageData.ltSettings, enabled };
+    onChanged({ ltSettings: { newValue: storageData.ltSettings } }, "local");
+  }
+  return { dispatch, storageData, setEnabled };
 }
+
+test("A02 background rejects OFF requests and cancels provider fallback across OFF/ON", async () => {
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const calls = [];
+  const { dispatch, setEnabled } = createBgHarness({
+    storedSettings: { enabled: false, fallbackProvider: "auto" },
+    fetchImpl(url, opts) {
+      calls.push(url);
+      started.resolve(opts.signal);
+      return pending.promise;
+    }
+  });
+  const request = { type: "TRANSLATE_BATCH", texts: ["One.", "Two."], sourceLang: "en", targetLang: "vi" };
+  assert.equal((await dispatch(request)).success, false);
+  assert.equal((await dispatch({ type: "CHECK_ASR_READY" })).ready, false);
+  assert.equal(calls.length, 0);
+  setEnabled(true);
+  const running = dispatch(request);
+  const signal = await started.promise;
+  setEnabled(false);
+  setEnabled(true);
+  assert.equal(signal.aborted, true);
+  pending.resolve(makeRes({}, 403));
+  assert.equal((await running).success, false);
+  assert.equal(calls.length, 1, "no fallback request from cancelled run");
+});
 
 function makeRes(body, status = 200, headers = {}) {
   const txt = typeof body === "string" ? body : JSON.stringify(body);

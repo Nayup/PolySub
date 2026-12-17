@@ -4,7 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function bootDistContent({ hostname, pathname, search = "" }) {
+function bootDistContent({ hostname, pathname, search = "", settings = {}, appearance, deferStorage = false }) {
+  let resolveStorage;
+  let storageListener;
   const origin = `https://${hostname}`;
   const href = `${origin}${pathname}${search}`;
   const winListeners = {};
@@ -43,8 +45,11 @@ function bootDistContent({ hostname, pathname, search = "" }) {
         }
       },
       storage: {
-        local: { get: (_k, cb) => cb && cb({}) },
-        onChanged: { addListener: () => {} }
+        local: { get: (_k, cb) => {
+          resolveStorage = () => cb({ ltSettings: settings, ltAppearance: appearance });
+          if (!deferStorage) resolveStorage();
+        } },
+        onChanged: { addListener: (fn) => { storageListener = fn; } }
       }
     },
     Intl,
@@ -79,15 +84,20 @@ function bootDistContent({ hostname, pathname, search = "" }) {
     return out;
   }
 
-  return { firePageMessage, queryState, bgSent };
+  return {
+    firePageMessage, queryState, bgSent, win,
+    resolveStorage: () => resolveStorage(),
+    change: (key, value) => storageListener({ [key]: { newValue: value } }, "local")
+  };
 }
 
-test("PR-6 Security: YouTube ISOLATED content rejects spoofed page messages (bad videoId, wrong origin, oversized events, privileged command)", () => {
+test("PR-6 Security: YouTube ISOLATED content rejects spoofed page messages (bad videoId, wrong origin, oversized events, privileged command)", async () => {
   const { firePageMessage, queryState, bgSent } = bootDistContent({
     hostname: "www.youtube.com",
     pathname: "/watch",
     search: "?v=dQw4w9WgXcQ"
   });
+  await new Promise(setImmediate);
 
   // 1. Spoofed mismatched videoId must be rejected
   firePageMessage({
@@ -133,11 +143,12 @@ test("PR-6 Security: YouTube ISOLATED content rejects spoofed page messages (bad
   assert.equal(queryState().tracks.length, 1);
 });
 
-test("PR-6 Security: Bilibili ISOLATED content rejects spoofed SSRF subtitle URLs and oversized bodies", () => {
+test("PR-6 Security: Bilibili ISOLATED content rejects spoofed SSRF subtitle URLs and oversized bodies", async () => {
   const { firePageMessage, bgSent } = bootDistContent({
     hostname: "www.bilibili.com",
     pathname: "/video/BV1xx411c7mD"
   });
+  await new Promise(setImmediate);
 
   // Forged internal/evil URLs must NOT be forwarded to FETCH_BILI_SUB_URL
   firePageMessage({ type: "DT_BILI_RESOURCE_URL", url: "http://127.0.0.1:11434/api/tags" });
@@ -151,4 +162,58 @@ test("PR-6 Security: Bilibili ISOLATED content rejects spoofed SSRF subtitle URL
   // Valid hdslb.com URL IS forwarded
   firePageMessage({ type: "DT_BILI_RESOURCE_URL", url: "https://aisubtitle.hdslb.com/bfs/subtitle/ok.json" });
   assert.equal(bgSent.filter((m) => m.type === "FETCH_BILI_SUB_URL").length, 1);
+});
+
+function timedText(text, lang = "en") {
+  return {
+    type: "LT_TIMEDTEXT_DATA", videoId: "dQw4w9WgXcQ", lang,
+    data: { events: Array.from({ length: 8 }, (_, i) => ({
+      tStartMs: i * 3000, dDurationMs: 2500, segs: [{ utf8: text + i + "." }]
+    })) }
+  };
+}
+
+test("A02 waits for settings, respects stored OFF and resumes only the latest window once", async () => {
+  const ctx = bootDistContent({
+    hostname: "www.youtube.com", pathname: "/watch", search: "?v=dQw4w9WgXcQ",
+    settings: { enabled: false }, deferStorage: true
+  });
+  const batches = () => ctx.bgSent.filter((m) => m.type === "TRANSLATE_BATCH");
+  ctx.firePageMessage(timedText("early"));
+  assert.equal(batches().length, 0);
+  ctx.resolveStorage();
+  await new Promise(setImmediate);
+  assert.equal(ctx.queryState().enabled, false);
+  ctx.firePageMessage(timedText("latest"));
+  assert.equal(batches().length, 0);
+  ctx.change("ltSettings", { enabled: true });
+  assert.deepEqual(batches().map((msg) => msg.texts.length), [5, 3]);
+  assert.equal(batches()[0].texts[0], "latest0.");
+  ctx.change("ltSettings", { enabled: false });
+  ctx.firePageMessage(timedText("disabled"));
+  assert.equal(batches().length, 2);
+});
+
+test("A02 original-only suppresses automatic batches until translation is visible", async () => {
+  const ctx = bootDistContent({
+    hostname: "www.youtube.com", pathname: "/watch", search: "?v=dQw4w9WgXcQ",
+    appearance: { showTrans: false, showOrig: true, showPhonetic: false }
+  });
+  ctx.firePageMessage(timedText("early"));
+  await new Promise(setImmediate);
+  assert.equal(ctx.bgSent.some((m) => m.type === "TRANSLATE_BATCH"), false);
+  ctx.change("ltAppearance", { showTrans: true });
+  assert.equal(ctx.bgSent.filter((m) => m.type === "TRANSLATE_BATCH").length, 2);
+});
+
+test("A05 YouTube navigation immediately empties the snapshot before metadata arrives", async () => {
+  const ctx = bootDistContent({ hostname: "www.youtube.com", pathname: "/watch", search: "?v=dQw4w9WgXcQ" });
+  await new Promise(setImmediate);
+  ctx.firePageMessage(timedText("old"));
+  assert.equal(ctx.queryState().subtitles.length, 8);
+  ctx.win.location.search = "?v=XXXXXXXXXXX";
+  ctx.firePageMessage(timedText("late"));
+  assert.equal(ctx.queryState().subtitles.length, 0);
+  assert.equal(ctx.queryState().activeIndex, -1);
+  assert.equal(ctx.bgSent.filter((m) => m.type === "LT_POPUP_FULL_REFRESH").at(-1).subtitles.length, 0);
 });

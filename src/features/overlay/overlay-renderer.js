@@ -13,6 +13,7 @@ import {
 export function createOverlayRenderer({
   store,
   getPlayerContainer,
+  hasNativeCaptions,
   patchAppearance,
   t,
   onWordClick
@@ -66,8 +67,17 @@ export function createOverlayRenderer({
     }, 1500);
   }
 
+  function syncNativeCaptions() {
+    const fullscreen = document.fullscreenElement;
+    const visible = store.canProcess() && overlayHost?.isConnected && overlayEl?.style.display === "flex" &&
+      (!fullscreen || fullscreen.contains(overlayHost));
+    document.body?.classList.toggle("lt-hide-yt-subs", !!visible && store.config.settings.autoHideYtSubs);
+  }
+
+  document.addEventListener("fullscreenchange", syncNativeCaptions);
+
   function hide() {
-    if (overlayEl) overlayEl.style.display = "none";
+    render(null);
   }
 
   function applyAppearance() {
@@ -227,6 +237,7 @@ export function createOverlayRenderer({
     if (playerContainer && !playerContainer.contains(overlayHost)) {
       playerContainer.appendChild(overlayHost);
     }
+    syncNativeCaptions();
   }
 
   function updateWordListGlow(wordEls, prevIdx, targetMs, gm, nowMs) {
@@ -364,7 +375,7 @@ export function createOverlayRenderer({
   }
 
   function updateTranslationOnly(sub) {
-    if (!overlayEl || !sub || !store.config.enabled) return;
+    if (!overlayEl || !sub || !store.canProcess()) return;
     const a = store.config.appearance;
     const wantOrig = a.showOrig !== false;
     const wantPhonetic = !!a.showPhonetic;
@@ -409,7 +420,7 @@ export function createOverlayRenderer({
   }
 
   function render(sub) {
-    if (!overlayEl) return;
+    if (!overlayEl) return syncNativeCaptions();
     overlayEl.textContent = "";
     activeWordEls = [];
     activePhoneticWordEls = [];
@@ -417,23 +428,28 @@ export function createOverlayRenderer({
     lastPhoneticGlowWordIdx = -2;
     activeUsesRealTiming = false;
 
-    if (!sub || !sub.text || !store.config.enabled) {
+    if (!sub || !sub.text || !store.canProcess()) {
       overlayEl.style.display = "none";
-      return;
+      return syncNativeCaptions();
     }
 
     const a = store.config.appearance;
-    const showOrig = a.showOrig !== false;
     const showPhonetic = !!a.showPhonetic && !!sub.phonetic;
     const showTrans = a.showTrans !== false && !!sub.trans;
+    // Prefer native captions while the requested layer is unavailable.
+    // For a user-supplied source the site's caption may be unrelated.
+    const missingLayer = (a.showPhonetic || a.showTrans) && !showPhonetic && !showTrans;
+    const showOrig = a.showOrig !== false || (missingLayer &&
+      (["file", "lyrics", "asr"].includes(store.track.source) || !hasNativeCaptions()));
 
     if (!showOrig && !showPhonetic && !showTrans) {
       overlayEl.style.display = "none";
-      return;
+      return syncNativeCaptions();
     }
 
     if (document.hidden) overlayEl.classList.add("lt-no-anim");
     overlayEl.style.display = "flex";
+    syncNativeCaptions();
 
     const dragHandle = document.createElement("div");
     dragHandle.className = "lt-drag-handle";
@@ -537,6 +553,7 @@ export function createOverlayRenderer({
   }
 
   return {
+    syncNativeCaptions,
     ensureOverlayHost,
     applyAppearance,
     render,

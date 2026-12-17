@@ -1,5 +1,5 @@
 import { getApi } from "../platform/api.js";
-import { MSG } from "../core/messages.js";
+import { MSG, WINDOW_MSG } from "../core/messages.js";
 import { parseSrtOrVtt } from "../core/parsers/srt-vtt.js";
 import { dtT } from "../i18n/index.js";
 import {
@@ -33,7 +33,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   if (isSubframe && !adapter.isEmbedFrame(window.location)) return;
 
   const TARGET_ORIGIN = window.location.origin;
-  const store = createContentStore({ defaultLang: adapter.defaultLang });
+  const store = createContentStore({ defaultLang: adapter.defaultLang, getVideoId: adapter.getVideoId, ready: false });
 
   function t(key) {
     return dtT(store.config.settings.uiLang || "vi", key);
@@ -80,6 +80,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   const overlay = createOverlayRenderer({
     store,
     getPlayerContainer: () => adapter.getPlayerContainer(),
+    hasNativeCaptions: adapter.hasNativeCaptions,
     patchAppearance: (patch) => patchAppearance(patch, api),
     t,
     onWordClick: (word, rect, sentence) => dictPopup.handleWordClick(word, rect, sentence)
@@ -90,8 +91,9 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     adapter,
     t,
     onToggle: () => {
-      setEnabledState(!store.config.enabled, true);
-      overlay.showToast(store.config.enabled ? t("toast_sub_on") : t("toast_sub_off"));
+      requestEnabledState(!store.config.enabled).then((result) => {
+        overlay.showToast(result.error || t(result.enabled ? "toast_sub_on" : "toast_sub_off"));
+      });
     }
   });
 
@@ -124,7 +126,8 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     ensureOverlayUI: () => ensureOverlayUI(),
     setStatus,
     t,
-    onRenderOverlay: (sub) => overlay.render(sub),
+    commitTrack,
+    onCheckSubtitleTick: () => playbackSync.checkSubtitleTick(),
     onNotifyPopup: notifyPopup
   });
 
@@ -135,13 +138,12 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     saveOffset: (vid, off) => setLyricsOffset(vid, off, api),
     getVideoMusicMeta: () => adapter.getVideoMusicMeta(store.playback.videoEl, store.track.currentVideoId),
     getVideoElement: () => adapter.getVideoElement(),
-    stopAiAsr: () => whisper.stop(),
-    ensureOverlayUI: () => ensureOverlayUI(),
+    commitTrack,
+    hideOverlay: () => overlay.hide(),
     setStatus,
     t,
     onCheckSubtitleTick: () => playbackSync.checkSubtitleTick(),
-    onNotifyPopup: notifyPopup,
-    onTranslateAll: (lang) => batchOrchestrator.translateAllSubtitles(lang)
+    onNotifyPopup: notifyPopup
   });
 
   const shortcuts = createShortcutController({
@@ -157,270 +159,313 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
 
   function ensureOverlayUI() {
     if (!document.body) return;
+    playerToggle.ensure();
+    if (!store.canProcess()) return;
     overlay.ensureOverlayHost();
     dictPopup.ensurePopupHost();
-    document.body.classList.toggle("lt-hide-yt-subs", store.config.enabled && store.config.settings.autoHideYtSubs);
     playbackSync.bindVideoEvents();
-    playerToggle.ensure();
   }
 
-  function setEnabledState(val, persist = true) {
-    store.setEnabled(val);
-    if (persist) {
-      patchSettings({ enabled: store.config.enabled }, api).catch(() => {});
-    }
+  function notifyTrack() {
+    const { tracks, currentTrackIndex, subtitles, isLrclibActive, lrcOffsetMs } = store.track;
+    notifyPopup({
+      type: MSG.LT_POPUP_FULL_REFRESH, tracks, currentTrackIndex, subtitles,
+      activeIndex: store.playback.activeIndex, isLrclibActive, lrcOffsetMs
+    });
+  }
 
-    if (!store.config.enabled) {
-      if (store.playback.loopResumeAt) {
-        store.clearLoopTimer();
-        if (store.playback.videoEl?.paused) store.playback.videoEl.play().catch(() => {});
-      }
+  function resumeTrack() {
+    if (!store.canProcess()) return;
+    ensureOverlayUI();
+    if (!store.track.subtitles.length) {
+      adapter.onEnabledWithoutSubtitles?.();
+      return;
+    }
+    if (!store.translation.isTranslating) batchOrchestrator.translateAllSubtitles(store.track.currentLang);
+    playbackSync.checkSubtitleTick();
+    if (store.playback.videoEl && !store.playback.videoEl.paused) playbackSync.startSyncTimer();
+  }
+
+  function commitTrack(selection, subs, options = {}) {
+    if (!store.isCurrent(selection) || (!subs.length && selection.source !== "asr")) return false;
+    if (store.asr.aiAsrActive && selection.source !== "asr") whisper.stop();
+    playbackSync.stopSyncTimer();
+    overlay.hide();
+    dictPopup.hide();
+    store.setSubtitles(subs, { ...options, selection });
+    setStatus("");
+    notifyTrack();
+    if (selection.source !== "asr") resumeTrack();
+    return true;
+  }
+
+  // At document_start the player can signal captions before storage responds.
+  // Keep only the latest event of each supported type until processing is enabled.
+  const queued = new Map();
+  function syncVideo() {
+    const videoId = adapter.getVideoId();
+    if (videoId === store.track.currentVideoId) return false;
+    queued.clear();
+    whisper.stop();
+    playbackSync.stopSyncTimer();
+    store.resetTrackState({ clearVideoEl: true });
+    store.track.currentVideoId = videoId;
+    adapter.resetForNavigation?.();
+    overlay.hide();
+    dictPopup.hide();
+    setStatus("");
+    notifyTrack();
+    return true;
+  }
+
+  let toggleId = 0;
+  async function requestEnabledState(enabled) {
+    const id = ++toggleId;
+    if (!enabled) setEnabledState(false);
+    try {
+      const saved = await patchSettings({ enabled: !!enabled }, api);
+      // The storage event may have already applied this transition.
+      if (id === toggleId && store.config.enabled !== saved.enabled) setEnabledState(saved.enabled);
+      return { success: true, enabled: store.config.enabled };
+    } catch {
+      notifyPopup({ type: MSG.LT_ENABLED_STATE, enabled: store.config.enabled });
+      return { success: false, error: t("status_conn_err") };
+    }
+  }
+
+  function setEnabledState(val) {
+    store.setEnabled(val);
+    adapter.setEnabled?.(store.config.enabled);
+    if (!store.canProcess()) {
+      store.track.pending = null;
+      store.cancelActiveTranslation();
+      whisper.stop();
+      playbackSync.stopSyncTimer();
+      const waiting = store.playback.loopResumeAt;
+      store.clearLoopTimer();
+      store.playback.activeIndex = -1;
+      store.playback.pausedAtIndex = -1;
+      if (waiting && store.playback.videoEl?.paused) store.playback.videoEl.play().catch(() => {});
       overlay.hide();
       dictPopup.hide();
+      setStatus("");
+      notifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: -1 });
     } else {
-      ensureOverlayUI();
-      if (store.track.subtitles.length > 0) {
-        playbackSync.checkSubtitleTick();
-        if (store.playback.activeIndex !== -1) {
-          overlay.render(store.track.subtitles[store.playback.activeIndex]);
-        }
-      } else if (typeof adapter.onEnabledWithoutSubtitles === "function") {
-        adapter.onEnabledWithoutSubtitles();
-      }
+      syncVideo();
+      const before = store.track.selection;
+      for (const data of queued.values()) adapter.handlePageMessage(data, adapterCtx);
+      queued.clear();
+      if (store.track.selection === before && adapter.isWatchPage()) resumeTrack();
     }
-    document.body?.classList.toggle("lt-hide-yt-subs", store.config.enabled && store.config.settings.autoHideYtSubs);
     playerToggle.update();
     notifyPopup({ type: MSG.LT_ENABLED_STATE, enabled: store.config.enabled });
   }
 
   function retranslateAll(forceRefresh = true) {
-    if (typeof adapter.clearSiteCache === "function") adapter.clearSiteCache();
+    adapter.clearSiteCache?.();
     batchOrchestrator.retranslateAll(forceRefresh);
   }
 
   const adapterCtx = {
-    store,
-    sendBgMessage,
-    stopAiAsr: () => whisper.stop(),
-    stopSyncTimer: () => playbackSync.stopSyncTimer(),
-    ensureOverlayUI,
+    store, sendBgMessage, ensureOverlayUI, commitTrack, notifyTrack, syncVideo,
     renderOverlay: (sub) => overlay.render(sub),
     updateOverlayTranslationOnly: (sub) => overlay.updateTranslationOnly(sub),
-    hideOverlay: () => overlay.hide(),
     ensurePlayerToggleButton: () => playerToggle.ensure(),
     isToggleMounted: () => playerToggle.isMounted(),
-    setStatus,
-    t,
-    notifyPopup,
-    checkSubtitleTick: () => playbackSync.checkSubtitleTick(),
-    translateAll: (lang) => batchOrchestrator.translateAllSubtitles(lang),
-    retranslateAll
+    setStatus, t
   };
 
-  // --- SYNCHRONOUS REGISTRATION AT document_start ---
   shortcuts.bind();
 
+  let initialChanges = {};
   onStorageChanged((changes) => {
-    if (changes.ltAppearance?.newValue) {
-      const prevAp = store.config.appearance;
-      const { prevGlow, prevPhonetic, prevIpaAccent, next } = store.applyStoredAppearance(changes.ltAppearance.newValue);
-      overlay.applyAppearance();
-      const needsDomRebuild =
-        prevAp.showOrig !== next.showOrig ||
-        prevPhonetic !== next.showPhonetic ||
-        prevAp.showTrans !== next.showTrans ||
-        prevGlow !== next.glowMode ||
-        prevAp.glowSpeed !== next.glowSpeed ||
-        prevAp.lineTransition !== next.lineTransition;
-      if (needsDomRebuild && store.playback.activeIndex !== -1) {
-        overlay.render(store.track.subtitles[store.playback.activeIndex]);
+    if (!store.config.ready) {
+      for (const key of ["ltSettings", "ltAppearance"]) {
+        if (changes[key]) initialChanges[key] = changes[key].newValue;
       }
-      if (prevGlow !== next.glowMode && store.playback.videoEl && !store.playback.videoEl.paused) {
-        playbackSync.stopSyncTimer();
-        playbackSync.startSyncTimer();
-      }
-      const phoneticToggled = prevPhonetic !== next.showPhonetic;
-      const accentChanged = prevIpaAccent !== (next.ipaAccent || "auto");
-      if (accentChanged && next.showPhonetic && store.track.subtitles.length > 0) {
-        store.track.subtitles.forEach((s) => {
-          s.phonetic = "";
-          s.phoneticChecked = false;
-        });
-        if (store.playback.activeIndex !== -1) {
-          overlay.updateTranslationOnly(store.track.subtitles[store.playback.activeIndex]);
-        }
-        batchOrchestrator.translateAllSubtitles(store.track.currentLang, null, {
-          fullVideo: !store.config.settings.slidingWindowTranslate,
-          forceRefresh: false
-        });
-      } else if (phoneticToggled || (accentChanged && next.showPhonetic)) {
-        if (!prevPhonetic && next.showPhonetic && store.track.subtitles.length > 0) {
-          batchOrchestrator.translateAllSubtitles(store.track.currentLang, null, {
-            fullVideo: !store.config.settings.slidingWindowTranslate,
-            forceRefresh: false
-          });
-        } else if (typeof adapter.onPhoneticToggle === "function") {
-          adapter.onPhoneticToggle(adapterCtx);
-        }
+      return;
+    }
+    const newSettings = changes.ltSettings?.newValue;
+    const newAppearance = changes.ltAppearance?.newValue;
+    if (!newSettings && !newAppearance) return;
+    const { settings: oldS, appearance: oldA, enabled: wasEnabled } = store.config;
+    if (newSettings) store.applyStoredSettings(newSettings);
+    if (newAppearance) store.applyStoredAppearance(newAppearance, store.config.settings);
+    const { settings: nextS, appearance: nextA } = store.config;
+    const enabling = !wasEnabled && nextS.enabled;
+    if (wasEnabled && !nextS.enabled) setEnabledState(false);
+    const phoneticChanged = oldA.showPhonetic !== nextA.showPhonetic || oldA.ipaAccent !== nextA.ipaAccent;
+    const layersChanged = phoneticChanged || oldA.showTrans !== nextA.showTrans || oldA.showOrig !== nextA.showOrig;
+    const refresh = needsRetranslate(oldS, nextS);
+    if (phoneticChanged && nextA.showPhonetic) {
+      for (const sub of store.track.subtitles) {
+        sub.phonetic = "";
+        sub.phoneticChecked = false;
       }
     }
-    if (changes.ltSettings?.newValue) {
-      const { prev: oldS, next: newS } = store.applyStoredSettings(changes.ltSettings.newValue);
-      if (typeof newS.enabled === "boolean" && newS.enabled !== store.config.enabled) {
-        setEnabledState(newS.enabled, false);
+    if (newAppearance) overlay.applyAppearance();
+    overlay.syncNativeCaptions();
+    playerToggle.update();
+    const merged = oldS.mergeShortSubs !== nextS.mergeShortSubs &&
+      adapter.handleMergeShortSubsChange?.(nextS.mergeShortSubs, adapterCtx);
+    if (!merged && refresh) retranslateAll(false);
+    if (enabling) return setEnabledState(true);
+    if (!store.canProcess() || merged) return;
+    if (!refresh && layersChanged) {
+      if (!store.canTranslate()) {
+        store.cancelActiveTranslation();
+        setStatus("");
+      } else if (store.track.subtitles.length && (phoneticChanged || oldA.showTrans !== nextA.showTrans)) {
+        batchOrchestrator.translateAllSubtitles(store.track.currentLang);
       }
-      document.body?.classList.toggle("lt-hide-yt-subs", store.config.enabled && newS.autoHideYtSubs);
-      playerToggle.update();
-
-      if (
-        oldS.mergeShortSubs !== newS.mergeShortSubs &&
-        typeof adapter.handleMergeShortSubsChange === "function" &&
-        adapter.handleMergeShortSubsChange(newS.mergeShortSubs, adapterCtx)
-      ) {
-        return;
-      }
-      if (needsRetranslate(oldS, newS) && store.track.subtitles.length > 0) {
-        retranslateAll(false);
-      } else if (oldS.slidingWindowTranslate && !newS.slidingWindowTranslate && store.track.subtitles.length > 0) {
-        batchOrchestrator.translateAllSubtitles(store.track.currentLang, null, { fullVideo: true });
-      }
+      adapter.onPhoneticToggle?.();
+    }
+    if (!refresh && oldS.slidingWindowTranslate && !nextS.slidingWindowTranslate) {
+      batchOrchestrator.translateAllSubtitles(store.track.currentLang, null, { fullVideo: true });
+    }
+    if (newAppearance && store.playback.activeIndex !== -1) {
+      overlay.render(store.track.subtitles[store.playback.activeIndex]);
+    }
+    if (oldA.glowMode !== nextA.glowMode && store.playback.videoEl && !store.playback.videoEl.paused) {
+      playbackSync.stopSyncTimer();
+      playbackSync.startSyncTimer();
     }
   }, api);
 
-  api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (!msg || typeof msg !== "object") return false;
-    if (isSubframe && !adapter.isWatchPage()) return false;
-
+  function handleCommand(msg, sendResponse) {
+    syncVideo();
     if (msg.type === MSG.GET_STATE) {
-      const meta = adapter.getVideoMusicMeta(store.playback.videoEl, store.track.currentVideoId);
-      sendResponse(
-        store.getPopupSnapshot({
-          isWatchPage: adapter.isWatchPage(),
-          site: adapter.id,
-          videoTitle: meta.title
-        })
-      );
+      if (msg.playerOnly && (!adapter.isWatchPage() || !adapter.getVideoElement())) return false;
+      const snapshot = () => store.getPopupSnapshot({
+        isWatchPage: adapter.isWatchPage(),
+        site: adapter.id,
+        videoTitle: adapter.getVideoMusicMeta(store.playback.videoEl, store.track.currentVideoId).title
+      });
+      if (msg.playerOnly && isSubframe) {
+        sendBgMessage({ type: MSG.GET_FRAME_ID })
+          .then(({ frameId }) => sendResponse({ ...snapshot(), frameId }))
+          .catch(() => sendResponse(null));
+        return true;
+      }
+      sendResponse(snapshot());
       return false;
     }
 
-    if (msg.type === MSG.LOAD_LRCLIB) {
-      lyrics.loadLrclibForCurrentVideo(msg.customQuery || "").then(sendResponse);
+    if (!adapter.isWatchPage() || !adapter.getVideoElement()) {
+      sendResponse({ success: false, disconnected: true, error: t("status_no_video") });
+      return false;
+    }
+    if (msg.type === MSG.TOGGLE_STATE && msg.key === "enabled") {
+      requestEnabledState(msg.value).then(sendResponse);
       return true;
     }
-
-    if (msg.type === MSG.SHIFT_SUB_OFFSET) {
-      const nextOffset = msg.reset ? 0 : store.track.lrcOffsetMs + (Number(msg.deltaMs) || 0);
-      lyrics.applySubOffset(nextOffset);
-      sendResponse({ success: true, lrcOffsetMs: store.track.lrcOffsetMs });
-      return false;
-    }
-
-    if (msg.type === MSG.TOGGLE_STATE) {
-      if (msg.key === "enabled") setEnabledState(msg.value, true);
-      else if (msg.key === "autoPause") store.playback.autoPause = !!msg.value;
-      else if (msg.key === "loopCurrent") playbackSync.setLoopCurrent(msg.value);
-      return false;
-    }
-
-    if (msg.type === MSG.TOGGLE_AI_ASR) {
-      if (store.asr.aiAsrActive) whisper.stop();
-      else whisper.start();
-      return false;
-    }
-
     if (msg.type === MSG.LOAD_CUSTOM_SUBS) {
-      whisper.stop();
-      store.cancelActiveTranslation();
-      ensureOverlayUI();
       const parsed = parseSrtOrVtt(msg.rawText || "");
-      if (parsed.length === 0) {
+      if (!parsed.length) {
         sendResponse({ success: false, error: t("status_srt_invalid") });
         return false;
       }
-      store.setSubtitles(parsed, {
-        lang: msg.sourceLang || "auto",
-        isLrclib: false,
-        offsetMs: 0
-      });
-      notifyPopup({ type: MSG.LT_POPUP_SYNC, subtitles: store.track.subtitles, activeIndex: -1 });
-      playbackSync.checkSubtitleTick();
-      batchOrchestrator.translateAllSubtitles(store.track.currentLang);
+      commitTrack(store.beginSelection("file"), parsed, { lang: msg.sourceLang || "auto" });
       sendResponse({ success: true, count: parsed.length });
-      return false;
-    }
-
-    if (msg.type === MSG.JUMP_SUB) {
-      playbackSync.jumpSubtitle(msg.offset);
-      return false;
-    }
-    if (msg.type === MSG.REPLAY_TOGGLE) {
-      playbackSync.replayOrToggle();
-      return false;
-    }
-    if (msg.type === MSG.SEEK_TO) {
-      playbackSync.seekToMs(msg.startMs);
-      return false;
-    }
-    if (msg.type === MSG.SELECT_TRACK) {
-      whisper.stop();
-      store.cancelActiveTranslation();
-      store.track.isLrclibActive = false;
-      store.track.lrcOffsetMs = 0;
-      store.track.currentTrackIndex = msg.index;
-      const track = store.track.tracks[msg.index];
-      setStatus(t("msg_loading_sub"), false);
-      adapter.selectTrack(track, adapterCtx);
       return false;
     }
     if (msg.type === MSG.DOWNLOAD_SUBS) {
       sendResponse({ success: exportSubtitles(store.track.subtitles, msg.format || "srt_dual") });
       return false;
     }
-    if (msg.type === MSG.TRANSLATE_FULL_VIDEO) {
-      batchOrchestrator.translateAllSubtitles(store.track.currentLang, 0, { fullVideo: true, forceRefresh: false });
+    if (!store.canProcess()) {
+      sendResponse({ success: false, error: t("toast_sub_off") });
       return false;
     }
-    if (msg.type === MSG.RETRANSLATE) {
-      retranslateAll(true);
-      return false;
+
+    switch (msg.type) {
+      case MSG.LOAD_LRCLIB:
+        lyrics.loadLrclibForCurrentVideo(msg.customQuery || "").then(sendResponse);
+        return true;
+      case MSG.SHIFT_SUB_OFFSET:
+        lyrics.applySubOffset(msg.reset ? 0 : store.track.lrcOffsetMs + (Number(msg.deltaMs) || 0));
+        sendResponse({ success: true, lrcOffsetMs: store.track.lrcOffsetMs });
+        return false;
+      case MSG.TOGGLE_STATE:
+        if (msg.key === "autoPause") store.playback.autoPause = !!msg.value;
+        else if (msg.key === "loopCurrent") playbackSync.setLoopCurrent(msg.value);
+        else return false;
+        break;
+      case MSG.TOGGLE_AI_ASR:
+        if (store.asr.aiAsrActive || store.track.pending?.source === "asr") whisper.stop();
+        else whisper.start();
+        break;
+      case MSG.JUMP_SUB:
+        playbackSync.jumpSubtitle(msg.offset);
+        break;
+      case MSG.REPLAY_TOGGLE:
+        playbackSync.replayOrToggle();
+        break;
+      case MSG.SEEK_TO:
+        playbackSync.seekToMs(msg.startMs);
+        break;
+      case MSG.SELECT_TRACK: {
+        const track = store.track.tracks[msg.index];
+        if (!track || !Number.isInteger(msg.index)) {
+          sendResponse({ success: false, error: t("status_no_sub_found") });
+          return false;
+        }
+        setStatus(t("msg_loading_sub"));
+        adapter.selectTrack(track, adapterCtx);
+        break;
+      }
+      case MSG.TRANSLATE_FULL_VIDEO:
+        batchOrchestrator.translateAllSubtitles(store.track.currentLang, 0, { fullVideo: true, explicit: true });
+        break;
+      case MSG.RETRANSLATE:
+        retranslateAll(true);
+        break;
+      default:
+        return false;
     }
+    sendResponse({ success: true });
     return false;
+  }
+
+  api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || typeof msg !== "object") return false;
+    if (!store.config.ready) {
+      if (msg.playerOnly && (!adapter.isWatchPage() || !adapter.getVideoElement())) return false;
+      initialized.then(() => handleCommand(msg, sendResponse));
+      return true;
+    }
+    return handleCommand(msg, sendResponse);
   });
 
+  const pageTypes = new Set([WINDOW_MSG.LT_CAPTIONS_DATA, WINDOW_MSG.LT_TIMEDTEXT_DATA,
+    WINDOW_MSG.DT_BILI_TRACKS, WINDOW_MSG.DT_BILI_JSON, WINDOW_MSG.DT_BILI_RESOURCE_URL]);
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== TARGET_ORIGIN) return;
-    if (!event.data || typeof event.data !== "object") return;
-    adapter.handlePageMessage(event.data, adapterCtx);
+    const data = event.data;
+    if (!data || !pageTypes.has(data.type)) return;
+    syncVideo();
+    if (!adapter.isWatchPage() || (data.videoId && data.videoId !== store.track.currentVideoId)) return;
+    if (!store.canProcess()) {
+      queued.set(data.type, data);
+      return;
+    }
+    adapter.handlePageMessage(data, adapterCtx);
   });
 
-  // Load initial settings & appearance asynchronously
-  getStorageKeys(["ltSettings", "ltAppearance"], api)
+  const initialized = getStorageKeys(["ltSettings", "ltAppearance"], api, { strict: true })
     .then((res) => {
-      if (res?.ltSettings) {
-        store.applyStoredSettings(res.ltSettings, { initFlags: true });
-      }
-      let glowChanged = false;
-      if (res?.ltAppearance) {
-        const { prevGlow, next } = store.applyStoredAppearance(res.ltAppearance, res?.ltSettings);
-        glowChanged = prevGlow !== next.glowMode;
-        if (!res.ltAppearance.glowV2Migrated) migrateGlowV2(api).catch(() => {});
-        overlay.applyAppearance();
-      } else {
-        const { prevGlow, next } = store.applyStoredAppearance(null, res?.ltSettings);
-        glowChanged = prevGlow !== next.glowMode;
-        migrateGlowV2(api).catch(() => {});
-      }
-      if (store.playback.activeIndex !== -1 && store.track.subtitles[store.playback.activeIndex]) {
-        overlay.render(store.track.subtitles[store.playback.activeIndex]);
-      }
-      if (glowChanged && store.playback.videoEl && !store.playback.videoEl.paused) {
-        playbackSync.stopSyncTimer();
-        playbackSync.startSyncTimer();
-      }
-      document.body?.classList.toggle("lt-hide-yt-subs", store.config.enabled && store.config.settings.autoHideYtSubs);
-      playerToggle.update();
+      const { ltSettings, ltAppearance } = { ...res, ...initialChanges };
+      initialChanges = null;
+      store.applyStoredSettings(ltSettings, { initFlags: true });
+      store.applyStoredAppearance(ltAppearance, ltSettings);
+      if (!ltAppearance?.glowV2Migrated) migrateGlowV2(api).catch(() => {});
+      setEnabledState(store.config.enabled);
     })
-    .catch(() => {});
+    .catch(() => {
+      store.config.ready = true;
+      setEnabledState(false);
+      setStatus(t("status_conn_err"), true);
+    });
 
   adapter.startLifecycle(adapterCtx);
 })();

@@ -20,7 +20,8 @@ export function createWhisperCapturer({
   ensureOverlayUI,
   setStatus,
   t,
-  onRenderOverlay,
+  commitTrack,
+  onCheckSubtitleTick,
   onNotifyPopup
 }) {
   let asrLoopTimer = null;
@@ -28,6 +29,7 @@ export function createWhisperCapturer({
   let asrAudioStream = null;
 
   function stop() {
+    if (store.track.pending?.source === "asr") store.track.pending = null;
     store.asr.aiAsrActive = false;
     store.asr.asrRunId++;
     if (asrLoopTimer) {
@@ -51,8 +53,7 @@ export function createWhisperCapturer({
   }
 
   async function start() {
-    store.cancelActiveTranslation();
-    store.track.isLrclibActive = false;
+    if (!store.canProcess() || store.asr.aiAsrActive) return;
     ensureOverlayUI();
     const v = store.playback.videoEl || getVideoElement();
     if (!v) {
@@ -60,41 +61,57 @@ export function createWhisperCapturer({
       return;
     }
 
+    const request = store.beginSelection("asr");
+    const myRunId = ++store.asr.asrRunId;
+    const ready = () => store.canProcess() && store.asr.asrRunId === myRunId && store.isCurrent(request);
     try {
       const check = await sendBgMessage({ type: MSG.CHECK_ASR_READY });
-      if (check && check.ready === false) {
-        setStatus(check.error || "Missing Whisper API Key", true);
-        return;
-      }
-    } catch {}
+      if (!ready()) return;
+      if (!check?.ready) throw new Error(check?.error || t("status_conn_err"));
+    } catch (err) {
+      if (!ready()) return;
+      store.track.pending = null;
+      setStatus(err.message, true);
+      return;
+    }
 
     let stream = null;
     try {
       stream = v.captureStream ? v.captureStream() : v.mozCaptureStream ? v.mozCaptureStream() : null;
     } catch {}
 
+    stream?.getVideoTracks?.().forEach((track) => track.stop());
     if (!stream || stream.getAudioTracks().length === 0) {
+      store.track.pending = null;
       setStatus(t("status_asr_no_audio"), true);
       return;
     }
 
-    const audioTrack = stream.getAudioTracks()[0];
-    asrAudioStream = new MediaStream([audioTrack]);
-    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-      ? "audio/webm;codecs=opus"
-      : MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")
-        ? "audio/ogg;codecs=opus"
-        : "";
+    const [audioTrack, ...unused] = stream.getAudioTracks();
+    unused.forEach((track) => track.stop());
+    let mimeType;
+    let firstRecorder;
+    const createRecorder = () => mimeType ? new MediaRecorder(asrAudioStream, { mimeType }) : new MediaRecorder(asrAudioStream);
+    try {
+      asrAudioStream = new MediaStream([audioTrack]);
+      mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus"].find((type) => MediaRecorder.isTypeSupported(type));
+      firstRecorder = createRecorder();
+    } catch (err) {
+      if (!asrAudioStream) audioTrack.stop();
+      stop();
+      setStatus(`Whisper MediaRecorder: ${err.message}`, true);
+      return;
+    }
 
-    const myRunId = ++store.asr.asrRunId;
-    const myVideoId = store.track.currentVideoId;
+    if (!commitTrack(request, [], { lang: store.config.settings.whisperLang || "auto" })) return stop();
     store.asr.aiAsrActive = true;
-    store.track.currentLang = store.config.settings.whisperLang || "auto";
+    const active = () => store.canProcess() && store.asr.aiAsrActive && store.asr.asrRunId === myRunId &&
+      store.track.selection === request && store.isCurrentVideo(request.videoId);
     setStatus(t("status_asr_listening"), false);
     onNotifyPopup({ type: MSG.LT_ASR_STATE, active: true });
 
     async function recordNextChunk() {
-      if (!store.asr.aiAsrActive || store.asr.asrRunId !== myRunId) return;
+      if (!active()) return;
       if (v.paused || v.ended) {
         asrLoopTimer = setTimeout(recordNextChunk, 600);
         return;
@@ -104,10 +121,11 @@ export function createWhisperCapturer({
       const chunks = [];
       let rec;
       try {
-        rec = mimeType ? new MediaRecorder(asrAudioStream, { mimeType }) : new MediaRecorder(asrAudioStream);
+        rec = firstRecorder || createRecorder();
+        firstRecorder = null;
       } catch (e) {
-        setStatus(`Whisper MediaRecorder: ${e.message}`, true);
         stop();
+        setStatus(`Whisper MediaRecorder: ${e.message}`, true);
         return;
       }
 
@@ -116,20 +134,21 @@ export function createWhisperCapturer({
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
       rec.onstop = async () => {
-        if (!store.asr.aiAsrActive || store.asr.asrRunId !== myRunId) return;
+        if (!active()) return;
         const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
         if (blob.size > 1500) {
           try {
             const audioBase64 = await blobToBase64(blob);
+            if (!active()) return;
             const res = await sendBgMessage({
               type: MSG.WHISPER_TRANSCRIBE,
               audioBase64,
               mimeType: blob.type
             });
-            if (!store.asr.aiAsrActive || store.asr.asrRunId !== myRunId || store.track.currentVideoId !== myVideoId) return;
+            if (!active()) return;
             if (!res?.success) {
-              setStatus(`Whisper: ${res?.error || "Error"}`, true);
               stop();
+              setStatus(`Whisper: ${res?.error || "Error"}`, true);
               return;
             }
             if (res.segments?.length > 0) {
@@ -143,7 +162,7 @@ export function createWhisperCapturer({
               let trRes = null;
               const wantPhonetic = store.isPhoneticEnabled();
               try {
-                trRes = await sendBgMessage({
+                if (store.canTranslate()) trRes = await sendBgMessage({
                   type: MSG.TRANSLATE_BATCH,
                   texts: newItems.map((x) => x.text),
                   sourceLang: store.track.currentLang,
@@ -152,7 +171,7 @@ export function createWhisperCapturer({
                   ipaAccent: store.config.appearance.ipaAccent || "auto"
                 });
               } catch {}
-              if (!store.asr.aiAsrActive || store.asr.asrRunId !== myRunId) return;
+              if (!active()) return;
               if (trRes?.success && Array.isArray(trRes.translations)) {
                 newItems.forEach((item, idx) => {
                   item.trans = trRes.translations[idx] || "";
@@ -162,24 +181,30 @@ export function createWhisperCapturer({
               }
               store.track.subtitles.push(...newItems);
               store.track.subtitles.sort((a, b) => a.startMs - b.startMs);
-              onRenderOverlay(newItems[newItems.length - 1]);
+              onCheckSubtitleTick();
               onNotifyPopup({
                 type: MSG.LT_POPUP_SYNC,
                 subtitles: store.track.subtitles,
-                activeIndex: store.track.subtitles.length - 1
+                activeIndex: store.playback.activeIndex
               });
             }
           } catch (err) {
-            if (!store.asr.aiAsrActive || store.asr.asrRunId !== myRunId) return;
-            setStatus(`Whisper: ${err?.message || "Error"}`, true);
+            if (!active()) return;
             stop();
+            setStatus(`Whisper: ${err?.message || "Error"}`, true);
             return;
           }
         }
-        if (store.asr.aiAsrActive && store.asr.asrRunId === myRunId) recordNextChunk();
+        if (active()) recordNextChunk();
       };
 
-      rec.start();
+      try {
+        rec.start();
+      } catch (err) {
+        stop();
+        setStatus(`Whisper MediaRecorder: ${err.message}`, true);
+        return;
+      }
       asrLoopTimer = setTimeout(() => {
         if (rec.state === "recording") rec.stop();
       }, 4800);

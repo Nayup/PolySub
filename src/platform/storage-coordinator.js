@@ -13,12 +13,14 @@ import {
   STORAGE_KEYS,
   STORAGE_OPS
 } from "../core/messages.js";
-import { sanitizeImportedBackup } from "../core/backup.js";
+import { planBackupImport, sanitizeImportedBackup, sanitizeSavedWordEntry } from "../core/backup.js";
 import {
   isAllowedExtensionSender,
   isExtensionPageSender,
   isSupportedContentSender
 } from "./sender-auth.js";
+
+export { sanitizeSavedWordEntry };
 
 export function pickValidatedSettingsPatch(patch, isExtPage) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -90,21 +92,6 @@ export function pickValidatedAppearancePatch(patch, isExtPage) {
   return out;
 }
 
-export function sanitizeSavedWordEntry(entry) {
-  if (!entry || typeof entry !== "object" || typeof entry.word !== "string" || !entry.word.trim()) {
-    throw new Error("Invalid saved word entry");
-  }
-  return {
-    word: String(entry.word).trim().slice(0, 200),
-    meaning: String(entry.meaning || "").trim().slice(0, 500),
-    phonetic: String(entry.phonetic || "").trim().slice(0, 200),
-    sentence: String(entry.sentence || "").trim().slice(0, 1000),
-    lang: typeof entry.lang === "string" ? entry.lang.trim().slice(0, 20) : "",
-    videoUrl: typeof entry.videoUrl === "string" && /^https?:\/\//i.test(entry.videoUrl) ? entry.videoUrl.slice(0, 500) : "",
-    timeSec: typeof entry.timeSec === "number" && Number.isFinite(entry.timeSec) ? Math.max(0, Math.floor(entry.timeSec)) : null,
-    savedAt: typeof entry.savedAt === "number" && Number.isFinite(entry.savedAt) ? entry.savedAt : Date.now()
-  };
-}
 
 export function createStorageCoordinator(api = getApi()) {
   const storageKeyQueues = new Map();
@@ -243,10 +230,17 @@ export function createStorageCoordinator(api = getApi()) {
 
     if (key === STORAGE_KEYS.BACKUP_IMPORT) {
       if (!isExtPage || op !== STORAGE_OPS.IMPORT_BACKUP) throw new Error("Unauthorized backup import");
-      const sanitized = sanitizeImportedBackup(payload);
+      const clean = sanitizeImportedBackup(payload?.backup);
       return enqueueAllStorageKeys(async () => {
-        await api.storage.local.set(sanitized);
-        return sanitized;
+        const keys = Object.keys(clean);
+        const current = await api.storage.local.get(keys);
+        if (!payload.expected || keys.some((key) => JSON.stringify(current[key]) !== JSON.stringify(payload.expected[key]))) {
+          throw new Error("BACKUP_CHANGED");
+        }
+        const { next, recovery } = planBackupImport(clean, current);
+        // One storage write, so quota failure cannot leave a partial restore.
+        await api.storage.local.set({ ...next, [STORAGE_KEYS.BACKUP_RECOVERY]: recovery });
+        return true;
       });
     }
 

@@ -55,7 +55,7 @@ export function createPlaybackSync({
 
   function syncLoop() {
     const v = store.playback.videoEl;
-    if (!v || v.paused || v.ended) {
+    if (!store.canProcess() || !v || v.paused || v.ended) {
       syncRafId = null;
       return;
     }
@@ -64,6 +64,7 @@ export function createPlaybackSync({
   }
 
   function startSyncTimer() {
+    if (!store.canProcess() || !store.track.subtitles.length) return;
     const useGlow = (store.config.appearance.glowMode || "none") !== "none";
     checkSubtitleTick();
     if (useGlow) {
@@ -88,7 +89,7 @@ export function createPlaybackSync({
   function checkSubtitleTick() {
     const v = store.playback.videoEl;
     const subs = store.track.subtitles;
-    if (!v || !store.config.enabled || subs.length === 0) return;
+    if (!v || !store.canProcess() || subs.length === 0) return;
 
     const currentMs = v.currentTime * 1000;
 
@@ -151,16 +152,14 @@ export function createPlaybackSync({
           nextSub &&
           currentMs >= prevSub.endMs &&
           nextSub.startMs > currentMs &&
-          nextSub.startMs - currentMs <= 550
+          nextSub.startMs - prevSub.endMs <= 550
         ) {
           onUpdateWordGlow(currentMs);
           return;
         }
       }
       store.playback.activeIndex = idx;
-      if (!store.asr.aiAsrActive || idx !== -1) {
-        onRenderOverlay(idx !== -1 ? subs[idx] : null);
-      }
+      onRenderOverlay(idx !== -1 ? subs[idx] : null);
       onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: idx });
       if (idx !== -1) onMaybeTranslateNextWindow(idx, 1);
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
@@ -169,13 +168,14 @@ export function createPlaybackSync({
   }
 
   function onVideoSeeked() {
+    if (!store.canProcess()) return;
     const v = store.playback.videoEl;
     if (v && !v.seeking) {
       store.playback.pendingSeek = null;
     }
     checkSubtitleTick();
     if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
-    if (!v || store.track.subtitles.length === 0 || store.asr.aiAsrActive) return;
+    if (!store.canTranslate() || !v || store.track.subtitles.length === 0 || store.asr.aiAsrActive) return;
     if (Date.now() - store.translation.lastErrorAt < 3000) return;
     const ms = v.currentTime * 1000;
     const idx = findNearestSubtitleIndex(store.track.subtitles, ms, store.playback.activeIndex);
@@ -189,36 +189,52 @@ export function createPlaybackSync({
     }
   }
 
+  const boundVideos = new WeakSet();
   function bindVideoEvents() {
     const v = getVideoElement();
-    if (!v) return;
-    if (store.playback.videoEl !== v) store.playback.videoEl = v;
-    if (v.dataset && v.dataset.ltBound === "1") return;
-    if (v.dataset) v.dataset.ltBound = "1";
+    if (v === store.playback.videoEl && (!v || boundVideos.has(v))) return;
+    stopSyncTimer();
+    store.playback.videoEl = v;
+    if (!v) {
+      store.playback.activeIndex = -1;
+      onRenderOverlay(null);
+      onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: -1 });
+      return;
+    }
+    if (!boundVideos.has(v)) {
+      boundVideos.add(v);
+      attachVideoEvents(v);
+    }
+    if (!v.paused && !document.hidden) startSyncTimer();
+    else checkSubtitleTick();
+  }
 
-    v.addEventListener("play", startSyncTimer);
-    v.addEventListener("playing", () => {
+  function attachVideoEvents(v) {
+    const listen = (type, handler) => v.addEventListener(type, () => {
+      if (store.playback.videoEl === v && store.canProcess()) handler();
+    });
+
+    listen("play", startSyncTimer);
+    listen("playing", () => {
       if (store.playback.pendingSeek && !v.seeking) store.playback.pendingSeek = null;
       startSyncTimer();
     });
-    v.addEventListener("pause", stopSyncTimer);
-    v.addEventListener("ended", stopSyncTimer);
-    v.addEventListener("waiting", () => {
+    listen("pause", stopSyncTimer);
+    listen("ended", stopSyncTimer);
+    listen("waiting", () => {
       if (boundaryTimer) {
         clearTimeout(boundaryTimer);
         boundaryTimer = null;
       }
     });
-    v.addEventListener("ratechange", () => {
+    listen("ratechange", () => {
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
     });
-    v.addEventListener("seeked", onVideoSeeked);
-    v.addEventListener("timeupdate", () => {
+    listen("seeked", onVideoSeeked);
+    listen("timeupdate", () => {
       if (syncRafId !== null && !document.hidden) return;
       checkSubtitleTick();
     });
-
-    if (!v.paused && !document.hidden) startSyncTimer();
   }
 
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
@@ -251,7 +267,7 @@ export function createPlaybackSync({
     onRenderOverlay(targetSub);
     onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: targetIdx });
 
-    if (!store.asr.aiAsrActive && Date.now() - store.translation.lastErrorAt >= 3000) {
+    if (store.canTranslate() && !store.asr.aiAsrActive && Date.now() - store.translation.lastErrorAt >= 3000) {
       if (!targetSub.trans && !targetSub.transSkipped) {
         if (!(store.translation.isTranslating && store.translation.inflightIndices.has(targetIdx))) {
           onTranslateFromIndex(targetIdx, {

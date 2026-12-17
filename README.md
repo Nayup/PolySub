@@ -10,6 +10,14 @@ Chromium Manifest V3 browser extension for bilingual subtitles, instant contextu
 - **Subtitle Effects & Customization:** 15+ smooth GPU-flicker-free word effects (*Lyric Glow, Karaoke Sweep, Pop/Float, Pill Highlight, Underline Glow, Spotlight Blur, Aurora Gradient, Ocean Wave, Liquid Ribbon, Soundwave Equalizer, Jelly Bounce, Starlight Drift, Neon Pulse Wave, Bass Impact*), 3 container styles (*Solid, Glassmorphism, Cinema Stroke*), 5 line transitions (*Off, Slide-Up, Fade Silk, Cascade Wave, Letter Expand*), draggable overlay, and pop-out floating control window.
 - **Keyboard Shortcuts (UniKey-safe):** Instant seek between subtitle lines, loop current line, auto-pause shadowing mode, and customizable keybinds with a UniKey-friendly preset.
 
+## Playback and recovery
+
+- Turning PolySub off stops automatic translation and Whisper recording across tabs. Switching it back on resumes subtitles. Restart Whisper manually to record again.
+- With only the original subtitle layer enabled, you can still request a full translation from the download panel.
+- A selected track, imported subtitle file or synced lyrics stay selected until you change the source or video. If the overlay has no replacement line, native captions remain available.
+- **Backup & Restore** previews changes before applying them. A supplied vocabulary list or lyrics offset map replaces the corresponding collection. Missing settings, including omitted API keys, keep their current values. Exported backups omit API keys by default.
+- PolySub keeps one local recovery copy of the data replaced by the last successful import. Use **Restore data from before the last import** to review and undo it. Recovery also replaces the previous recovery copy.
+
 ## Architecture
 
 PolySub uses a **Modular Feature-based Architecture** with 3 Registries (Site Adapters, Translation/Lyrics Providers, Visual Effects), a Thin Chrome MV3 Platform Layer (including a Single-Writer Storage Coordinator in the Service Worker), and `esbuild` bundling 5 isolated MV3 execution contexts into `dist/`:
@@ -48,6 +56,8 @@ npm run check       # Static architecture & security boundary checks
 npm run bench       # Hot-path performance benchmark + dist/ size report
 npm test            # Full pipeline: build + boundary check + unit/integration/security tests
 ```
+
+For an optional Chromium regression run, install Python Playwright and its Chromium build, then run `python tests/e2e/priority_fixes.py` after `npm test`. The script loads `dist/` in a temporary profile with simulated players and network responses.
 
 ## Git Workflow
 

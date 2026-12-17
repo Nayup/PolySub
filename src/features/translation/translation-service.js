@@ -12,7 +12,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
     if (phoneticRegistry && typeof phoneticRegistry.fetchPhoneticsBatch === "function") {
       return await phoneticRegistry.fetchPhoneticsBatch(list, sl, tl, opts);
     }
-    return await fetchPhoneticsBatch(list, sl, tl);
+    return await fetchPhoneticsBatch(list, sl, tl, opts.signal);
   }
   function normalizeProviderSourceLang(sl) {
     const raw = String(sl || "auto").trim();
@@ -21,6 +21,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
   }
 
   async function runProviderBatch(providerId, texts, sl, tl, settings) {
+    settings.signal?.throwIfAborted();
     const provider = providerRegistry.get(providerId);
     return await provider.translateBatch(texts, normalizeProviderSourceLang(sl), tl, settings);
   }
@@ -103,6 +104,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
       try {
         uniqueTranslated = await runProviderBatch(provider, uniqueTexts, sl, tl, settings);
       } catch (err) {
+        settings.signal?.throwIfAborted();
         primaryErr = err;
         const fallbacks = getFallbackChain(provider, settings.fallbackProvider);
         for (const fb of fallbacks) {
@@ -117,11 +119,13 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
         if (!uniqueTranslated) throw primaryErr;
       }
 
+      settings.signal?.throwIfAborted();
       let uniquePhonetics = new Array(uniqueTexts.length).fill("");
       if (needPhonetic) {
-        uniquePhonetics = await runPhoneticsBatch(uniqueTexts, sl, tl, { ipaAccent });
+        uniquePhonetics = await runPhoneticsBatch(uniqueTexts, sl, tl, { ipaAccent, signal: settings.signal });
       }
 
+      settings.signal?.throwIfAborted();
       const now = Date.now();
       const toPersist = [];
       missingIndices.forEach((origIdx, k) => {
@@ -152,7 +156,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
         }
       }
       if (skippedTexts.length > 0) {
-        const phs = await runPhoneticsBatch(skippedTexts, sl, tl, { ipaAccent });
+        const phs = await runPhoneticsBatch(skippedTexts, sl, tl, { ipaAccent, signal: settings.signal });
         skippedIdx.forEach((origI, k) => {
           phonetics[origI] = phs[k] || "";
         });
@@ -245,7 +249,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
     let examples = [];
 
     try {
-      const data = await translateGoogleSingle(text, translateSl, tl, true);
+      const data = await translateGoogleSingle(text, translateSl, tl, true, false, settings.signal);
       if (Array.isArray(data?.[0])) {
         mainTranslation = data[0].map((item) => (Array.isArray(item) && item[0] ? item[0] : "")).join("").trim();
         const phonItem = data[0].find((item) => Array.isArray(item) && typeof item[3] === "string" && item[3].trim());
@@ -268,7 +272,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
       const lowerText = String(text || "").toLowerCase();
       if (examples.length === 0 && lowerText && lowerText !== text && !/^[A-Z0-9]{2,}$/.test(text)) {
         try {
-          const lowerData = await translateGoogleSingle(lowerText, normalizeProviderSourceLang(detectedLang || sl), tl, true);
+          const lowerData = await translateGoogleSingle(lowerText, normalizeProviderSourceLang(detectedLang || sl), tl, true, false, settings.signal);
           examples = extractGoogleExamples(lowerData);
           if (dictEntries.length === 0 && Array.isArray(lowerData?.[1])) {
             lowerData[1].forEach((entry) => {
@@ -285,7 +289,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
       }
     } catch {
       try {
-        const simple = await translateGoogleSingle(text, translateSl, tl, false);
+        const simple = await translateGoogleSingle(text, translateSl, tl, false, false, settings.signal);
         if (Array.isArray(simple?.[0])) {
           mainTranslation = simple[0].map((item) => (Array.isArray(item) && item[0] ? item[0] : "")).join("").trim();
         }
@@ -326,7 +330,7 @@ Hãy trả về DUY NHẤT một JSON object hợp lệ (không markdown) theo �
     // when Google dt=ex/dt=md and AI returned no examples.
     if (examples.length === 0) {
       try {
-        examples = await fetchMultilingualExamples(text, detectedLang || sl || "auto");
+        examples = await fetchMultilingualExamples(text, detectedLang || sl || "auto", settings.signal);
       } catch {}
     }
 
@@ -352,6 +356,7 @@ Hãy trả về DUY NHẤT một JSON object hợp lệ (không markdown) theo �
             : detectedLang || sl || "auto";
         const phs = await runPhoneticsBatch([text], phoneticLang, tl, {
           allowOnlineOov: false,
+          signal: settings.signal,
           ipaAccent
         });
         if (phs?.[0]) phonetic = phs[0].replace(/^\/|\/$/g, "").trim();

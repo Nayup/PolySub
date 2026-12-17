@@ -3,15 +3,15 @@ import { needsPhoneticRomanization } from "../../core/language.js";
 import { splitMarkedTranslation } from "../../core/translator-utils.js";
 import { fetchWithTimeout, safeFetchJson, withRetry } from "../http.js";
 
-export async function translateGoogleSingle(text, sl = "auto", tl = "vi", withDict = false, withRomaji = false) {
+export async function translateGoogleSingle(text, sl = "auto", tl = "vi", withDict = false, withRomaji = false, signal) {
   let dt = "&dt=t";
   if (withDict) dt += "&dt=bd&dt=rm&dt=ex&dt=md";
   else if (withRomaji) dt += "&dt=rm";
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl || "auto")}&tl=${encodeURIComponent(tl || "vi")}${dt}&q=${encodeURIComponent(text)}`;
-  return await withRetry(() => safeFetchJson(url, {}, 12000, "Google"));
+  return await withRetry(() => safeFetchJson(url, { signal }, 12000, "Google"));
 }
 
-export async function translateGooglePost(texts, sl, tl) {
+export async function translateGooglePost(texts, sl, tl, signal) {
   const params = new URLSearchParams();
   texts.forEach((t) => params.append("q", t.replace(/\n+/g, " ").trim()));
   const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl || "auto")}&tl=${encodeURIComponent(tl || "vi")}`;
@@ -19,7 +19,7 @@ export async function translateGooglePost(texts, sl, tl) {
     safeFetchJson(
       url,
       {
-        method: "POST",
+        method: "POST", signal,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: params.toString()
       },
@@ -33,33 +33,33 @@ export async function translateGooglePost(texts, sl, tl) {
   throw new Error("Google POST mismatch");
 }
 
-export async function translateGoogleBatch(texts, sl, tl) {
+export async function translateGoogleBatch(texts, sl, tl, signal) {
   if (texts.length === 1) {
-    const d = await translateGoogleSingle(texts[0], sl, tl, false);
+    const d = await translateGoogleSingle(texts[0], sl, tl, false, false, signal);
     return [d[0]?.map((item) => item?.[0] || "").join("").trim() || ""];
   }
 
   try {
-    return await translateGooglePost(texts, sl, tl);
+    return await translateGooglePost(texts, sl, tl, signal);
   } catch (err) {
     if (err.status === 429) throw err;
   }
 
   const joined = texts.map((t, idx) => (idx === 0 ? t : `\n[[${idx}]]\n${t}`).replace(/\r/g, "")).join("");
-  const data = await translateGoogleSingle(joined, sl, tl, false);
+  const data = await translateGoogleSingle(joined, sl, tl, false, false, signal);
   const translatedFull = data[0]?.map((item) => item?.[0] || "").join("") || "";
   const marked = splitMarkedTranslation(translatedFull, texts.length, texts);
   if (marked) return marked;
 
   const fbJoined = texts.map((t) => t.replace(/\n+/g, " ")).join("\n");
-  const fbData = await translateGoogleSingle(fbJoined, sl, tl, false);
+  const fbData = await translateGoogleSingle(fbJoined, sl, tl, false, false, signal);
   const fbFull = fbData[0]?.map((item) => item?.[0] || "").join("") || "";
   const lines = fbFull.split("\n").map((s) => s.trim());
   if (lines.length === texts.length && lines.every((p, i) => p || !texts[i].trim())) return lines;
 
   const singleResults = [];
   for (const t of texts) {
-    const d = await translateGoogleSingle(t, sl, tl, false);
+    const d = await translateGoogleSingle(t, sl, tl, false, false, signal);
     singleResults.push(d[0]?.map((item) => item?.[0] || "").join("").trim() || "");
     await sleep(120);
   }
@@ -92,11 +92,11 @@ function splitMarkedRomanization(raw, expectedLen) {
   return null;
 }
 
-async function fetchPhoneticChunk(chunkTexts, sl, tl) {
+async function fetchPhoneticChunk(chunkTexts, sl, tl, signal) {
   if (chunkTexts.length === 0) return [];
   if (chunkTexts.length === 1) {
     try {
-      const d = await translateGoogleSingle(chunkTexts[0], sl || "auto", tl || "en", false, true);
+      const d = await translateGoogleSingle(chunkTexts[0], sl || "auto", tl || "en", false, true, signal);
       return [extractRomanizationText(d)];
     } catch {
       return [""];
@@ -105,7 +105,7 @@ async function fetchPhoneticChunk(chunkTexts, sl, tl) {
 
   try {
     const joined = chunkTexts.map((t, idx) => (idx === 0 ? t : `\n[[${idx}]]\n${t}`)).join("");
-    const data = await translateGoogleSingle(joined, sl || "auto", tl || "en", false, true);
+    const data = await translateGoogleSingle(joined, sl || "auto", tl || "en", false, true, signal);
     const rawRm = extractRomanizationText(data);
     const split = splitMarkedRomanization(rawRm, chunkTexts.length);
     if (split) return split;
@@ -115,8 +115,8 @@ async function fetchPhoneticChunk(chunkTexts, sl, tl) {
   if (chunkTexts.length > 2) {
     const mid = Math.ceil(chunkTexts.length / 2);
     const [left, right] = await Promise.all([
-      fetchPhoneticChunk(chunkTexts.slice(0, mid), sl, tl),
-      fetchPhoneticChunk(chunkTexts.slice(mid), sl, tl)
+      fetchPhoneticChunk(chunkTexts.slice(0, mid), sl, tl, signal),
+      fetchPhoneticChunk(chunkTexts.slice(mid), sl, tl, signal)
     ]);
     return [...left, ...right];
   }
@@ -124,7 +124,7 @@ async function fetchPhoneticChunk(chunkTexts, sl, tl) {
   return await Promise.all(
     chunkTexts.map(async (text) => {
       try {
-        const d = await translateGoogleSingle(text, sl || "auto", tl || "en", false, true);
+        const d = await translateGoogleSingle(text, sl || "auto", tl || "en", false, true, signal);
         return extractRomanizationText(d);
       } catch {
         return "";
@@ -133,7 +133,7 @@ async function fetchPhoneticChunk(chunkTexts, sl, tl) {
   );
 }
 
-export async function fetchPhoneticsBatch(texts, sl, tl) {
+export async function fetchPhoneticsBatch(texts, sl, tl, signal) {
   const out = new Array(texts.length).fill("");
   const targetIdx = [];
   const targetTexts = [];
@@ -146,7 +146,7 @@ export async function fetchPhoneticsBatch(texts, sl, tl) {
   });
   if (targetTexts.length === 0) return out;
 
-  const phs = await fetchPhoneticChunk(targetTexts, sl, tl);
+  const phs = await fetchPhoneticChunk(targetTexts, sl, tl, signal);
   targetIdx.forEach((origI, k) => {
     out[origI] = phs[k] || "";
   });
@@ -187,10 +187,10 @@ export function normalizeGoogleTtsLang(lang) {
   return "en";
 }
 
-async function requestGoogleTts(cleanText, tl) {
+async function requestGoogleTts(cleanText, tl, signal) {
   const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(cleanText)}`;
   return await withRetry(async () => {
-    const res = await fetchWithTimeout(url, { credentials: "omit" }, 8000);
+    const res = await fetchWithTimeout(url, { credentials: "omit", signal }, 8000);
     if (!res.ok) {
       const err = new Error(`Google TTS HTTP ${res.status}`);
       err.status = res.status;
@@ -214,16 +214,16 @@ async function requestGoogleTts(cleanText, tl) {
   }, { maxRetries: 1, baseDelayMs: 400 });
 }
 
-export async function fetchGoogleTtsAudio(text, lang = "en-US") {
+export async function fetchGoogleTtsAudio(text, lang = "en-US", signal) {
   const cleanText = String(text || "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (!cleanText) throw new Error("Empty TTS text");
   const tl = normalizeGoogleTtsLang(lang);
   try {
-    return await requestGoogleTts(cleanText, tl);
+    return await requestGoogleTts(cleanText, tl, signal);
   } catch (err) {
     // If a regional subtag (e.g. xx-YY) is rejected with 400, retry with base language code
     if (err?.status === 400 && tl.includes("-") && !tl.toLowerCase().startsWith("zh-")) {
-      return await requestGoogleTts(cleanText, tl.split("-")[0]);
+      return await requestGoogleTts(cleanText, tl.split("-")[0], signal);
     }
     throw err;
   }
@@ -232,5 +232,5 @@ export async function fetchGoogleTtsAudio(text, lang = "en-US") {
 export const googleProvider = {
   id: "google",
   isAI: false,
-  translateBatch: (texts, sl, tl) => translateGoogleBatch(texts, sl, tl)
+  translateBatch: (texts, sl, tl, settings) => translateGoogleBatch(texts, sl, tl, settings?.signal)
 };

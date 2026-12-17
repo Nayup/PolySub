@@ -139,8 +139,8 @@ import { createSrtTab } from "../features/options/srt-tab.js";
   }
 
   createBackupTab({
-    getStorageKeys: (keys) => getStorageKeys(keys, api),
-    importBackup: (raw) => importBackup(raw, api),
+    getStorageKeys: (keys) => api.storage.local.get(keys),
+    importBackup: (backup, expected) => importBackup(backup, expected, api),
     onAfterImport: loadAll,
     showToast,
     t

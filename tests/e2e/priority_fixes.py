@@ -1,0 +1,300 @@
+"""Run after npm run build with Python Playwright and its Chromium installed.
+Uses a fresh temporary profile. All players, audio and provider responses are fixtures.
+"""
+import base64
+import io
+import json
+import wave
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+DIST = Path(__file__).resolve().parents[2] / "dist"
+VID = "dQw4w9WgXcQ"
+WATCH = f"https://www.youtube.com/watch?v={VID}"
+EMBED = f"https://www.youtube.com/embed/{VID}"
+
+
+def player_html():
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 1, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes([128]) * 8000 * 60)
+    audio = base64.b64encode(buf.getvalue()).decode()
+    return f"""<html><body>
+        <div id="movie_player" class="bpx-player-video-area" style="position:relative;height:420px">
+          <video muted preload="auto" class="html5-main-video" src="data:audio/wav;base64,{audio}"></video>
+          <div class="ytp-caption-window-container">Native captions</div>
+          <div class="ytp-right-controls"></div>
+        </div></body></html>"""
+
+
+def captions(page, prefix, lang="en"):
+    events = [dict(tStartMs=i * 3000, dDurationMs=2600, segs=[dict(utf8=f"{prefix} {i}.")]) for i in range(8)]
+    page.evaluate("msg => postMessage(msg, location.origin)", dict(
+        type="LT_TIMEDTEXT_DATA", videoId=VID, lang=lang, data=dict(events=events)))
+
+
+def run(ctx):
+    ctx.set_default_timeout(5000)
+    errors = []
+    ctx.on("weberror", lambda err: errors.append(str(err.error)))
+    ctx.on("console", lambda msg: print("Console:", msg.text[:300]) if msg.type == "error" else None)
+    html = player_html()
+
+    def route(r):
+        url = r.request.url
+        if url == "https://www.youtube.com/":
+            r.fulfill(content_type="text/html", body=f'<iframe src="{EMBED}"></iframe><iframe src="{EMBED}"></iframe>')
+        elif url in (WATCH, EMBED) or url.startswith("https://www.bilibili.com/video/"):
+            r.fulfill(content_type="text/html", body=html)
+        else:
+            r.abort()
+
+    ctx.route("https://**/*", route)
+    worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+    extension = worker.url.rsplit("/", 1)[0]
+    worker.evaluate("""() => {
+      self.batches = [];
+      self.pending = {};
+      const nativeFetch = self.fetch;
+      self.fetch = async (url, opts) => {
+        if (url.startsWith("chrome-extension:")) return nativeFetch(url, opts);
+        if (url.startsWith("https://clients5.google.com/")) {
+          const lines = new URLSearchParams(opts.body).getAll("q");
+          batches.push(lines);
+          return Response.json(lines.map(x => "Mock " + x));
+        }
+        if (url.startsWith("https://aisubtitle.hdslb.com/")) {
+          const lang = url.split("/").pop().split(".")[0];
+          return new Promise(resolve => {
+            pending[lang] = () => resolve(Response.json({body:[{from:0,to:4,content:lang}]}));
+          });
+        }
+        throw new Error("Unexpected network request");
+      };
+    }""")
+    options = ctx.new_page()
+    options.goto(extension + "/options.html")
+    options.evaluate("""() => chrome.storage.local.set({
+        ltSavedWords:[{word:"preserve", savedAt:100}], ltLyricsOffsets:{vid:500},
+        ltSettings:{enabled:false, uiLang:"en", geminiKey:"dummy", mergeShortSubs:false},
+        ltAppearance:{glowV2Migrated:true, showOrig:true, showTrans:true}
+    })""")
+    options.locator('[data-tab="backup"]').click()
+    dialogs = []
+
+    def confirm(dialog):
+        dialogs.append(dialog.message)
+        if len(dialogs) == 1:
+            dialog.dismiss()
+        else:
+            dialog.accept()
+
+    def upload(data):
+        options.locator("#file-import").set_input_files(dict(
+            name="backup.json", mimeType="application/json", buffer=data.encode()))
+        options.wait_for_timeout(150)
+
+    def stored():
+        return options.evaluate("() => chrome.storage.local.get(null)")
+
+    options.on("dialog", confirm)
+    for bad in ('{', '{"ltSavedWords":[{}]}', '{"ltSavedWords":[],"ltAppearance":false}'):
+        upload(bad)
+        assert stored()["ltSavedWords"][0]["word"] == "preserve" and not dialogs
+    with options.expect_download() as download:
+        options.locator("#btn-export-json").click()
+    backup = json.loads(download.value.path().read_text(encoding="utf-8"))
+    assert backup["ltLyricsOffsets"] == {"vid": 500} and "geminiKey" not in backup["ltSettings"]
+    upload('{"ltSavedWords":[]}')
+    assert len(dialogs) == 1 and stored()["ltSavedWords"]
+    upload('{"ltSavedWords":[],"ltSettings":{"targetLang":"fr"},"ltLyricsOffsets":{"vid":-500}}')
+    assert not stored()["ltSavedWords"] and stored()["ltSettings"]["geminiKey"] == "dummy", options.locator("#toast").text_content()
+    options.locator("#btn-undo-import").click()
+    options.wait_for_timeout(200)
+    assert stored()["ltSavedWords"][0]["word"] == "preserve"
+    assert stored()["ltLyricsOffsets"] == {"vid": 500} and not stored()["ltSettings"]["enabled"]
+    print("A01 invalid, cancel, replace, undo and export passed")
+
+    page = ctx.new_page()
+    page.goto(WATCH)
+    page.wait_for_function("document.querySelector('video').readyState >= 1")
+    tab_id = options.evaluate("async url => (await chrome.tabs.query({url}))[0].id", WATCH)
+
+    def send(kind="GET_STATE", **kw):
+        return options.evaluate("([id,msg]) => chrome.tabs.sendMessage(id,msg,{frameId:0})",
+                                [tab_id, dict(type=kind, **kw)])
+
+    def popup_for(tab, floating=True):
+        popup = ctx.new_page()
+        popup.goto(extension + f"/popup.html?floating={int(floating)}&tabId={tab}")
+        popup.wait_for_timeout(300)
+        return popup
+
+    def layers(**flags):
+        options.evaluate("a => chrome.storage.local.set({ltAppearance:{...a,glowV2Migrated:true}})", flags)
+        page.wait_for_timeout(100)
+
+    def native_visible():
+        return page.locator(".ytp-caption-window-container").is_visible()
+
+    def overlay_text():
+        return page.locator("#lt-overlay").text_content()
+
+    captions(page, "Disabled")
+    assert not send()["enabled"]
+    assert not send("TRANSLATE_FULL_VIDEO")["success"]
+    assert not send("TOGGLE_AI_ASR")["success"]
+    popup = popup_for(tab_id)
+    assert worker.evaluate("batches.length") == 0 and native_visible()
+    popup.locator("#btn-enable").click()
+    page.wait_for_function("document.body.classList.contains('lt-hide-yt-subs')")
+    page.wait_for_timeout(400)
+    assert worker.evaluate("batches.map(xs => xs.length)") == [5, 3]
+    assert send()["activeIndex"] == 0 and "Disabled 0." in overlay_text()
+    popup.locator("#btn-enable").click()
+    page.wait_for_timeout(150)
+    captions(page, "While off")
+    page.wait_for_timeout(250)
+    assert not send()["enabled"] and native_visible() and worker.evaluate("batches.length") == 2
+    popup.locator("#btn-enable").click()
+    page.wait_for_timeout(350)
+    assert worker.evaluate("batches.map(xs => xs.length)") == [5, 3, 5, 3], (
+        worker.evaluate("batches"), send()["enabled"], send()["statusMsg"], send()["subtitles"][0])
+    print("A02 startup OFF and toggles passed")
+
+    popup.locator("#btn-next").click()
+    page.wait_for_timeout(150)
+    assert send()["activeIndex"] == 1
+    popup.locator("#btn-replay").click()
+    page.wait_for_timeout(150)
+    assert page.locator("video").evaluate("v => v.paused")
+    popup.locator("#btn-prev").click()
+    page.wait_for_timeout(150)
+    assert send()["activeIndex"] == 0
+    page.locator("video").evaluate("v => {v.pause(); v.currentTime=0}")
+    print("A03 popup Next, Pause, Prev passed")
+
+    layers(showOrig=True, showTrans=False)
+    assert not send("LOAD_CUSTOM_SUBS", rawText="invalid")["success"]
+    assert not send("LOAD_CUSTOM_SUBS", rawText="bad --> 00:00:01,000\nInvalid")["success"]
+    assert "While off 0." in overlay_text()
+    assert send("LOAD_CUSTOM_SUBS", rawText="1\n00:00:14,000 --> 00:00:17,000\nImported")["success"]
+    options.evaluate("""async () => chrome.storage.local.set({
+        ltSettings:{...(await chrome.storage.local.get("ltSettings")).ltSettings,mergeShortSubs:true}
+    })""")
+    captions(page, "Late")
+    page.wait_for_timeout(200)
+    assert send()["subtitles"][0]["text"] == "Imported" and send()["activeIndex"] == -1
+    assert not overlay_text() and native_visible()
+    assert send("LOAD_CUSTOM_SUBS", rawText="1\n00:00:00,000 --> 00:00:03,000\nActive")["success"]
+    assert "Active" in overlay_text() and not native_visible()
+    page.evaluate("""() => {
+        history.pushState({}, '', '/watch?v=XXXXXXXXXXX');
+        dispatchEvent(new Event("yt-navigate-finish"));
+    }""")
+    assert not overlay_text() and native_visible() and not send()["subtitles"]
+    print("A04 + A05 paused SRT, merge, late response and navigation passed")
+
+    page.evaluate("""() => {
+        history.pushState({}, '', '/watch?v=dQw4w9WgXcQ');
+        dispatchEvent(new Event("yt-navigate-finish"));
+    }""")
+    options.evaluate("""async () => chrome.storage.local.set({
+        ltSettings:{...(await chrome.storage.local.get("ltSettings")).ltSettings,targetLang:'en'}
+    })""")
+    layers(showOrig=False, showTrans=True)
+    captions(page, "Same")
+    page.wait_for_timeout(350)
+    assert send()["activeIndex"] == 0 and native_visible() and not overlay_text()
+    page.locator(".ytp-caption-window-container").evaluate("node => node.textContent = ''")
+    captions(page, "No native CC")
+    page.locator("#lt-overlay .lt-overlay-orig").wait_for()
+    assert "No native CC 0." in overlay_text()
+    page.locator(".ytp-caption-window-container").evaluate("node => node.textContent = 'Native captions'")
+    captions(page, "Same")
+    layers(showOrig=False, showTrans=False, showPhonetic=True)
+    page.wait_for_timeout(600)
+    assert native_visible() or overlay_text()
+    layers(showOrig=True, showTrans=False)
+    page.bring_to_front()
+    page.evaluate("() => document.querySelector('#movie_player').requestFullscreen()")
+    page.wait_for_function("!!document.fullscreenElement")
+    assert "Same 0." in overlay_text() and not native_visible()
+    page.evaluate("() => document.exitFullscreen()")
+    print("A05 same-language fallback, IPA and fullscreen passed")
+
+    popup.close()
+    host = ctx.new_page()
+    host.goto("https://www.youtube.com/")
+    frames = host.frames[1:]
+    assert len(frames) == 2
+    for frame in frames:
+        frame.wait_for_function("document.querySelector('video').readyState >= 1")
+        captions(frame, "Embed")
+    embed_id = options.evaluate("async () => (await chrome.tabs.query({url:'https://www.youtube.com/'}))[0].id")
+    floating = popup_for(embed_id)
+    floating.locator("#btn-next").click()
+    host.wait_for_timeout(200)
+    times = [f.locator("video").evaluate("v => v.currentTime") for f in frames]
+    assert min(times) == 0 and 3 <= max(times) < 6, times
+    winner = times.index(max(times))
+    other = frames[1 - winner].locator("video")
+    host.locator("iframe").nth(winner).evaluate("frame => frame.remove()")
+    floating.locator("#btn-next").click()
+    floating.locator("#status-banner").wait_for(state="visible")
+    assert other.evaluate("v => v.currentTime") == 0
+    floating.locator("#btn-next").click()
+    frames[1 - winner].wait_for_function("document.querySelector('video').currentTime >= 3")
+    assert other.evaluate("v => v.currentTime") < 6
+    print("A03 two embedded players and reconnect without replay passed")
+    floating.close()
+    host.close()
+
+    bili = ctx.new_page()
+    bili.goto("https://www.bilibili.com/video/BV1xx411c7mD")
+    bili.evaluate("""() => {
+        const wrap = document.createElement("div");
+        wrap.className = "bpx-player-subtitle-wrap";
+        const text = document.createElement("span");
+        text.className = "bpx-player-subtitle-panel-text";
+        text.textContent = "DOM line";
+        wrap.appendChild(text);
+        document.querySelector("#movie_player").appendChild(wrap);
+    }""")
+    bili.wait_for_function("document.body.classList.contains('lt-hide-yt-subs')")
+    assert "DOM line" in bili.locator("#lt-overlay").text_content()
+    bili.locator(".bpx-player-subtitle-panel-text").evaluate("node => node.textContent = ''")
+    bili.wait_for_function("!document.body.classList.contains('lt-hide-yt-subs')")
+    assert not bili.locator("#lt-overlay").text_content()
+    bili.evaluate("""() => postMessage({
+        type:"DT_BILI_TRACKS",
+        tracks:["zh","en"].map(languageCode => ({
+            languageCode, name:languageCode,
+            url:"https://aisubtitle.hdslb.com/bfs/subtitle/" + languageCode + ".json"
+        }))
+    }, location.origin)""")
+    tab_id = options.evaluate("async () => (await chrome.tabs.query({url:'*://*.bilibili.com/video/*'}))[0].id")
+    regular = popup_for(tab_id, floating=False)
+    regular.locator("#track-select").select_option("1")
+    bili.wait_for_timeout(200)
+    worker.evaluate("() => { pending.en(); pending.zh(); }")
+    bili.wait_for_timeout(200)
+    assert send()["subtitles"][0]["text"] == "en" and send()["currentTrackIndex"] == 1
+    assert bili.locator("#lt-overlay .lt-overlay-orig").text_content() == "en"
+    print("A03 + A04 + A05 regular popup, Bilibili DOM and reversed JSON responses passed")
+    assert not errors, errors
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        context = pw.chromium.launch_persistent_context("", headless=True, channel="chromium", args=[
+            f"--disable-extensions-except={DIST}", f"--load-extension={DIST}",
+            "--autoplay-policy=no-user-gesture-required", "--host-resolver-rules=MAP * ~NOTFOUND"
+        ])
+        try:
+            print(context.browser.version)
+            run(context)
+        finally:
+            context.close()

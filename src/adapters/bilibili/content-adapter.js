@@ -7,7 +7,7 @@ import { isBiliWatchLocation, postToPage } from "../base.js";
 export function createBilibiliContentAdapter() {
   let biliObservedWrap = null;
   let biliDomObserver = null;
-  let lastBiliUrl = typeof location !== "undefined" ? location.href : "";
+  const getVideoId = () => isWatchPage() ? location.pathname + location.search : null;
   let lastBiliDomText = "";
   const biliFetchedUrls = new Set();
   const biliDomCache = new Map();
@@ -63,20 +63,17 @@ export function createBilibiliContentAdapter() {
     return { videoId, title, channel, duration };
   }
 
-  function loadBiliJsonData(jsonData, trackLang, ctx) {
-    const { store, ensureOverlayUI, notifyPopup, checkSubtitleTick, translateAll } = ctx;
-    const parsed = parseBiliSubtitleJson(jsonData, biliDomCache);
-    if (parsed.length === 0) return;
-
-    store.cancelActiveTranslation();
-    ensureOverlayUI();
-    store.track.currentVideoId = location.pathname + location.search;
+  function loadBiliJsonData(jsonData, trackLang, ctx, request) {
+    const { store, commitTrack } = ctx;
+    if (!store.canProcess() || !store.isCurrent(request)) return false;
+    const parsed = parseBiliSubtitleJson(jsonData);
+    if (parsed.length === 0) return false;
 
     if (store.track.tracks.length === 0) {
       store.track.tracks = [{ languageCode: trackLang || "zh-CN", name: "Bilibili Subtitle", isAuto: false }];
       store.track.currentTrackIndex = 0;
     }
-    const activeTrack = store.track.tracks[store.track.currentTrackIndex];
+    const activeTrack = store.track.tracks[request.index];
     let resolvedLang = trackLang || activeTrack?.languageCode || "auto";
     // Detect actual subtitle script so English videos on Bilibili never get stuck under default "zh-CN"
     const sampleLines = parsed.slice(0, 12).map((s) => s.text);
@@ -86,18 +83,7 @@ export function createBilibiliContentAdapter() {
       resolvedLang = "auto";
     }
 
-    store.setSubtitles(parsed, { lang: resolvedLang, isLrclib: false, offsetMs: 0 });
-
-    notifyPopup({
-      type: MSG.LT_POPUP_FULL_REFRESH,
-      tracks: store.track.tracks,
-      currentTrackIndex: store.track.currentTrackIndex,
-      subtitles: store.track.subtitles,
-      activeIndex: -1
-    });
-
-    checkSubtitleTick();
-    translateAll(resolvedLang);
+    return commitTrack(request, parsed, { lang: resolvedLang });
   }
 
   function readBiliSubFromDom() {
@@ -116,7 +102,8 @@ export function createBilibiliContentAdapter() {
   function handleBiliDomTextChange() {
     if (!runtimeCtx) return;
     const { store, ensureOverlayUI, renderOverlay, updateOverlayTranslationOnly, sendBgMessage } = runtimeCtx;
-    if (store.track.subtitles.length > 0 || !store.config.enabled) return;
+    if (!store.canProcess() || getVideoId() !== store.track.currentVideoId ||
+        store.track.subtitles.length || store.asr.aiAsrActive) return;
     const text = readBiliSubFromDom();
     if (text === lastBiliDomText) return;
     lastBiliDomText = text;
@@ -137,6 +124,8 @@ export function createBilibiliContentAdapter() {
     }
     renderOverlay({ startMs: 0, endMs: 4000, text, trans: "", phonetic: "" });
 
+    if (!store.canTranslate()) return;
+    const runId = store.translation.translateRunId;
     const lineSourceLang =
       !needsPhoneticRomanization(text, "auto") && /[A-Za-z]/.test(text) && (store.track.currentLang || "").toLowerCase().startsWith("zh")
         ? "auto"
@@ -151,6 +140,8 @@ export function createBilibiliContentAdapter() {
       ipaAccent
     })
       .then((res) => {
+        if (!store.canTranslate() || store.translation.translateRunId !== runId ||
+            store.track.subtitles.length || getVideoId() !== store.track.currentVideoId) return;
         const tr = res?.translations?.[0] || "";
         const ph = res?.phonetics?.[0] || "";
         if (res?.success && (tr || ph)) {
@@ -168,97 +159,86 @@ export function createBilibiliContentAdapter() {
       .catch(() => {});
   }
 
-  function resetBiliForNavigation(ctx) {
-    const { store, stopAiAsr, renderOverlay } = ctx;
-    lastBiliUrl = location.href;
-    store.cancelActiveTranslation();
-    stopAiAsr();
-    store.resetTrackState({ lang: "zh-CN" });
+  function resetForNavigation() {
+    biliDomObserver?.disconnect();
+    biliObservedWrap = null;
     lastBiliDomText = "";
     biliFetchedUrls.clear();
     biliDomCache.clear();
-    renderOverlay(null);
-    postToPage({ type: WINDOW_MSG.DT_BILI_RESCAN, clearCache: true });
+    if (isWatchPage()) postToPage({ type: WINDOW_MSG.DT_BILI_RESCAN, clearCache: true });
   }
 
-  function selectTrack(track, ctx) {
-    const { sendBgMessage, setStatus, t } = ctx;
-    if (!track?.url) return;
-    sendBgMessage({ type: MSG.FETCH_BILI_SUB_URL, url: track.url })
-      .then((res) => {
-        if (res?.success && res.data) {
-          loadBiliJsonData(res.data, track.languageCode || "zh-CN", ctx);
-        } else {
-          setStatus(res?.error || t("status_no_sub_found"), true);
-        }
-      })
-      .catch((err) => setStatus(err?.message || t("status_conn_err"), true));
+  async function selectTrack(track, ctx, manual = true) {
+    const { store, sendBgMessage, setStatus, t, notifyTrack } = ctx;
+    if (!store.canProcess() || !track?.url || !isAllowedBiliSubUrl(track.url)) {
+      if (manual) setStatus(t("status_no_sub_found"), true);
+      return;
+    }
+    if (!manual && (store.hasManualSelection() || store.track.subtitles.length || biliFetchedUrls.has(track.url))) return;
+    biliFetchedUrls.add(track.url);
+    const index = Math.max(0, store.track.tracks.indexOf(track));
+    const request = store.beginSelection("bilibili", index, manual);
+    try {
+      const res = await sendBgMessage({ type: MSG.FETCH_BILI_SUB_URL, url: track.url });
+      if (!store.canProcess() || !store.isCurrent(request)) return;
+      if (res?.success && loadBiliJsonData(res.data, track.languageCode, ctx, request)) return;
+      throw new Error(res?.error || t("status_no_sub_found"));
+    } catch (err) {
+      if (!store.canProcess() || !store.isCurrent(request)) return;
+      store.track.pending = null;
+      biliFetchedUrls.delete(track.url);
+      if (manual) {
+        setStatus(err.message || t("status_conn_err"), true);
+        notifyTrack();
+      }
+    }
   }
 
   function handlePageMessage(data, ctx) {
-    const { store, sendBgMessage, notifyPopup } = ctx;
-
+    const { store, notifyTrack } = ctx;
+    if (!isWatchPage() || !store.canProcess() || (data.videoId && data.videoId !== getVideoId())) return false;
     if (data.type === WINDOW_MSG.DT_BILI_TRACKS) {
-      if (!isWatchPage()) return true;
+      if (store.hasManualSelection() && store.track.tracks.length) return true;
       const tracks = Array.isArray(data.tracks)
         ? data.tracks.slice(0, 100).filter((tr) => tr && typeof tr === "object" && (!tr.url || isAllowedBiliSubUrl(tr.url)))
         : [];
-      if (tracks.length === 0) return true;
+      if (!tracks.length) return true;
       store.track.tracks = tracks;
-      const prefIdx = tracks.findIndex((tr) => !tr.isAuto);
-      store.track.currentTrackIndex = prefIdx !== -1 ? prefIdx : 0;
-      notifyPopup({
-        type: MSG.LT_POPUP_FULL_REFRESH,
-        tracks: store.track.tracks,
-        currentTrackIndex: store.track.currentTrackIndex,
-        subtitles: store.track.subtitles,
-        activeIndex: store.playback.activeIndex
-      });
+      if (!store.hasManualSelection()) {
+        const prefIdx = Math.max(0, tracks.findIndex((tr) => !tr.isAuto));
+        store.track.currentTrackIndex = prefIdx;
+        selectTrack(tracks[prefIdx], ctx, false);
+      }
+      notifyTrack();
+      return true;
+    }
 
-      const chosen = tracks[store.track.currentTrackIndex];
-      if (chosen?.url && store.track.subtitles.length === 0 && !biliFetchedUrls.has(chosen.url)) {
-        biliFetchedUrls.add(chosen.url);
-        sendBgMessage({ type: MSG.FETCH_BILI_SUB_URL, url: chosen.url })
-          .then((res) => {
-            if (res?.success && res.data && store.track.subtitles.length === 0) {
-              loadBiliJsonData(res.data, chosen.languageCode || "zh-CN", ctx);
-            }
-          })
-          .catch(() => {});
+    if (store.hasManualSelection()) return true;
+    if (data.type === WINDOW_MSG.DT_BILI_JSON) {
+      if (!Array.isArray(data.data?.body) || !data.data.body.length || data.data.body.length > 20000) return true;
+      const matchedIdx = store.track.tracks.findIndex((tr) => tr.url && tr.url === data.url);
+      const idx = matchedIdx < 0 ? Math.max(0, store.track.currentTrackIndex) : matchedIdx;
+      const request = store.beginSelection("bilibili", idx, false);
+      if (loadBiliJsonData(data.data, store.track.tracks[idx]?.languageCode, ctx, request)) {
+        if (typeof data.url === "string") biliFetchedUrls.add(data.url);
+      } else {
+        store.track.pending = null;
       }
       return true;
     }
 
-    if (data.type === WINDOW_MSG.DT_BILI_JSON) {
-      if (!isWatchPage()) return true;
-      if (!data.data || !Array.isArray(data.data.body) || data.data.body.length > 20000) return true;
-      if (data.url && typeof data.url === "string") biliFetchedUrls.add(data.url);
-      const matchedIdx = store.track.tracks.findIndex((tr) => tr.url && tr.url === data.url);
-      if (matchedIdx !== -1) store.track.currentTrackIndex = matchedIdx;
-      const lang = matchedIdx !== -1 ? store.track.tracks[matchedIdx].languageCode : null;
-      loadBiliJsonData(data.data, lang, ctx);
-      return true;
-    }
-
     if (data.type === WINDOW_MSG.DT_BILI_RESOURCE_URL) {
-      if (!isWatchPage()) return true;
-      const u = data.url;
-      if (!isAllowedBiliSubUrl(u) || biliFetchedUrls.has(u) || store.track.subtitles.length > 0) return true;
-      biliFetchedUrls.add(u);
-      sendBgMessage({ type: MSG.FETCH_BILI_SUB_URL, url: u })
-        .then((res) => {
-          if (res?.success && res.data && store.track.subtitles.length === 0) {
-            loadBiliJsonData(res.data, null, ctx);
-          }
-        })
-        .catch(() => {});
+      const track = store.track.tracks.find((tr) => tr.url === data.url);
+      if (track || !store.track.tracks.length) selectTrack(track || { url: data.url }, ctx, false);
       return true;
     }
-
     return false;
   }
 
   function onEnabledWithoutSubtitles() {
+    if (!runtimeCtx) return;
+    const { track } = runtimeCtx.store;
+    if (!track.pending) selectTrack(track.tracks[track.currentTrackIndex], runtimeCtx, false);
     lastBiliDomText = "";
     handleBiliDomTextChange();
   }
@@ -284,21 +264,14 @@ export function createBilibiliContentAdapter() {
 
   function startLifecycle(ctx) {
     runtimeCtx = ctx;
-    const { store, ensureOverlayUI, renderOverlay, hideOverlay } = ctx;
+    const { store, ensureOverlayUI, renderOverlay, syncVideo } = ctx;
 
     const tickBiliObserver = () => {
       if (document.hidden) return;
-      if (location.href !== lastBiliUrl) {
-        if (isWatchPage()) resetBiliForNavigation(ctx);
-        else {
-          lastBiliUrl = location.href;
-          hideOverlay();
-        }
-      }
+      syncVideo();
       if (!isWatchPage()) return;
-
       ensureOverlayUI();
-      if (store.track.subtitles.length > 0) return;
+      if (!store.canProcess() || store.track.subtitles.length > 0) return;
 
       const wrap =
         document.querySelector(".bpx-player-subtitle-wrap") ||
@@ -347,7 +320,13 @@ export function createBilibiliContentAdapter() {
     isEmbedFrame: (loc) => (loc.hostname || "").startsWith("player."),
     isWatchPage,
     getPlayerContainer,
+    hasNativeCaptions: () => !!readBiliSubFromDom(),
     getVideoElement,
+    getVideoId,
+    resetForNavigation,
+    setEnabled: (enabled) => {
+      if (!enabled) biliFetchedUrls.clear();
+    },
     getToggleMountPoint,
     getVideoMusicMeta,
     selectTrack,

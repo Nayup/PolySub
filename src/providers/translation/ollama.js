@@ -7,7 +7,7 @@ export async function callOllama(prompt, settings) {
     const data = await safeFetchJson(
       `${baseUrl}/api/chat`,
       {
-        method: "POST",
+        method: "POST", signal: settings.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           model,

@@ -15,7 +15,7 @@ export async function runAIText(prompt, settings, expectJson = false) {
       "https://api.groq.com/openai/v1/chat/completions",
       key,
       settings.groqModel?.trim() || "llama-3.3-70b-versatile",
-      "Groq"
+      "Groq", settings.signal
     );
   }
   if (p === "ollama") return await callOllama(prompt, settings);
@@ -27,7 +27,7 @@ export async function runAIText(prompt, settings, expectJson = false) {
       url,
       settings.customKey?.trim(),
       settings.customModel?.trim() || "gpt-4o-mini",
-      "Custom AI"
+      "Custom AI", settings.signal
     );
   }
   throw new Error("Trình dịch AI không hợp lệ");

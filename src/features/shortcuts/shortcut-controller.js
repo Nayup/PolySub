@@ -41,6 +41,7 @@ export function createShortcutController({
   }
 
   function executeShortcutAction(action) {
+    if (!store.canProcess() || !isWatchPage()) return;
     if (action === "prev") {
       onJump(-1);
     } else if (action === "next") {
