@@ -79,11 +79,12 @@
         <a href="https://www.youtube.com" target="_blank" rel="noopener noreferrer" class="pill-btn" data-i18n="btn_open_yt">▶ Mở YouTube</a>
       </div>
 
+      <p class="data-note"><span data-i18n="data_hint"></span> <a href="PRIVACY.txt" target="_blank" rel="noopener" data-i18n="privacy_link"></a></p>
       <div class="section-label" data-i18n="nav_grp_general">CHUNG</div>
       <div class="settings-list">
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_ui_lang">Ngôn ngữ giao diện</div>
+            <label class="setting-name" for="opt-ui-lang" data-i18n="set_ui_lang">Ngôn ngữ giao diện</label>
             <div class="setting-desc" data-i18n="set_ui_lang_desc">Ngôn ngữ hiển thị của Dashboard và Popup PolySub</div>
           </div>
           <select id="opt-ui-lang" class="ctrl-select">
@@ -95,7 +96,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_target_lang">Ngôn ngữ dịch đích</div>
+            <label class="setting-name" for="opt-target-lang" data-i18n="set_target_lang">Ngôn ngữ dịch đích</label>
             <div class="setting-desc" data-i18n="set_target_lang_desc">Ngôn ngữ hiển thị ở dòng phụ đề dịch và popup tra từ</div>
           </div>
           <select id="opt-target-lang" class="ctrl-select">
@@ -111,7 +112,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_theme">Chủ đề giao diện</div>
+            <label class="setting-name" for="opt-theme" data-i18n="set_theme">Chủ đề giao diện</label>
             <div class="setting-desc" data-i18n="set_theme_desc">Chọn phong cách Starlight Night (Ánh Sao) hoặc Tối Hiện Đại</div>
           </div>
           <select id="opt-theme" class="ctrl-select">
@@ -122,7 +123,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_hide_yt">Tự động ẩn phụ đề gốc (YouTube / Bilibili)</div>
+            <label class="setting-name" for="opt-hide-yt" data-i18n="set_hide_yt">Tự động ẩn phụ đề gốc (YouTube / Bilibili)</label>
             <div class="setting-desc" data-i18n="set_hide_yt_desc">Ẩn khung phụ đề mặc định của trang để tránh đè lên phụ đề song ngữ</div>
           </div>
           <select id="opt-hide-yt" class="ctrl-select">
@@ -133,7 +134,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_merge">Tự động gộp các mảnh câu quá ngắn (1–2 từ)</div>
+            <label class="setting-name" for="opt-merge-short" data-i18n="set_merge">Tự động gộp các mảnh câu quá ngắn (1–2 từ)</label>
             <div class="setting-desc" data-i18n="set_merge_desc">Giúp phụ đề tự động liền mạch hơn trước khi gửi đi dịch</div>
           </div>
           <select id="opt-merge-short" class="ctrl-select">
@@ -144,7 +145,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_sliding_window">Chỉ dịch theo đoạn đang xem (Tiết kiệm quota)</div>
+            <label class="setting-name" for="opt-sliding-window" data-i18n="set_sliding_window">Chỉ dịch theo đoạn đang xem (Tiết kiệm quota)</label>
             <div class="setting-desc" data-i18n="set_sliding_window_desc">Dịch trước ~30 câu quanh vị trí phát thay vì dịch cả video dài ngay lập tức</div>
           </div>
           <select id="opt-sliding-window" class="ctrl-select">
@@ -155,7 +156,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_fallback">Trình dịch dự phòng khi gặp lỗi / Rate Limit</div>
+            <label class="setting-name" for="opt-fallback-provider" data-i18n="set_fallback">Trình dịch dự phòng khi gặp lỗi / Rate Limit</label>
             <div class="setting-desc" data-i18n="set_fallback_desc">Tự động chuyển sang trình dịch dự phòng nếu dịch vụ chính bị 429 hoặc mất kết nối</div>
           </div>
           <select id="opt-fallback-provider" class="ctrl-select">
@@ -168,7 +169,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_sponsorblock">Tự bù lệch đoạn intro MV (SponsorBlock)</div>
+            <label class="setting-name" for="opt-sponsorblock" data-i18n="set_sponsorblock">Tự bù lệch đoạn intro MV (SponsorBlock)</label>
             <div class="setting-desc" data-i18n="set_sponsorblock_desc">Thử nghiệm: tự cộng offset intro khi tải lời bài hát trên YouTube</div>
           </div>
           <select id="opt-sponsorblock" class="ctrl-select">
@@ -179,7 +180,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_shortcuts">Bật phím tắt điều khiển trên video</div>
+            <label class="setting-name" for="opt-enable-shortcuts" data-i18n="set_shortcuts">Bật phím tắt điều khiển trên video</label>
             <div class="setting-desc" data-i18n="set_shortcuts_desc">Tắt hoặc đổi phím nếu bị trùng phím tắt gốc (vd: phím D bật Danmaku trên Bilibili)</div>
           </div>
           <select id="opt-enable-shortcuts" class="ctrl-select">
@@ -205,7 +206,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_autopause">Mặc định tự động dừng sau mỗi câu</div>
+            <label class="setting-name" for="opt-auto-pause" data-i18n="set_autopause">Mặc định tự động dừng sau mỗi câu</label>
             <div class="setting-desc" data-i18n="set_autopause_desc">Hỗ trợ luyện nghe chép chính tả / shadowing khi mở video mới</div>
           </div>
           <select id="opt-auto-pause" class="ctrl-select">
@@ -216,7 +217,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="set_loop_delay">Thời gian nghỉ khi lặp câu</div>
+            <label class="setting-name" for="opt-loop-delay" data-i18n="set_loop_delay">Thời gian nghỉ khi lặp câu</label>
             <div class="setting-desc" data-i18n="set_loop_delay_desc">Đợi một chút sau khi câu kết thúc rồi phát lại</div>
           </div>
           <select id="opt-loop-delay" class="ctrl-select">
@@ -259,7 +260,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="ap_ipa_accent_lbl">Giọng phiên âm IPA (Tiếng Anh)</div>
+            <label class="setting-name" for="ap-ipa-accent" data-i18n="ap_ipa_accent_lbl">Giọng phiên âm IPA (Tiếng Anh)</label>
             <div class="setting-desc" data-i18n="ap_ipa_accent_desc">Tự nhận diện theo phụ đề video hoặc chọn cố định giọng Anh-Mỹ / Anh-Anh</div>
           </div>
           <select id="ap-ipa-accent" class="ctrl-select">
@@ -268,10 +269,11 @@
             <option value="en-GB" data-i18n="ap_accent_gb">Anh - Anh (British RP)</option>
           </select>
         </div>
+        <p class="ipa-key" data-i18n="ipa_key"></p>
 
         <div class="setting-row">
           <div>
-            <div class="setting-name"><span data-i18n="ap_orig_size_lbl">Cỡ chữ ngoại ngữ</span> (<span id="ap-orig-size-val">22px</span>)</div>
+            <label class="setting-name" for="ap-orig-size"><span data-i18n="ap_orig_size_lbl">Cỡ chữ ngoại ngữ</span> (<span id="ap-orig-size-val">22px</span>)</label>
             <div class="setting-desc" data-i18n="ap_orig_size_desc">Kích thước dòng phụ đề gốc phía trên</div>
           </div>
           <input type="range" id="ap-orig-size" min="14" max="72" step="1" class="ctrl-range" />
@@ -279,7 +281,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name"><span data-i18n="ap_phonetic_size_lbl">Cỡ chữ phiên âm</span> (<span id="ap-phonetic-size-val">15px</span>)</div>
+            <label class="setting-name" for="ap-phonetic-size"><span data-i18n="ap_phonetic_size_lbl">Cỡ chữ phiên âm</span> (<span id="ap-phonetic-size-val">15px</span>)</label>
             <div class="setting-desc" data-i18n="ap_phonetic_size_desc">Kích thước dòng phiên âm (Pinyin / Romaji / Romanization) ở giữa</div>
           </div>
           <input type="range" id="ap-phonetic-size" min="10" max="60" step="1" class="ctrl-range" />
@@ -287,7 +289,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name"><span data-i18n="ap_trans_size_lbl">Cỡ chữ bản dịch</span> (<span id="ap-trans-size-val">16px</span>)</div>
+            <label class="setting-name" for="ap-trans-size"><span data-i18n="ap_trans_size_lbl">Cỡ chữ bản dịch</span> (<span id="ap-trans-size-val">16px</span>)</label>
             <div class="setting-desc" data-i18n="ap_trans_size_desc">Kích thước dòng phụ đề dịch phía dưới</div>
           </div>
           <input type="range" id="ap-trans-size" min="12" max="64" step="1" class="ctrl-range" />
@@ -307,7 +309,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name"><span data-i18n="ap_opacity_lbl">Độ mờ nền khung phụ đề</span> (<span id="ap-opacity-val">82%</span>)</div>
+            <label class="setting-name" for="ap-opacity"><span data-i18n="ap_opacity_lbl">Độ mờ nền khung phụ đề</span> (<span id="ap-opacity-val">82%</span>)</label>
             <div class="setting-desc" data-i18n="ap_opacity_desc">Kéo về 0% để làm nền trong suốt hoàn toàn</div>
           </div>
           <input type="range" id="ap-opacity" min="0" max="95" step="5" class="ctrl-range" />
@@ -315,7 +317,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name"><span data-i18n="ap_bottom_lbl">Khoảng cách từ đáy video</span> (<span id="ap-bottom-val">58px</span>)</div>
+            <label class="setting-name" for="ap-bottom"><span data-i18n="ap_bottom_lbl">Khoảng cách từ đáy video</span> (<span id="ap-bottom-val">58px</span>)</label>
             <div class="setting-desc" data-i18n="ap_bottom_desc">Điều chỉnh cao thấp để không che thanh điều khiển player</div>
           </div>
           <input type="range" id="ap-bottom" min="10" max="200" step="4" class="ctrl-range" />
@@ -323,7 +325,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name"><span data-i18n="ap_max_width_lbl">Độ rộng khung phụ đề</span> (<span id="ap-width-val">92%</span>)</div>
+            <label class="setting-name" for="ap-max-width"><span data-i18n="ap_max_width_lbl">Độ rộng khung phụ đề</span> (<span id="ap-width-val">92%</span>)</label>
             <div class="setting-desc" data-i18n="ap_max_width_desc">Tăng lên 95–98% để chứa được nhiều chữ trên 1 dòng hơn</div>
           </div>
           <input type="range" id="ap-max-width" min="40" max="98" step="2" class="ctrl-range" />
@@ -331,7 +333,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="ap_glow_lbl">Lyric Glow Effect</div>
+            <label class="setting-name" for="ap-glow-mode" data-i18n="ap_glow_lbl">Lyric Glow Effect</label>
             <div class="setting-desc" data-i18n="ap_glow_desc">Highlight &amp; glow words dynamically</div>
           </div>
           <select id="ap-glow-mode" class="ctrl-select">
@@ -356,7 +358,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="ap_box_style_lbl">Kiểu khung phụ đề</div>
+            <label class="setting-name" for="ap-box-style" data-i18n="ap_box_style_lbl">Kiểu khung phụ đề</label>
             <div class="setting-desc" data-i18n="ap_box_style_desc">Chọn nền tối mặc định, kính mờ Glassmorphism hoặc chữ viền điện ảnh không khung</div>
           </div>
           <select id="ap-box-style" class="ctrl-select">
@@ -368,7 +370,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="ap_line_anim_lbl">Hiệu ứng chuyển câu</div>
+            <label class="setting-name" for="ap-line-anim" data-i18n="ap_line_anim_lbl">Hiệu ứng chuyển câu</label>
             <div class="setting-desc" data-i18n="ap_line_anim_desc">Làm mượt lúc đổi sang dòng phụ đề mới</div>
           </div>
           <select id="ap-line-anim" class="ctrl-select">
@@ -382,7 +384,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name"><span data-i18n="ap_glow_speed_lbl">Glow speed</span> (<span id="ap-glow-speed-val">1.0x</span>)</div>
+            <label class="setting-name" for="ap-glow-speed"><span data-i18n="ap_glow_speed_lbl">Glow speed</span> (<span id="ap-glow-speed-val">1.0x</span>)</label>
             <div class="setting-desc" data-i18n="ap_glow_speed_desc">Adjust animation speed</div>
           </div>
           <input type="range" id="ap-glow-speed" min="0.5" max="3.0" step="0.1" class="ctrl-range" />
@@ -390,7 +392,7 @@
 
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="ap_glow_color_lbl">Màu hiệu ứng phát sáng (Glow)</div>
+            <label class="setting-name" for="ap-glow-color" data-i18n="ap_glow_color_lbl">Màu hiệu ứng phát sáng (Glow)</label>
             <div class="setting-desc" data-i18n="ap_glow_color_desc">Chọn màu chữ và hào quang khi hiệu ứng Lyric Glow đang chạy</div>
           </div>
           <div class="glow-color-ctrl">
@@ -399,7 +401,7 @@
             <button type="button" class="glow-swatch" data-color="#ff7eb6" style="background:#ff7eb6;" title="Neon Pink"></button>
             <button type="button" class="glow-swatch" data-color="#60a5fa" style="background:#60a5fa;" title="Ice Blue"></button>
             <button type="button" class="glow-swatch" data-color="#c084fc" style="background:#c084fc;" title="Nebula Purple"></button>
-            <input type="color" id="ap-glow-color" value="#7ef7d6" style="width:36px;height:28px;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer;" />
+            <input type="color" id="ap-glow-color" data-i18n-aria="ap_glow_color" value="#7ef7d6" style="width:36px;height:28px;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer;" />
           </div>
         </div>
       </div>
@@ -417,61 +419,60 @@
       <div class="settings-list" style="margin-bottom: 18px;">
         <div class="setting-row">
           <div>
-            <div class="setting-name" data-i18n="pv_active_lbl">Trình dịch đang sử dụng</div>
+            <label class="setting-name" for="pv-provider" data-i18n="pv_active_lbl">Trình dịch đang sử dụng</label>
             <div class="setting-desc" data-i18n="pv_active_desc">AI (Gemini, Groq, Ollama) sẽ đọc cả ngữ cảnh đoạn văn để dịch sát nghĩa nhất</div>
           </div>
-          <select id="pv-provider" class="ctrl-select">
-            <option value="google">Google Translate</option>
-            <option value="microsoft">Bing / Microsoft</option>
-            <option value="mymemory">MyMemory</option>
-            <option value="gemini">AI Google Gemini</option>
-            <option value="groq">AI Groq Llama 3.3</option>
-            <option value="ollama">AI Ollama Local</option>
-            <option value="custom">AI Custom (OpenAI / OpenRouter)</option>
-          </select>
+          <select id="pv-provider" class="ctrl-select"></select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <label class="setting-name" for="allow-cloud" data-i18n="cloud_choice"></label>
+            <div class="setting-desc" id="cloud-hint" data-i18n="cloud_hint"></div>
+          </div>
+          <input type="checkbox" id="allow-cloud" aria-describedby="cloud-hint" />
         </div>
       </div>
 
       <div class="provider-cards">
         <div class="provider-card">
           <div class="pc-title">🌐 MyMemory</div>
-          <div class="pc-field"><label data-i18n="pv_mymemory_email">Email</label><input type="text" id="pv-mymemory-email" placeholder="example@gmail.com" /></div>
+          <div class="pc-field"><label for="pv-mymemory-email" data-i18n="pv_mymemory_email">Email</label><input type="text" id="pv-mymemory-email" placeholder="example@gmail.com" /></div>
         </div>
         <div class="provider-card">
           <div class="pc-title">✦ Google Gemini (aistudio.google.com)</div>
           <div class="pc-grid">
-            <div class="pc-field"><label data-i18n="pv_api_key">API Key</label><input type="password" id="pv-gemini-key" placeholder="AIzaSy..." /></div>
-            <div class="pc-field"><label data-i18n="pv_model">Model</label><input type="text" id="pv-gemini-model" placeholder="gemini-2.5-flash" /></div>
+            <div class="pc-field"><label for="pv-gemini-key" data-i18n="pv_api_key">API Key</label><input type="password" id="pv-gemini-key" placeholder="AIzaSy..." /></div>
+            <div class="pc-field"><label for="pv-gemini-model" data-i18n="pv_model">Model</label><input type="text" id="pv-gemini-model" placeholder="gemini-2.5-flash" /></div>
           </div>
         </div>
         <div class="provider-card">
           <div class="pc-title">⚡ Groq Cloud (console.groq.com)</div>
           <div class="pc-grid">
-            <div class="pc-field"><label data-i18n="pv_api_key">API Key</label><input type="password" id="pv-groq-key" placeholder="gsk_..." /></div>
-            <div class="pc-field"><label data-i18n="pv_model">Model</label><input type="text" id="pv-groq-model" placeholder="llama-3.3-70b-versatile" /></div>
+            <div class="pc-field"><label for="pv-groq-key" data-i18n="pv_api_key">API Key</label><input type="password" id="pv-groq-key" placeholder="gsk_..." /></div>
+            <div class="pc-field"><label for="pv-groq-model" data-i18n="pv_model">Model</label><input type="text" id="pv-groq-model" placeholder="llama-3.3-70b-versatile" /></div>
           </div>
         </div>
         <div class="provider-card">
           <div class="pc-title">💻 Ollama Local</div>
           <div class="pc-grid">
-            <div class="pc-field"><label data-i18n="pv_ollama_url">Base URL (OLLAMA_ORIGINS=*)</label><input type="text" id="pv-ollama-url" placeholder="http://localhost:11434" /></div>
-            <div class="pc-field"><label data-i18n="pv_model">Model</label><input type="text" id="pv-ollama-model" placeholder="qwen2.5:7b" /></div>
+            <div class="pc-field"><label for="pv-ollama-url" data-i18n="pv_ollama_url">Ollama URL</label><input type="text" id="pv-ollama-url" placeholder="http://localhost:11434" /></div>
+            <div class="pc-field"><label for="pv-ollama-model" data-i18n="pv_model">Model</label><input type="text" id="pv-ollama-model" placeholder="qwen2.5:7b" /></div>
           </div>
         </div>
         <div class="provider-card">
           <div class="pc-title">🔌 Custom API (OpenAI-Compatible)</div>
           <div class="pc-grid-3">
-            <div class="pc-field"><label data-i18n="pv_custom_endpoint">Endpoint URL</label><input type="text" id="pv-custom-url" placeholder="https://openrouter.ai/api/v1/chat/completions" /></div>
-            <div class="pc-field"><label data-i18n="pv_api_key">API Key</label><input type="password" id="pv-custom-key" placeholder="sk-..." /></div>
-            <div class="pc-field"><label data-i18n="pv_model">Model</label><input type="text" id="pv-custom-model" placeholder="google/gemini-2.0-flash-exp:free" /></div>
+            <div class="pc-field"><label for="pv-custom-url" data-i18n="pv_custom_endpoint">Endpoint URL</label><input type="text" id="pv-custom-url" placeholder="https://openrouter.ai/api/v1/chat/completions" /></div>
+            <div class="pc-field"><label for="pv-custom-key" data-i18n="pv_api_key">API Key</label><input type="password" id="pv-custom-key" placeholder="sk-..." /></div>
+            <div class="pc-field"><label for="pv-custom-model" data-i18n="pv_model">Model</label><input type="text" id="pv-custom-model" placeholder="google/gemini-2.0-flash-exp:free" /></div>
           </div>
         </div>
         <div class="provider-card">
           <div class="pc-title">🎙 AI Whisper (Speech-to-Text)</div>
           <div class="pc-grid-3">
-            <div class="pc-field"><label data-i18n="pv_whisper_mode">Mode</label><select id="pv-whisper-mode" class="ctrl-select" style="min-width:100%;"><option value="groq">Groq Whisper (Free with Groq Key)</option><option value="local">Local Whisper</option></select></div>
-            <div class="pc-field"><label data-i18n="pv_whisper_lang">Video Speech Language</label><select id="pv-whisper-lang" class="ctrl-select" style="min-width:100%;"><option value="auto">Auto</option><option value="en">English (en)</option><option value="ja">Japanese (ja)</option><option value="ko">Korean (ko)</option><option value="zh">Chinese (zh)</option><option value="vi">Vietnamese (vi)</option></select></div>
-            <div class="pc-field"><label data-i18n="pv_whisper_local_url">Local URL</label><input type="text" id="pv-whisper-url" placeholder="http://localhost:8000/v1/audio/transcriptions" /></div>
+            <div class="pc-field"><label for="pv-whisper-mode" data-i18n="pv_whisper_mode">Mode</label><select id="pv-whisper-mode" class="ctrl-select" style="min-width:100%;"><option value="groq">Groq Whisper (Free with Groq Key)</option><option value="local">Local Whisper</option></select></div>
+            <div class="pc-field"><label for="pv-whisper-lang" data-i18n="pv_whisper_lang">Video Speech Language</label><select id="pv-whisper-lang" class="ctrl-select" style="min-width:100%;"><option value="auto">Auto</option><option value="en">English (en)</option><option value="ja">Japanese (ja)</option><option value="ko">Korean (ko)</option><option value="zh">Chinese (zh)</option><option value="vi">Vietnamese (vi)</option></select></div>
+            <div class="pc-field"><label for="pv-whisper-url" data-i18n="pv_whisper_local_url">Local URL</label><input type="text" id="pv-whisper-url" placeholder="http://localhost:8000/v1/audio/transcriptions" /></div>
           </div>
         </div>
       </div>
@@ -490,7 +491,7 @@
       <p class="page-subtitle" data-i18n="pr_page_sub">Tùy chỉnh cách AI dịch phụ đề</p>
       <div class="provider-card">
         <div class="pc-title" data-i18n="pr_box_title">Lời nhắc hệ thống (Dùng {{targetLang}} để chèn tên ngôn ngữ đích)</div>
-        <textarea id="pr-custom-prompt" rows="6" class="prompt-textarea"></textarea>
+        <textarea id="pr-custom-prompt" data-i18n-aria="pr_box_title" rows="6" class="prompt-textarea"></textarea>
         <div class="action-bar" style="margin-top: 12px; margin-bottom: 0;">
           <button id="btn-save-prompt" class="primary-btn" data-i18n="pr_save_btn">💾 Lưu Prompt</button>
           <button id="btn-reset-prompt" class="pill-btn" data-i18n="pr_reset_btn">↺ Xóa về mặc định</button>
@@ -505,18 +506,18 @@
       <div class="provider-card">
         <div class="pc-title" data-i18n="srt_box_title">1. Chọn file .srt hoặc .vtt (hoặc dán nội dung phụ đề vào ô dưới)</div>
         <div class="action-bar" style="margin-bottom: 12px;">
-          <input type="file" id="srt-file-input" accept=".srt,.vtt,.txt" />
-          <select id="srt-src-lang" class="ctrl-select"><option value="auto">Auto</option><option value="en">English (en)</option><option value="ja">Japanese (ja)</option><option value="ko">Korean (ko)</option><option value="zh-CN">Chinese (zh)</option><option value="de">Deutsch (de)</option><option value="fr">Français (fr)</option></select>
+          <input type="file" id="srt-file-input" data-i18n-aria="srt_box_title" accept=".srt,.vtt,.txt" />
+          <select id="srt-src-lang" data-i18n-aria="source_track" class="ctrl-select"><option value="auto">Auto</option><option value="en">English (en)</option><option value="ja">Japanese (ja)</option><option value="ko">Korean (ko)</option><option value="zh-CN">Chinese (zh)</option><option value="de">Deutsch (de)</option><option value="fr">Français (fr)</option></select>
         </div>
-        <textarea id="srt-raw-text" rows="8" class="prompt-textarea"></textarea>
+        <textarea id="srt-raw-text" data-i18n-aria="srt_box_title" rows="8" class="prompt-textarea"></textarea>
         <div class="pc-title" style="margin-top: 14px;" data-i18n="srt_target_tab_lbl">2. Chọn tab video cần gắn phụ đề:</div>
         <div class="action-bar" style="margin-bottom: 12px;">
-          <select id="srt-target-tab" class="ctrl-select" style="flex: 1;"></select>
+          <select id="srt-target-tab" data-i18n-aria="srt_target_tab_lbl" class="ctrl-select" style="flex: 1;"></select>
           <button id="btn-refresh-srt-tabs" class="pill-btn" data-i18n="srt_refresh_tabs">🔄 Làm mới</button>
         </div>
         <div class="action-bar" style="margin-top: 8px; margin-bottom: 0;">
           <button id="btn-apply-srt" class="primary-btn" data-i18n="srt_apply_btn">▶ Gắn vào tab đã chọn</button>
-          <span id="srt-status" class="test-result"></span>
+          <span id="srt-status" role="status" class="test-result"></span>
         </div>
       </div>
     </section>
@@ -551,12 +552,12 @@
         <button id="btn-export-json" class="primary-btn" data-i18n="bk_export">⬇ Tải xuống bản sao lưu (.json)</button>
         <button id="btn-import-json" class="pill-btn" data-i18n="bk_import">⬆ Nhập từ file (.json)</button>
         <button id="btn-undo-import" class="pill-btn" data-i18n="bk_undo">Khôi phục dữ liệu trước lần nhập gần nhất</button>
-        <input type="file" id="file-import" accept=".json" style="display: none;" />
+        <input type="file" id="file-import" data-i18n-aria="nav_backup" accept=".json" style="display: none;" />
       </div>
     </section>
   </main>
 
-  <div id="toast" class="toast" data-i18n="toast_saved">Đã lưu cài đặt!</div>
+  <div id="toast" role="status" class="toast" data-i18n="toast_saved">Đã lưu cài đặt!</div>
   <script src="options.js"></script>
 </body>
 </html>

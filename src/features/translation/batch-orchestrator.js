@@ -1,3 +1,4 @@
+import { providerConfig } from "../../core/constants.js";
 import { MSG } from "../../core/messages.js";
 import { findNearestSubtitleIndex } from "../../core/parsers/timing.js";
 import {
@@ -16,9 +17,9 @@ export function createBatchOrchestrator({
   async function translateAllSubtitles(sourceLang, startAt = null, options = {}) {
     if (!store.canTranslate(options.explicit) || store.asr.aiAsrActive) return;
     const provider = store.config.settings.provider || "google";
-    const isAI = ["gemini", "groq", "ollama", "custom"].includes(provider);
-    const BATCH_SIZE = provider === "mymemory" ? 7 : isAI ? 14 : 15;
-    const BATCH_DELAY = provider === "mymemory" ? 320 : isAI ? 450 : 140;
+    const config = providerConfig(provider);
+    if (!config) return setStatus(t("status_translate_err") + " (" + provider + ")", true);
+    const { batchSize: BATCH_SIZE, delayMs: BATCH_DELAY, parallel } = config;
     const targetVideoId = store.track.currentVideoId;
     store.translation.cancelDelay?.();
     const runId = ++store.translation.translateRunId;
@@ -56,6 +57,16 @@ export function createBatchOrchestrator({
     let lastFallbackUsed = null;
     let consecutiveFailures = 0;
 
+    function patchPopup(indices, subs) {
+      onNotifyPopup({
+        type: MSG.LT_POPUP_PATCH_INDICES, indices,
+        translations: subs.map((s) => s.trans || ""),
+        phonetics: subs.map((s) => s.phonetic || ""),
+        skipped: subs.map((s) => !!s.transSkipped),
+        failed: subs.map((s) => !!s.transError)
+      });
+    }
+
     async function requestLayer(indices, phonetic) {
       if (!indices.length) return;
       let res;
@@ -75,8 +86,13 @@ export function createBatchOrchestrator({
         res = { success: false, error: err?.message || "Extension context invalidated" };
       }
       if (!isCurrent()) return;
+      const subs = indices.map((i) => store.track.subtitles[i]);
       if (!res?.success) {
-        if (!phonetic) consecutiveFailures++;
+        if (!phonetic) {
+          consecutiveFailures++;
+          subs.forEach((sub) => { sub.transError = true; });
+          patchPopup(indices, subs);
+        }
         setStatus(`${t("status_translate_err")}: ${res?.error || "?"}`, true);
         return;
       }
@@ -86,23 +102,20 @@ export function createBatchOrchestrator({
         setStatus(`${provider.toUpperCase()} → ${t("status_fallback")} ${res.fallbackUsed.toUpperCase()}`, false);
       }
 
-      const subs = indices.map((i) => store.track.subtitles[i]);
+      if (res.translationError) setStatus(t("status_translate_err") + " · " + res.translationError, true);
       subs.forEach((sub, k) => {
         if (phonetic) {
           applyPhoneticResult(sub, res, k);
         } else {
           sub.trans = res.translations?.[k] || "";
           sub.transSkipped = !!res.skipped?.[k];
+          sub.transError = !sub.trans && !sub.transSkipped;
         }
       });
       if (indices.includes(store.playback.activeIndex)) {
         onUpdateOverlayTranslation(store.track.subtitles[store.playback.activeIndex]);
       }
-      onNotifyPopup({
-        type: MSG.LT_POPUP_PATCH_INDICES, indices,
-        translations: subs.map((s) => s.trans || ""),
-        phonetics: subs.map((s) => s.phonetic || "")
-      });
+      patchPopup(indices, subs);
     }
 
     async function runSingleBatch(indices) {
@@ -125,7 +138,7 @@ export function createBatchOrchestrator({
       return consecutiveFailures >= 2 && !needPhonetic ? "abort" : "ok";
     }
 
-    const head = batches.splice(0, isAI || provider === "mymemory" ? 1 : 2);
+    const head = batches.splice(0, parallel);
     const statuses = await Promise.all(head.map(runSingleBatch));
     if (statuses.includes("cancelled") || statuses.includes("abort")) {
       if (store.translation.translateRunId === runId) store.translation.isTranslating = false;
@@ -189,6 +202,7 @@ export function createBatchOrchestrator({
       s.trans = "";
       s.phonetic = "";
       s.transSkipped = false;
+      s.transError = false;
       s.phoneticChecked = false;
       s.phoneticAttempts = 0;
     });

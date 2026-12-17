@@ -1,3 +1,4 @@
+import { clearSpeechCache } from "../features/lookup/speech.js";
 import { saveErrorKey } from "../core/save-feedback.js";
 import { ensureOriginsPermission } from "../platform/permissions.js";
 import { getApi } from "../platform/api.js";
@@ -102,6 +103,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
   const nav = createNavigationSearch({
     store,
     onTabSwitched: (tabId) => {
+      if (tabId === "vocab") vocabTab.render();
       if (tabId === "srt") srtTab.refreshTargetTabs();
       appearancePreview.syncPreviewLoopState();
     }
@@ -118,7 +120,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     ) {
       store.appearance.showPhonetic = stored.ltSettings.showPhonetic;
     }
-    if (stored?.ltAppearance && !stored.ltAppearance.glowV2Migrated) {
+    if (stored?.ltAppearance?.appearanceVersion !== 3) {
       migrateGlowV2(api).catch(() => {});
     }
 
@@ -144,6 +146,9 @@ import { createSrtTab } from "../features/options/srt-tab.js";
   });
 
   onStorageChanged((changes) => {
+    if (changes.ltCacheRevision) {
+      clearSpeechCache();
+    }
     if (changes.ltSettings?.newValue) {
       store.settings = mergeSettings(changes.ltSettings.newValue);
       generalTab.fill();

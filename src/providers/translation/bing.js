@@ -41,14 +41,14 @@ export function createBingProvider(api = getApi()) {
   async function getBingAuth(signal) {
     const cached = await loadBingAuthCache();
     if (cached) return cached;
-    const res = await fetchWithTimeout("https://www.bing.com/translator", { credentials: "include", signal }, 10000);
+    const { res, html } = await fetchWithTimeout("https://www.bing.com/translator", { credentials: "include", signal }, 10000,
+      async res => ({ res, html: res.ok ? await res.text() : "" }));
     if (!res.ok) {
       const err = new Error(`Không truy cập được Bing Translator (HTTP ${res.status})`);
       err.status = res.status;
       throw err;
     }
     const origin = new URL(res.url).origin;
-    const html = await res.text();
     const igMatch = html.match(/IG\s*:\s*["']([A-Za-z0-9]+)["']/);
     const iidMatch = html.match(/data-iid=["']([^"']+)["']/);
     const paramsMatch = html.match(/params_AbusePreventionHelper\s*=\s*\[(\d+)\s*,\s*["']([^"']+)["']\s*,\s*(\d+)\]/);

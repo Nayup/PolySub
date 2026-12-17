@@ -3,13 +3,14 @@ Uses a fresh temporary profile. All players, audio and provider responses are fi
 """
 import base64
 import io
+import os
 import json
 import wave
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-DIST = Path(__file__).resolve().parents[2] / "dist"
+DIST = Path(os.environ.get("POLYSUB_TEST_DIST", Path(__file__).resolve().parents[2] / "dist"))
 VID = "dQw4w9WgXcQ"
 WATCH = f"https://www.youtube.com/watch?v={VID}"
 EMBED = f"https://www.youtube.com/embed/{VID}"

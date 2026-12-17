@@ -1,3 +1,4 @@
+import { restrictCloud } from "../../core/constants.js";
 import { saveErrorKey } from "../../core/save-feedback.js";
 import { inferSpeechLang } from "../../core/language.js";
 import { speakText } from "../lookup/speech.js";
@@ -19,10 +20,16 @@ function buildTimestampUrl(rawUrl, timeSec) {
 export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSavedWords, sendBgMessage, showToast, t }) {
   const vocabSearchEl = document.getElementById("vocab-search");
 
+  const pageSize = 50;
+  let page = 0;
+  let revision = 0;
   async function render() {
+    const id = ++revision;
+    if (store.activeTabId !== "vocab") return;
     const container = document.getElementById("vocab-list");
     const countEl = document.getElementById("vocab-count");
     const list = await getSavedWords();
+    if (id !== revision || store.activeTabId !== "vocab") return;
     const filtered = store.vocabSearchQuery
       ? list.filter(
           (x) =>
@@ -43,7 +50,27 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
       return;
     }
 
-    filtered.forEach((item) => {
+    const pages = Math.ceil(filtered.length / pageSize);
+    page = Math.min(page, pages - 1);
+    if (pages > 1) {
+      const nav = document.createElement("div");
+      nav.className = "vocab-pages";
+      const button = direction => {
+        const btn = document.createElement("button");
+        btn.className = "pill-btn";
+        btn.disabled = page + direction < 0 || page + direction >= pages;
+        btn.textContent = t(direction > 0 ? "next_page" : "prev_page");
+        btn.onclick = async () => {
+          page += direction;
+          await render();
+          container.querySelector(".vocab-pages button:not(:disabled)")?.focus();
+        };
+        return btn;
+      };
+      nav.append(button(-1), (page + 1) + " / " + pages, button(1));
+      container.appendChild(nav);
+    }
+    filtered.slice(page * pageSize, (page + 1) * pageSize).forEach((item) => {
       const card = document.createElement("div");
       card.className = "vocab-item";
       const left = document.createElement("div");
@@ -82,12 +109,14 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
       const btns = document.createElement("div");
       btns.className = "vocab-btns";
       const speak = document.createElement("button");
+      speak.setAttribute("aria-label", t("speak_action") + " " + item.word);
       speak.className = "pill-btn";
       speak.textContent = "🔊";
       speak.addEventListener("click", () => {
-        speakText(item.word, inferSpeechLang(item.word, item.lang || ""), { sendBgMessage });
+        speakText(item.word, inferSpeechLang(item.word, item.lang || ""), { sendBgMessage, localOnly: restrictCloud(store.settings) });
       });
       const del = document.createElement("button");
+      del.setAttribute("aria-label", t("delete_action") + " " + item.word);
       del.className = "pill-btn danger";
       del.textContent = "✕";
       del.addEventListener("click", async () => {
@@ -106,6 +135,7 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
 
   if (vocabSearchEl) {
     vocabSearchEl.addEventListener("input", () => {
+      page = 0;
       store.vocabSearchQuery = vocabSearchEl.value.trim().toLowerCase();
       render();
     });

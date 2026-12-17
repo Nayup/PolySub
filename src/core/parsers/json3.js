@@ -1,4 +1,4 @@
-import { buildEstimatedWords, clampOverlappingSubs } from "./timing.js";
+import { buildEstimatedWords, clampOverlappingSubs, parseMediaTime } from "./timing.js";
 
 function cleanCaptionText(text) {
   return text
@@ -15,16 +15,19 @@ export function getJson3CaptionText(event) {
 }
 
 export function parseJson3Events(json3Data, mergeShortSubs = true) {
-  const rawEvents = (json3Data?.events || []).filter(
-    (ev) => Array.isArray(ev?.segs) && ev.segs.some((s) => typeof s?.utf8 === "string" && s.utf8.trim())
-  );
+  const events = Array.isArray(json3Data?.events) ? json3Data.events : [];
+  const rawEvents = events.filter((ev) => Array.isArray(ev?.segs) && ev.segs.some((s) => typeof s?.utf8 === "string" && s.utf8.trim()))
+    .map((ev) => ({ segs: ev.segs, startMs: parseMediaTime(ev.tStartMs),
+      duration: ev.dDurationMs == null ? 4000 : parseMediaTime(ev.dDurationMs) }))
+    .filter((ev) => Number.isFinite(ev.startMs) && ev.duration > 0)
+    .sort((a, b) => a.startMs - b.startMs);
 
   const cleaned = [];
   for (let i = 0; i < rawEvents.length; i++) {
     const ev = rawEvents[i];
-    const startMs = Number(ev.tStartMs) || 0;
-    const nextStart = rawEvents[i + 1]?.tStartMs ?? Infinity;
-    const endMs = Math.max(startMs + 300, Math.min(startMs + (Number(ev.dDurationMs) || 4000), nextStart));
+    const startMs = ev.startMs;
+    const nextStart = rawEvents[i + 1]?.startMs ?? Infinity;
+    const endMs = Math.min(startMs + ev.duration, nextStart > startMs ? nextStart : Infinity);
 
     let hasTiming = false;
     let segAbsMs = startMs;
@@ -90,7 +93,7 @@ export function parseJson3Events(json3Data, mergeShortSubs = true) {
         const isRepeatedLine = prev.text.toLowerCase() === item.text.toLowerCase();
 
         if (
-          !isRepeatedLine &&
+          item.startMs > prev.startMs && !isRepeatedLine &&
           !prevEndsSentence &&
           gap < 750 &&
           combinedLen <= 80 &&

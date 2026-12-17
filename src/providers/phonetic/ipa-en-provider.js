@@ -68,9 +68,16 @@ export function createEnglishIpaProvider({ dictLoader } = {}) {
         return assessEnglishConfidence(line, lang, lookupView).isEnglish;
       });
 
-      let results = texts.map((line, i) =>
-        eligible[i] ? transcribeEnglishSentenceSync(line, lookupView, effectiveAccent === "en-US" ? oovWords : null, effectiveAccent) : ""
-      );
+      function transcribe(collector) {
+        return texts.map((line, i) => {
+          if (!eligible[i]) return "";
+          const sources = [];
+          const result = transcribeEnglishSentenceSync(line, lookupView, collector, effectiveAccent, sources);
+          if (options.details) options.details[i] = { requested: requestedAccent, accent: effectiveAccent, sources };
+          return result;
+        });
+      }
+      let results = transcribe(effectiveAccent === "en-US" ? oovWords : null);
 
       // Online OOV enrichment is US-only (to avoid injecting US pronunciations into British RP sentences)
       if (
@@ -88,9 +95,7 @@ export function createEnglishIpaProvider({ dictLoader } = {}) {
         );
         const enrichedAny = fetched.some(([, ipa]) => !!ipa);
         if (enrichedAny) {
-          results = texts.map((line, i) =>
-            eligible[i] ? transcribeEnglishSentenceSync(line, lookupView, null, effectiveAccent) : ""
-          );
+          results = transcribe(null);
         }
       }
 

@@ -1,3 +1,4 @@
+import { clampOverlappingSubs } from "./timing.js";
 import { tokenizeSubtitleText } from "./tokenizer.js";
 
 export function parseLrc(lrcText, videoDurationMs = 0) {
@@ -89,13 +90,11 @@ export function parseLrc(lrcText, videoDurationMs = 0) {
       startMs: cur.startMs,
       endMs,
       origStartMs: cur.startMs,
-      origEndMs: endMs,
       text: cur.text,
       trans: "",
       phonetic: "",
-      words: cur.words ? cur.words.map((w) => ({ ...w })) : null,
-      origWords: cur.words ? cur.words.map((w) => ({ ...w })) : null
+      words: cur.words
     });
   }
-  return subs;
+  return clampOverlappingSubs(subs).map((line) => ({ ...line, origEndMs: line.endMs, origWords: line.words }));
 }

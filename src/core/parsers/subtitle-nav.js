@@ -30,6 +30,8 @@ export function needsSubtitleWork(sub, { showTrans = true, showPhonetic = false 
 
 export function applyPhoneticResult(sub, result, index) {
   sub.phonetic = result.phonetics?.[index] || "";
+  const info = result.phoneticDetails?.[index];
+  if (sub.phonetic && info && info.requested !== info.accent) sub.phonetic = "US·" + sub.phonetic;
   sub.phoneticChecked = !!sub.phonetic || result.phoneticStatus?.[index] === "unsupported";
   if (!sub.phoneticChecked) sub.phoneticAttempts = (sub.phoneticAttempts || 0) + 1;
 }
@@ -84,7 +86,7 @@ export function buildPendingBatches(subs, startIdx, normalBatchSize, options = {
   if (direction < 0) {
     const backFast = [safeStart];
     for (let i = safeStart - 1; i >= Math.max(minStart, safeStart - 4); i--) backFast.push(i);
-    collectList(backFast, 5);
+    collectList(backFast, Math.min(5, normalBatchSize));
     const backRest = [];
     for (let i = safeStart - 5; i >= minStart; i--) backRest.push(i);
     collectList(backRest, normalBatchSize);
@@ -93,7 +95,7 @@ export function buildPendingBatches(subs, startIdx, normalBatchSize, options = {
   }
 
   const fastEnd = Math.min(n, safeStart + 5);
-  collectRange(safeStart, Math.min(fastEnd, maxEnd), 5);
+  collectRange(safeStart, Math.min(fastEnd, maxEnd), Math.min(5, normalBatchSize));
   if (maxEnd > fastEnd) collectRange(fastEnd, maxEnd, normalBatchSize);
   if (minStart < safeStart) {
     const backNear = [];

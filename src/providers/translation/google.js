@@ -1,6 +1,6 @@
 import { sleep } from "../../platform/api.js";
 import { needsPhoneticRomanization } from "../../core/language.js";
-import { splitMarkedTranslation } from "../../core/translator-utils.js";
+import { parseRetryAfterMs, splitMarkedTranslation, translationText } from "../../core/translator-utils.js";
 import { fetchWithTimeout, safeFetchJson, withRetry } from "../http.js";
 
 export async function translateGoogleSingle(text, sl = "auto", tl = "vi", withDict = false, withRomaji = false, signal) {
@@ -28,39 +28,45 @@ export async function translateGooglePost(texts, sl, tl, signal) {
     )
   );
   if (Array.isArray(data) && data.length === texts.length) {
-    return data.map((item) => (Array.isArray(item) ? String(item[0] || "") : String(item || "")).trim());
+    return data.map((item) => translationText(Array.isArray(item) ? item[0] : item));
   }
   throw new Error("Google POST mismatch");
+}
+
+function readGoogleSegments(data) {
+  const rows = data?.[0];
+  if (!Array.isArray(rows) || rows.some((row) => !Array.isArray(row) || (row[0] != null && typeof row[0] !== "string"))) return "";
+  return rows.map((row) => row[0] || "").join("").trim();
 }
 
 export async function translateGoogleBatch(texts, sl, tl, signal) {
   if (texts.length === 1) {
     const d = await translateGoogleSingle(texts[0], sl, tl, false, false, signal);
-    return [d[0]?.map((item) => item?.[0] || "").join("").trim() || ""];
+    return [readGoogleSegments(d)];
   }
 
   try {
     return await translateGooglePost(texts, sl, tl, signal);
   } catch (err) {
-    if (err.status === 429) throw err;
+    if (signal?.aborted || err.isTimeout || err.status === 429 || err.status >= 500 || err instanceof TypeError) throw err;
   }
 
   const joined = texts.map((t, idx) => (idx === 0 ? t : `\n[[${idx}]]\n${t}`).replace(/\r/g, "")).join("");
   const data = await translateGoogleSingle(joined, sl, tl, false, false, signal);
-  const translatedFull = data[0]?.map((item) => item?.[0] || "").join("") || "";
+  const translatedFull = readGoogleSegments(data);
   const marked = splitMarkedTranslation(translatedFull, texts.length, texts);
   if (marked) return marked;
 
   const fbJoined = texts.map((t) => t.replace(/\n+/g, " ")).join("\n");
   const fbData = await translateGoogleSingle(fbJoined, sl, tl, false, false, signal);
-  const fbFull = fbData[0]?.map((item) => item?.[0] || "").join("") || "";
+  const fbFull = readGoogleSegments(fbData);
   const lines = fbFull.split("\n").map((s) => s.trim());
   if (lines.length === texts.length && lines.every((p, i) => p || !texts[i].trim())) return lines;
 
   const singleResults = [];
   for (const t of texts) {
     const d = await translateGoogleSingle(t, sl, tl, false, false, signal);
-    singleResults.push(d[0]?.map((item) => item?.[0] || "").join("").trim() || "");
+    singleResults.push(readGoogleSegments(d));
     await sleep(120);
   }
   return singleResults;
@@ -107,9 +113,10 @@ async function fetchPhoneticChunk(chunkTexts, sl, tl, signal) {
     const joined = chunkTexts.map((t, idx) => (idx === 0 ? t : `\n[[${idx}]]\n${t}`)).join("");
     const data = await translateGoogleSingle(joined, sl || "auto", tl || "en", false, true, signal);
     const rawRm = extractRomanizationText(data);
+    if (!rawRm) return chunkTexts.map(() => "");
     const split = splitMarkedRomanization(rawRm, chunkTexts.length);
     if (split) return split;
-  } catch {}
+  } catch { return chunkTexts.map(() => ""); }
 
   // Fallback: split in half recursively down to single-line requests so large batches (e.g. Japanese) never return empty
   if (chunkTexts.length > 2) {
@@ -190,27 +197,29 @@ export function normalizeGoogleTtsLang(lang) {
 async function requestGoogleTts(cleanText, tl, signal) {
   const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(cleanText)}`;
   return await withRetry(async () => {
-    const res = await fetchWithTimeout(url, { credentials: "omit", signal }, 8000);
-    if (!res.ok) {
-      const err = new Error(`Google TTS HTTP ${res.status}`);
-      err.status = res.status;
-      throw err;
-    }
-    const contentType = String(res.headers?.get?.("content-type") || "audio/mpeg");
-    if (!contentType.toLowerCase().includes("audio/")) {
-      const err = new Error("Google TTS returned non-audio response");
-      err.status = 400;
-      throw err;
-    }
-    const buf = await res.arrayBuffer();
-    if (!buf || buf.byteLength === 0 || buf.byteLength > 1500000) {
-      throw new Error("Invalid TTS audio payload");
-    }
-    return {
-      audioBase64: uint8ToBase64(new Uint8Array(buf)),
-      mimeType: contentType.split(";")[0].trim() || "audio/mpeg",
-      lang: tl
-    };
+    return fetchWithTimeout(url, { credentials: "omit", signal }, 8000, async res => {
+      if (!res.ok) {
+        const err = new Error(`Google TTS HTTP ${res.status}`);
+        err.status = res.status;
+        err.retryAfterMs = parseRetryAfterMs(res.headers?.get?.("retry-after"), Infinity);
+        throw err;
+      }
+      const contentType = String(res.headers?.get?.("content-type") || "audio/mpeg");
+      if (!contentType.toLowerCase().includes("audio/")) {
+        const err = new Error("Google TTS returned non-audio response");
+        err.status = 400;
+        throw err;
+      }
+      const buf = await res.arrayBuffer();
+      if (!buf || buf.byteLength === 0 || buf.byteLength > 1500000) {
+        throw new Error("Invalid TTS audio payload");
+      }
+      return {
+        audioBase64: uint8ToBase64(new Uint8Array(buf)),
+        mimeType: contentType.split(";")[0].trim() || "audio/mpeg",
+        lang: tl
+      };
+    });
   }, { maxRetries: 1, baseDelayMs: 400 });
 }
 

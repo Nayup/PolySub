@@ -35,7 +35,8 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     rawJson3: null,
     currentLang: defaultLang,
     isLrclibActive: false,
-    lrcOffsetMs: 0
+    lrcOffsetMs: 0,
+    autoOffsetMs: 0
   };
 
   const translation = {
@@ -149,7 +150,7 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     return !!(track.pending?.manual || track.selection?.manual);
   }
 
-  function setSubtitles(subs, { lang, isLrclib = false, offsetMs = 0, rawJson3 = null, selection = null } = {}) {
+  function setSubtitles(subs, { lang, isLrclib = false, offsetMs = 0, autoOffsetMs = 0, rawJson3 = null, selection = null } = {}) {
     cancelActiveTranslation();
     clearLoopTimer();
     translation.lastErrorAt = 0;
@@ -159,7 +160,9 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     if (selection) track.currentTrackIndex = selection.index;
     track.isLrclibActive = isLrclib;
     track.lrcOffsetMs = offsetMs;
+    track.autoOffsetMs = autoOffsetMs;
     track.rawJson3 = rawJson3;
+    track.exportReview = null;
     track.subtitles = subs;
     playback.activeIndex = -1;
     playback.pausedAtIndex = -1;
@@ -175,6 +178,7 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
 
   function getPopupSnapshot({ isWatchPage, site, videoTitle }) {
     return {
+      trackId: track.selection?.id || 0,
       isWatchPage: !!isWatchPage,
       site: site || "other",
       enabled: config.enabled,

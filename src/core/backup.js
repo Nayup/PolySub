@@ -3,6 +3,8 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SHORTCUTS,
   SECRET_SETTING_KEYS,
+  validatedFields,
+  validateProviderSettings,
   mergeAppearance,
   mergeSettings
 } from "./constants.js";
@@ -69,7 +71,10 @@ export function sanitizeImportedBackup(raw) {
   const clean = {};
   for (const [group, defaults] of [["ltSettings", DEFAULT_SETTINGS], ["ltAppearance", DEFAULT_APPEARANCE]]) {
     if (!Object.hasOwn(raw, group)) continue;
-    const patch = readPatch(raw[group], defaults);
+    const patch = validatedFields(readPatch(raw[group], defaults), defaults);
+    // Restoring an old file must not grant new permission to send data off-device.
+    if (patch.allowCloudForLocal) delete patch.allowCloudForLocal;
+    if (group === "ltSettings") validateProviderSettings(patch);
     if (Object.keys(patch).length) clean[group] = patch;
   }
   if (Object.hasOwn(raw, "ltSavedWords")) {

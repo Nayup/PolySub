@@ -214,3 +214,37 @@ body.theme-classic .primary-btn { background: #1a5fb4; border-color: #3ea6ff; }
 .dt-picker-item:hover { background: rgba(103, 232, 196, 0.14); color: #fff; }
 .dt-picker-item.active { background: rgba(103, 232, 196, 0.22); color: var(--accent); font-weight: 600; }
 .dt-picker-check { font-size: 12px; flex-shrink: 0; }
+:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 3px; }
+.main-content, .pc-field, .setting-row > *, .vocab-item > * { min-width: 0; overflow-wrap: anywhere; }
+.main-content :is(select, input, textarea, .pill-btn, .primary-btn) { max-width: 100%; }
+#allow-cloud { accent-color: var(--accent); width: 20px; height: 20px; flex: none; }
+.data-note, .ipa-key { color: var(--text-muted); line-height: 1.55; font-size: 13px; }
+.data-note a { color: var(--accent); }
+.ipa-key { margin: 8px 18px; }
+.vocab-pages { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+@media (max-width: 960px) {
+  body { display: block; }
+  .sidebar { position: static; width: 100%; height: auto; padding: 12px 16px; gap: 9px; border: 0; }
+  .nav-menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
+  .nav-group-label { display: none; }
+  .nav-item { padding: 8px; border-radius: 9px; gap: 6px; overflow-wrap: anywhere; }
+  .main-content { padding: 20px 16px 44px; }
+}
+@media (max-width: 660px) {
+  .overview-grid, .pc-grid, .pc-grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .setting-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px; }
+  .setting-row:has(#allow-cloud) { flex-direction: row; }
+  .ctrl-select, .ctrl-range, .dt-picker, .dt-picker-menu, .vocab-search-input { width: 100%; min-width: 0; max-width: 100%; }
+  .action-bar, .shortcut-inputs, .vocab-item, .hero-top { flex-wrap: wrap; }
+  .tab-section { overflow-wrap: anywhere; }
+  .preview-stage { position: relative; top: 0; height: auto; min-height: 200px; padding: 44px 4px 16px; display: grid; align-items: center; }
+  .preview-overlay { position: static; padding: 8px; overflow-wrap: anywhere; }
+  .preview-overlay .lt-word { max-width: 100%; white-space: normal; }
+  .toast { max-width: 90vw; white-space: normal; }
+}
+@media (max-width: 360px) {
+  .hero-stats { grid-template-columns: 1fr; }
+  .nav-menu { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+:lang(vi) .page-title { font-family: "Segoe UI", Arial, sans-serif; font-size: 26px; }

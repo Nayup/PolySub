@@ -228,7 +228,7 @@ export async function fetchMultilingualExamples(word, lang = "auto", signal) {
   }
 
   if (results.length > 0) {
-    setExampleCache(cacheKey, results);
+    if (!signal?.aborted) setExampleCache(cacheKey, results);
   }
   return results.map((x) => ({ ...x }));
 }

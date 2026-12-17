@@ -449,3 +449,11 @@
   position: relative;
   animation: ltLineTransFade 0.38s ease-out 0.07s backwards;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-fx-surface, .dt-fx-surface * {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}

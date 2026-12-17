@@ -28,6 +28,12 @@ export function createOverlayRenderer({
   let toastTimer = null;
   let activeWordEls = [];
   let activePhoneticWordEls = [];
+  const motion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let lastWaveAt = -Infinity;
+  motion?.addEventListener("change", () => {
+    clearWordTransforms(activeWordEls);
+    clearWordTransforms(activePhoneticWordEls);
+  });
   let lastGlowWordIdx = -2;
   let lastPhoneticGlowWordIdx = -2;
   let activeTimeline = [];
@@ -260,7 +266,7 @@ export function createOverlayRenderer({
       cur.el.style.setProperty("--lt-p", `${pct.toFixed(1)}%`);
     }
 
-    if (getGlowEffect(gm).usesRafMath && !document.hidden) {
+    if (nowMs != null && getGlowEffect(gm).usesRafMath) {
       let floatPos = activeWordIdx;
       if (activeWordIdx >= 0) {
         const cur = wordEls[activeWordIdx];
@@ -281,9 +287,14 @@ export function createOverlayRenderer({
 
   function updateWordGlow(currentMs) {
     const gm = store.config.appearance.glowMode || "none";
+    if (store.asr.preview && store.playback.activeIndex === -1) return;
     if (gm === "none" || (activeWordEls.length === 0 && activePhoneticWordEls.length === 0)) return;
 
-    const nowMs = performance.now();
+    // Sample decorative movement independently of word boundaries and karaoke.
+    const now = performance.now();
+    const wave = getGlowEffect(gm).usesRafMath && !document.hidden && !motion?.matches;
+    const nowMs = wave && (now - lastWaveAt >= 40 || lastGlowWordIdx === -2) ? now : null;
+    if (nowMs != null) lastWaveAt = nowMs;
 
     lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, currentMs, gm, nowMs);
     lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, currentMs, gm, nowMs);
@@ -297,7 +308,7 @@ export function createOverlayRenderer({
     const rawText = String(sub?.phonetic || "");
     if (!rawText) return;
 
-    const useGlow = (store.config.appearance.glowMode || "none") !== "none";
+    const useGlow = sub.lag == null && (store.config.appearance.glowMode || "none") !== "none";
     const isSlashedIpa = rawText.length >= 2 && rawText.startsWith("/") && rawText.endsWith("/");
     const inner = isSlashedIpa ? rawText.slice(1, -1) : rawText;
 
@@ -451,7 +462,12 @@ export function createOverlayRenderer({
     attachOverlayDrag(dragHandle);
     overlayEl.appendChild(dragHandle);
 
-    const useGlow = (a.glowMode || "none") !== "none";
+    if (sub.lag != null) {
+      const delay = document.createElement("small");
+      delay.textContent = "Whisper · −" + (sub.lag / 1000).toFixed(1) + " s";
+      overlayEl.appendChild(delay);
+    }
+    const useGlow = sub.lag == null && (a.glowMode || "none") !== "none";
     const tokens = showOrig || (showPhonetic && useGlow) ? tokenizeSubtitleText(sub.text, store.track.currentLang) : [];
     if (useGlow) activeTimeline = buildWordTimeline(sub, tokens.filter((tk) => !tk.isSpace), a.glowSpeed);
 
@@ -468,6 +484,8 @@ export function createOverlayRenderer({
           let cls = useGlow ? "lt-word lt-dim" : "lt-word";
           if (tk.isCjk) cls += " lt-word-cjk";
           wordSpan.className = cls;
+          wordSpan.tabIndex = wordIdx ? -1 : 0;
+          wordSpan.setAttribute("role", "button");
           wordSpan.textContent = tk.text;
           wordSpan.dataset.text = tk.text;
           wordSpan.style.setProperty("--lt-i", String(wordIdx));
@@ -480,6 +498,19 @@ export function createOverlayRenderer({
           activeWordEls.push({ el: wordSpan, ...activeTimeline[wordIdx] });
           wordIdx++;
         }
+      });
+      origLine.addEventListener("keydown", e => {
+        if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+        const idx = activeWordEls.findIndex(w => w.el === e.target);
+        if (idx < 0 || !["Enter", " ", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Enter" || e.key === " ") return e.target.click();
+        const next = activeWordEls[idx + (e.key === "ArrowRight" ? 1 : -1)]?.el;
+        if (!next) return;
+        e.target.tabIndex = -1;
+        next.tabIndex = 0;
+        next.focus({ preventScroll: true });
       });
       origLine.appendChild(frag);
       overlayEl.appendChild(origLine);
@@ -511,6 +542,7 @@ export function createOverlayRenderer({
     applyAppearance,
     render,
     updateTranslationOnly,
+    focusFirstWord: () => activeWordEls[0]?.el.focus({ preventScroll: true }),
     updateWordGlow,
     showToast,
     hide

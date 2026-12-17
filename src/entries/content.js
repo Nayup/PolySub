@@ -1,3 +1,4 @@
+import { clearSpeechCache } from "../features/lookup/speech.js";
 import { saveErrorKey } from "../core/save-feedback.js";
 import { getApi } from "../platform/api.js";
 import { MSG, WINDOW_MSG } from "../core/messages.js";
@@ -15,7 +16,7 @@ import {
 } from "../platform/storage.js";
 import { resolveContentAdapter } from "../adapters/content-registry.js";
 import { createContentStore, needsRetranslate } from "../features/overlay/content-store.js";
-import { exportSubtitles } from "../features/overlay/subtitle-exporter.js";
+import { createSubtitleExporter } from "../features/overlay/subtitle-exporter.js";
 import { createOverlayRenderer } from "../features/overlay/overlay-renderer.js";
 import { createPlayerToggle } from "../features/overlay/player-toggle.js";
 import { createDictPopup } from "../features/lookup/dict-popup.js";
@@ -58,7 +59,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
 
   function notifyPopup(payload) {
     try {
-      const p = api.runtime.sendMessage(payload);
+      const p = api.runtime.sendMessage({ trackId: store.track.selection?.id || 0, ...payload });
       if (p && typeof p.catch === "function") p.catch(() => {});
     } catch {}
   }
@@ -69,6 +70,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   }
 
   // Feature instances (unidirectional wiring)
+  const requestExport = createSubtitleExporter(store);
   const dictPopup = createDictPopup({
     store,
     sendBgMessage,
@@ -112,7 +114,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     store,
     getVideoElement: () => adapter.getVideoElement(),
     allowEmptySubtitleJumpFallback: () => !!adapter.allowEmptySubtitleJumpFallback,
-    onRenderOverlay: (sub) => overlay.render(sub),
+    onRenderOverlay: (sub) => overlay.render(sub || store.asr.preview),
     onUpdateWordGlow: (ms) => overlay.updateWordGlow(ms),
     onNotifyPopup: notifyPopup,
     onMaybeTranslateNextWindow: (idx, dir) => {
@@ -129,7 +131,10 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     setStatus,
     t,
     commitTrack,
-    onCheckSubtitleTick: () => playbackSync.checkSubtitleTick(),
+    onPreview: sub => {
+      if (store.playback.activeIndex === -1) overlay.render(sub);
+    },
+    onCheckSubtitleTick: () => playbackSync.startSyncTimer(),
     onNotifyPopup: notifyPopup
   });
 
@@ -165,6 +170,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     if (!store.canProcess()) return;
     overlay.ensureOverlayHost();
     dictPopup.ensurePopupHost();
+    if (store.asr.aiAsrActive && store.playback.videoEl !== adapter.getVideoElement()) whisper.stop();
     playbackSync.bindVideoEvents();
   }
 
@@ -217,7 +223,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     if (videoId === store.track.currentVideoId) return false;
     queued.clear();
     whisper.stop();
-    playbackSync.stopSyncTimer();
+    playbackSync.unbindVideoEvents();
     store.resetTrackState({ clearVideoEl: true });
     store.track.currentVideoId = videoId;
     adapter.resetForNavigation?.();
@@ -250,7 +256,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       store.track.pending = null;
       store.cancelActiveTranslation();
       whisper.stop();
-      playbackSync.stopSyncTimer();
+      playbackSync.unbindVideoEvents();
       const waiting = store.playback.loopResumeAt;
       store.clearLoopTimer();
       store.playback.activeIndex = -1;
@@ -290,6 +296,10 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
 
   let initialChanges = {};
   onStorageChanged((changes) => {
+    if (changes.ltCacheRevision) {
+      clearSpeechCache();
+      adapter.clearSiteCache?.();
+    }
     if (!store.config.ready) {
       for (const key of ["ltSettings", "ltAppearance"]) {
         if (changes[key]) initialChanges[key] = changes[key].newValue;
@@ -303,6 +313,8 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     if (newSettings) store.applyStoredSettings(newSettings);
     if (newAppearance) store.applyStoredAppearance(newAppearance, store.config.settings);
     const { settings: nextS, appearance: nextA } = store.config;
+    if (store.asr.aiAsrActive && ["whisperMode", "whisperLang", "whisperLocalModel",
+      "whisperLocalUrl", "provider", "allowCloudForLocal"].some(key => oldS[key] !== nextS[key])) whisper.stop();
     const enabling = !wasEnabled && nextS.enabled;
     if (wasEnabled && !nextS.enabled) setEnabledState(false);
     const phoneticChanged = oldA.showPhonetic !== nextA.showPhonetic || oldA.ipaAccent !== nextA.ipaAccent;
@@ -310,7 +322,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     const refresh = needsRetranslate(oldS, nextS);
     const workChanged = phoneticChanged || oldA.showTrans !== nextA.showTrans;
     if (workChanged && !refresh) store.cancelActiveTranslation();
-    if (phoneticChanged && nextA.showPhonetic) {
+    if (phoneticChanged) {
       for (const sub of store.track.subtitles) {
         sub.phonetic = "";
         sub.phoneticChecked = false;
@@ -383,7 +395,9 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       return false;
     }
     if (msg.type === MSG.DOWNLOAD_SUBS) {
-      sendResponse({ success: exportSubtitles(store.track.subtitles, msg.format || "srt_dual") });
+      const result = requestExport(msg, document.title);
+      if (!result.success && !result.needsConfirmation) result.error = t(result.stale ? "dl_stale" : "msg_no_sub");
+      sendResponse(result);
       return false;
     }
     if (!store.canProcess()) {
@@ -396,7 +410,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
         lyrics.loadLrclibForCurrentVideo(msg.customQuery || "").then(sendResponse);
         return true;
       case MSG.SHIFT_SUB_OFFSET:
-        lyrics.shiftOffsetBy(Number(msg.deltaMs) || 0, msg.reset)
+        lyrics.shiftOffsetBy(Number(msg.deltaMs) || 0, msg.reset, msg.automatic === true)
           .then(() => sendResponse({ success: true, lrcOffsetMs: store.track.lrcOffsetMs }))
           .catch((err) => sendResponse({ success: false, error: t(saveErrorKey(err)) }));
         return true;
@@ -415,6 +429,19 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       case MSG.REPLAY_TOGGLE:
         playbackSync.replayOrToggle();
         break;
+      case MSG.FOCUS_WORD: {
+        const cue = store.track.subtitles[msg.index];
+        if (!cue || msg.trackId !== store.track.selection?.id || !store.config.appearance.showOrig) {
+          sendResponse({ success: false, error: t("ap_layer_orig") });
+          return false;
+        }
+        const video = store.playback.videoEl;
+        video.pause();
+        video.currentTime = cue.startMs / 1000 + 0.01;
+        playbackSync.checkSubtitleTick();
+        overlay.focusFirstWord();
+        break;
+      }
       case MSG.SEEK_TO:
         playbackSync.seekToMs(msg.startMs);
         break;
@@ -472,7 +499,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       initialChanges = null;
       store.applyStoredSettings(ltSettings, { initFlags: true });
       store.applyStoredAppearance(ltAppearance, ltSettings);
-      if (!ltAppearance?.glowV2Migrated) migrateGlowV2(api).catch(() => {});
+      if (ltAppearance?.appearanceVersion !== 3) migrateGlowV2(api).catch(() => {});
       setEnabledState(store.config.enabled);
     })
     .catch(() => {

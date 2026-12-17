@@ -1,6 +1,6 @@
 import { getApi } from "../platform/api.js";
 import { requireProviderPermission } from "../platform/permissions.js";
-import { mergeSettings } from "../core/constants.js";
+import { mergeSettings, restrictCloud } from "../core/constants.js";
 import { MSG } from "../core/messages.js";
 import { isAllowedBiliSubUrl } from "../core/translator-utils.js";
 import { createCacheStore } from "../platform/idb-cache.js";
@@ -42,7 +42,11 @@ function setTtsCache(key, value) {
 // user switches back on before a provider's retry delay has elapsed.
 let processing = new AbortController();
 api.storage.onChanged?.addListener((changes, area) => {
-  if (area !== "local" || changes.ltSettings?.newValue?.enabled !== false) return;
+  if (area !== "local" || !changes.ltSettings) return;
+  const {oldValue, newValue} = changes.ltSettings;
+  if (newValue?.enabled !== false && oldValue?.provider === newValue?.provider &&
+      oldValue?.allowCloudForLocal === newValue?.allowCloudForLocal &&
+      oldValue?.customUrl === newValue?.customUrl && oldValue?.whisperMode === newValue?.whisperMode) return;
   processing.abort();
   processing = new AbortController();
 });
@@ -93,6 +97,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        if (restrictCloud(settings)) throw new Error("Online lyrics disabled in local mode");
         await requireProviderPermission("lyrics", {
           enableSponsorBlock: settings.enableSponsorBlock, customQuery: request.customQuery
         }, api);
@@ -124,6 +129,12 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === MSG.FETCH_TTS_AUDIO) {
     (async () => {
       try {
+        const settings = isExtensionPageSender(sender, api)
+          ? mergeSettings((await api.storage.local.get("ltSettings")).ltSettings) : await getStoredSettings();
+        if (restrictCloud(settings)) {
+          sendResponse({ success: false, localOnly: true });
+          return;
+        }
         const cleanText = String(request.text || "").replace(/\s+/g, " ").trim().slice(0, 200);
         if (!cleanText) throw new Error("Empty TTS text");
         const normLang = normalizeGoogleTtsLang(request.lang);
@@ -134,8 +145,9 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           sendResponse({ success: true, ...cached });
           return;
         }
-        const signal = isExtensionPageSender(sender, api) ? undefined : (await getStoredSettings()).signal;
+        const signal = settings.signal || processing.signal;
         const out = await fetchGoogleTtsAudio(cleanText, normLang, signal);
+        signal.throwIfAborted();
         setTtsCache(cacheKey, out);
         sendResponse({ success: true, ...out });
       } catch (err) {
@@ -180,6 +192,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        if (restrictCloud(settings) && settings.whisperMode !== "local") throw new Error("Select Local Whisper in Settings");
         await requireProviderPermission("whisper", settings, api);
         const payload = request.audioBase64 || request.bytes;
         const segments = await callWhisperASR(payload, request.mimeType, settings);
@@ -195,6 +208,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        if (restrictCloud(settings) && settings.whisperMode !== "local") throw new Error("Select Local Whisper in Settings");
         await requireProviderPermission("whisper", settings, api);
         if ((settings.whisperMode || "groq") === "groq" && !settings.groqKey?.trim()) {
           sendResponse({ ready: false, error: "Cần nhập Groq API Key trong ⚙️ Cấu hình trình dịch để tạo sub AI miễn phí." });
@@ -233,9 +247,14 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
         }
         const s = mergeSettings(request.settings);
         await requireProviderPermission(s.provider, s, api);
-        const tl = s.targetLang || "vi";
-        const out = await translationService.runBatchTranslate(request.texts || ["I love you so"], "en", tl, s,
+        // The test sentence is English. Exercise the selected provider even when the UI target is English.
+        const tl = s.targetLang === "en" ? "vi" : s.targetLang || "vi";
+        const out = await translationService.runBatchTranslate(request.texts || ["I love you so"], "en", tl,
+          { ...s, fallbackProvider: "none", signal: processing.signal },
           { forceRefresh: true, needPhonetic: false });
+        if (!out.translations.length || out.translationStatus.some((status) => status !== "ready")) {
+          throw new Error(out.translationError || "No translation returned");
+        }
         sendResponse({ success: true, translations: out.translations, fallbackUsed: out.fallbackUsed });
       } catch (err) {
         sendResponse({ success: false, error: err.message });
@@ -248,10 +267,13 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         if (!isExtensionPageSender(sender, api)) throw new Error("Unauthorized");
+        processing.abort();
+        processing = new AbortController();
         ttsCache.clear();
         clearExampleCache();
         phoneticRegistry.clearCache();
         await cacheStore.clearAllCaches();
+        await storageCoordinator.publishCacheClear();
         sendResponse({ success: true });
       } catch (err) {
         sendResponse({ success: false, error: err.message });

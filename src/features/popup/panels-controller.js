@@ -1,5 +1,7 @@
+import { summarizeSubtitles } from "../../core/parsers/srt-vtt.js";
 import { saveErrorKey } from "../../core/save-feedback.js";
-import { deriveDisplayMode, mergeAppearance } from "../../core/constants.js";
+import { appearanceChange } from "../ui-shared/settings-fields.js";
+import { mergeAppearance } from "../../core/constants.js";
 import { MSG } from "../../core/messages.js";
 import { createScrollablePicker } from "../ui-shared/scrollable-picker.js";
 
@@ -70,34 +72,8 @@ export function createPanelsController({
     }
 
     const prevPhonetic = !!store.state.appearance.showPhonetic;
-    const showOrig = els.appShowOrig ? els.appShowOrig.checked : true;
-    const showPhonetic = els.appShowPhonetic ? els.appShowPhonetic.checked : false;
-    const showTrans = els.appShowTrans ? els.appShowTrans.checked : true;
-    const resetPos = ev && ev.target === els.appBottom;
-    const appearancePatch = {
-      ...(resetPos ? { posX: null, posY: null } : {}),
-      displayMode: deriveDisplayMode(showOrig, showTrans),
-      showOrig,
-      showPhonetic,
-      showTrans,
-      ipaAccent: els.appIpaAccent ? els.appIpaAccent.value : "auto",
-      origSize: parseInt(els.appOrigSize.value, 10),
-      phoneticSize: els.appPhoneticSize ? parseInt(els.appPhoneticSize.value, 10) : 15,
-      transSize: parseInt(els.appTransSize.value, 10),
-      origColor: els.appOrigColor.value,
-      phoneticColor: els.appPhoneticColor ? els.appPhoneticColor.value : "#9de8d4",
-      transColor: els.appTransColor.value,
-      bgOpacity: parseInt(els.appBgOpacity.value, 10),
-      bottomOffset: parseInt(els.appBottom.value, 10),
-      maxWidth: parseInt(els.appMaxWidth.value, 10),
-      glowMode: els.appGlowMode.value,
-      glowSpeed: parseFloat(els.appGlowSpeed.value),
-      glowColor: els.appGlowColor ? els.appGlowColor.value : "#7ef7d6",
-      boxStyle: els.appBoxStyle ? els.appBoxStyle.value : "solid",
-      lineTransition: els.appLineAnim ? els.appLineAnim.value : "none",
-      glowV2Migrated: true
-    };
-    store.state.appearance = { ...store.state.appearance, ...appearancePatch };
+    const appearancePatch = appearanceChange(ev.target);
+    store.state.appearance = mergeAppearance({ ...store.state.appearance, ...appearancePatch });
     els.valOrigSize.textContent = store.state.appearance.origSize + "px";
     if (els.valPhoneticSize) els.valPhoneticSize.textContent = store.state.appearance.phoneticSize + "px";
     els.valTransSize.textContent = store.state.appearance.transSize + "px";
@@ -107,7 +83,7 @@ export function createPanelsController({
     els.valGlowSpeed.textContent = store.state.appearance.glowSpeed.toFixed(1) + "x";
 
     patchAppearance(appearancePatch).catch((err) => showStatus(t(saveErrorKey(err)), true));
-    if (prevPhonetic !== showPhonetic && typeof onAppearanceUpdated === "function") {
+    if (prevPhonetic !== store.state.appearance.showPhonetic && typeof onAppearanceUpdated === "function") {
       onAppearanceUpdated();
     }
   }
@@ -147,8 +123,8 @@ export function createPanelsController({
     }
   }
 
-  async function shiftOffset(deltaMs, reset = false) {
-    const res = await sendToTab({ type: MSG.SHIFT_SUB_OFFSET, deltaMs, reset });
+  async function shiftOffset(deltaMs, reset = false, automatic = false) {
+    const res = await sendToTab({ type: MSG.SHIFT_SUB_OFFSET, deltaMs, reset, automatic });
     if (res?.success) {
       store.state.pageState.lrcOffsetMs = res.lrcOffsetMs || 0;
       updateOffsetDisplay(store.state.pageState.lrcOffsetMs);
@@ -224,6 +200,7 @@ export function createPanelsController({
 
   if (els.btnOffM1000) els.btnOffM1000.addEventListener("click", () => shiftOffset(-1000));
   if (els.btnOffM500) els.btnOffM500.addEventListener("click", () => shiftOffset(-500));
+  els.btnOffAuto?.addEventListener("click", () => shiftOffset(0, false, true));
   if (els.btnOffReset) els.btnOffReset.addEventListener("click", () => shiftOffset(0, true));
   if (els.btnOffP500) els.btnOffP500.addEventListener("click", () => shiftOffset(500));
   if (els.btnOffP1000) els.btnOffP1000.addEventListener("click", () => shiftOffset(1000));
@@ -242,30 +219,65 @@ export function createPanelsController({
       closeAllPanelsExcept(show ? els.downloadPanel : null);
       els.downloadPanel.style.display = show ? "block" : "none";
       els.btnDownload.classList.toggle("active", show);
+      updateDownloadProgress(true);
       renderToggleButtons();
     });
   }
 
-  if (els.btnTranslateFull) {
-    els.btnTranslateFull.addEventListener("click", () => sendToTab({ type: MSG.TRANSLATE_FULL_VIDEO }));
+  let reviewId = null;
+  function resetReview() {
+    reviewId = null;
+    els.dlReview.hidden = true;
+    els.btnPartial.hidden = true;
   }
 
-  if (els.btnDoDownload) {
-    els.btnDoDownload.addEventListener("click", async () => {
-      if (!store.state.pageState.subtitles || store.state.pageState.subtitles.length === 0) {
-        showStatus(t("msg_no_sub"), true);
-        return;
-      }
-      const res = await sendToTab({ type: MSG.DOWNLOAD_SUBS, format: els.dlFormat.value });
+  function updateDownloadProgress(reset = false) {
+    if (reset) resetReview();
+    if (els.downloadPanel.style.display === "none") return;
+    const counts = summarizeSubtitles(store.state.pageState.subtitles || []);
+    const original = els.dlFormat.value === "srt_orig";
+    els.dlProgress.hidden = original;
+    els.btnTranslateFull.hidden = original || counts.pending + counts.failed === 0;
+    els.dlProgress.textContent = t("dl_counts").replace(/\{(\w+)\}/g, (_, k) => counts[k]);
+    els.btnTranslateFull.textContent = t(counts.failed ? "dl_retry" : "dl_translate_all_btn");
+    if (counts.ready === counts.total) resetReview();
+  }
+
+  async function download(review = null) {
+    const format = els.dlFormat.value;
+    els.btnDoDownload.disabled = els.btnPartial.disabled = true;
+    try {
+      const res = await sendToTab({ type: MSG.DOWNLOAD_SUBS, format, reviewId: review });
+      if (format !== els.dlFormat.value) return;
+      resetReview();
       if (res?.success) {
         els.downloadPanel.style.display = "none";
         els.btnDownload.classList.remove("active");
+      } else if (res?.needsConfirmation) {
+        reviewId = res.reviewId;
+        const key = !reviewId ? "dl_empty" : format === "srt_trans" ? "dl_missing" : "dl_dual_missing";
+        els.dlReview.textContent = t(key).replace("{ready}", res.counts.ready).replace("{total}", res.counts.total);
+        els.dlReview.hidden = false;
+        els.btnPartial.hidden = !reviewId;
       }
-    });
+    } finally {
+      els.btnDoDownload.disabled = els.btnPartial.disabled = false;
+    }
   }
+
+  els.dlFormat.addEventListener("change", () => updateDownloadProgress(true));
+  els.btnTranslateFull.addEventListener("click", () => {
+    resetReview();
+    sendToTab({ type: MSG.TRANSLATE_FULL_VIDEO });
+  });
+  els.btnDoDownload.addEventListener("click", () => download());
+  els.btnPartial.addEventListener("click", () => {
+    if (reviewId) download(reviewId);
+  });
 
   return {
     glowPicker,
+    updateDownloadProgress,
     fillAppearanceInputs,
     updateOffsetDisplay
   };

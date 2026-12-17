@@ -1,5 +1,6 @@
 import { saveErrorKey } from "../../core/save-feedback.js";
-import { deriveDisplayMode, hexToRgbStr, mergeAppearance } from "../../core/constants.js";
+import { appearanceChange } from "../ui-shared/settings-fields.js";
+import { hexToRgbStr, mergeAppearance } from "../../core/constants.js";
 import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
 import { applyEffectClasses, getGlowEffect } from "../../effects/registry.js";
 import { applyRafWaveTransforms, applyWordStateClasses, clearWordTransforms } from "../../effects/animator.js";
@@ -50,6 +51,8 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
 
   let pvWordSpans = [];
   let pvPhoneticSpans = [];
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  motion.addEventListener("change", () => syncPreviewLoopState());
   let currentPreviewMode = "";
   let pvStep = 0;
   let pvStepStartAt = 0;
@@ -58,10 +61,15 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
   let pvLineDemoTimer = null;
 
   function setPreviewSample(usePhoneticSample) {
-    const nextMode = usePhoneticSample ? "zh" : "en";
+    const accent = store.appearance.ipaAccent;
+    const nextMode = usePhoneticSample ? (accent === "auto" ? "zh" : accent) : "en";
     if (currentPreviewMode === nextMode && pvWordSpans.length > 0) return;
     currentPreviewMode = nextMode;
-    const sample = usePhoneticSample ? PV_SAMPLE_ZH : PV_SAMPLE_EN;
+    const sample = nextMode === "zh" ? PV_SAMPLE_ZH : nextMode === "en" ? PV_SAMPLE_EN : {
+      orig: "Water in the car.", lang: "en",
+      phonetic: accent === "en-GB" ? "/ˈwɔːtə ɪn ðə kɑː/" : "/ˈwɔtər ɪn ðə kɑr/",
+      trans: "Nước trong xe."
+    };
 
     pvOrig.textContent = "";
     const tokens = tokenizeSubtitleText(sample.orig, sample.lang);
@@ -188,7 +196,7 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
     }
     const gm = store.appearance.glowMode || "none";
     const lineAnim = store.appearance.lineTransition || "none";
-    const tabVisible = store.activeTabId === "appearance" && !document.hidden;
+    const tabVisible = store.activeTabId === "appearance" && !document.hidden && !motion.matches;
     const shouldRun = gm !== "none" && tabVisible;
     if (!shouldRun) {
       if (pvRafId !== null) {
@@ -327,34 +335,8 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
       ev.target.checked = true;
     }
 
-    const showOrig = apShowOrig ? apShowOrig.checked : true;
-    const showPhonetic = apShowPhonetic ? apShowPhonetic.checked : false;
-    const showTrans = apShowTrans ? apShowTrans.checked : true;
-    const resetPos = ev && ev.target === apBottom;
-    const appearancePatch = {
-      ...(resetPos ? { posX: null, posY: null } : {}),
-      displayMode: deriveDisplayMode(showOrig, showTrans),
-      showOrig,
-      showPhonetic,
-      showTrans,
-      ipaAccent: apIpaAccent ? apIpaAccent.value : "auto",
-      origSize: parseInt(apOrigSize.value, 10),
-      phoneticSize: apPhoneticSize ? parseInt(apPhoneticSize.value, 10) : 15,
-      transSize: parseInt(apTransSize.value, 10),
-      origColor: apOrigColor.value,
-      phoneticColor: apPhoneticColor ? apPhoneticColor.value : "#9de8d4",
-      transColor: apTransColor.value,
-      bgOpacity: parseInt(apOpacity.value, 10),
-      bottomOffset: parseInt(apBottom.value, 10),
-      maxWidth: apMaxWidth ? parseInt(apMaxWidth.value, 10) : 92,
-      glowMode: apGlowMode ? apGlowMode.value : "none",
-      glowSpeed: apGlowSpeed ? parseFloat(apGlowSpeed.value) : 1.0,
-      glowColor: apGlowColor ? apGlowColor.value : "#7ef7d6",
-      boxStyle: apBoxStyle ? apBoxStyle.value : "solid",
-      lineTransition: apLineAnim ? apLineAnim.value : "none",
-      glowV2Migrated: true
-    };
-    store.appearance = { ...store.appearance, ...appearancePatch };
+    const appearancePatch = appearanceChange(ev.target);
+    store.appearance = mergeAppearance({ ...store.appearance, ...appearancePatch });
     renderPreview();
     if (ev && ev.target === apLineAnim && store.appearance.lineTransition !== "none") {
       replayPreviewLineAnim();
@@ -366,7 +348,7 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
     sw.addEventListener("click", () => {
       if (apGlowColor && sw.dataset.color) {
         apGlowColor.value = sw.dataset.color;
-        onAppearanceChange();
+        onAppearanceChange({ target: apGlowColor });
       }
     })
   );

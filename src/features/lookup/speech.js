@@ -136,7 +136,7 @@ function waitForVoices(synth, timeoutMs = 350) {
   });
 }
 
-async function speakWithWebSpeech(clean, lang, token) {
+async function speakWithWebSpeech(clean, lang, token, localOnly = false) {
   if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") {
     return false;
   }
@@ -146,7 +146,8 @@ async function speakWithWebSpeech(clean, lang, token) {
     if (token !== activePlayToken) return false;
     const utter = new SpeechSynthesisUtterance(clean);
     utter.lang = lang;
-    const best = pickBestSpeechVoice(voices, utter.lang);
+    const best = pickBestSpeechVoice(localOnly ? voices.filter(v => v.localService === true) : voices, utter.lang);
+    if (localOnly && !best) return false;
     if (best) utter.voice = best;
     synth.speak(utter);
     return true;
@@ -194,6 +195,7 @@ export async function speakText(text, bcp47Lang = "en-US", options = {}) {
   const token = ++activePlayToken;
   stopActiveAudio();
 
+  if (options.localOnly) return speakWithWebSpeech(clean, lang, token, true);
   const sendBgMessage = typeof options?.sendBgMessage === "function" ? options.sendBgMessage : null;
   if (sendBgMessage) {
     const ctx = unlockAudioContext();
@@ -212,6 +214,7 @@ export async function speakText(text, bcp47Lang = "en-US", options = {}) {
           lang
         });
         if (token !== activePlayToken) return false;
+        if (res?.localOnly) return speakWithWebSpeech(clean, lang, token, true);
         if (res?.success && res.audioBase64) {
           const entry = { audioBase64: res.audioBase64, mimeType: res.mimeType || "audio/mpeg" };
           setClientAudioCache(cacheKey, entry);
@@ -224,6 +227,12 @@ export async function speakText(text, bcp47Lang = "en-US", options = {}) {
 
   if (token !== activePlayToken) return false;
   return await speakWithWebSpeech(clean, lang, token);
+}
+
+export function clearSpeechCache() {
+  activePlayToken++;
+  clientAudioCache.clear();
+  stopActiveAudio();
 }
 
 export function __resetSpeechStateForTest() {

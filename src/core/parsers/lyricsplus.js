@@ -1,3 +1,4 @@
+import { clampOverlappingSubs, parseMediaTime } from "./timing.js";
 import { CJK_CHAR_RE } from "./tokenizer.js";
 
 export function convertLyricsPlusToLines(data) {
@@ -5,12 +6,11 @@ export function convertLyricsPlusToLines(data) {
   if (rawLines.length === 0) return null;
   const lines = [];
 
-  for (let i = 0; i < rawLines.length; i++) {
-    const item = rawLines[i];
-    const startMs = Math.max(0, Math.round(Number(item.time) || 0));
-    const durMs = Math.max(300, Math.round(Number(item.duration) || 3500));
-    const nextStart = rawLines[i + 1] ? Math.round(Number(rawLines[i + 1].time) || 0) : 0;
-    const endMs = nextStart > startMs + 250 ? Math.min(startMs + durMs, nextStart - 15) : startMs + durMs;
+  for (const item of rawLines) {
+    const startMs = parseMediaTime(item?.time);
+    const duration = item?.duration == null ? 3500 : parseMediaTime(item.duration);
+    if (!Number.isFinite(startMs) || !(duration > 0)) continue;
+    const endMs = startMs + duration;
 
     let text = String(item.text || "").replace(/[♪♫]+/g, "").replace(/\s+/g, " ").trim();
     let words = null;
@@ -68,7 +68,7 @@ export function convertLyricsPlusToLines(data) {
     lines.push({ startMs, endMs, text, words });
   }
 
-  return lines.length > 0 ? lines : null;
+  return lines.length > 0 ? clampOverlappingSubs(lines) : null;
 }
 
 export function cleanMusicTitle(raw) {

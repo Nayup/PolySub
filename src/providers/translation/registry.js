@@ -1,3 +1,4 @@
+import { defineProvider, providerChoices, providerConfig } from "../../core/constants.js";
 import { getApi } from "../../platform/api.js";
 import { googleProvider } from "./google.js";
 import { createBingProvider } from "./bing.js";
@@ -11,12 +12,13 @@ export function createTranslationProviderRegistry(api = getApi()) {
     if (!provider || !provider.id || typeof provider.translateBatch !== "function") {
       throw new Error("Invalid translation provider");
     }
+    if (provider.config && !providerConfig(provider.id)) defineProvider(provider.id, provider.config);
     providers.set(provider.id, provider);
     return provider;
   }
 
   function get(id) {
-    return providers.get(id) || providers.get("google") || null;
+    return providers.get(id) || null;
   }
 
   function has(id) {
@@ -30,10 +32,9 @@ export function createTranslationProviderRegistry(api = getApi()) {
   register(googleProvider);
   register(createBingProvider(api));
   register(mymemoryProvider);
-  register(createAIProvider("gemini"));
-  register(createAIProvider("groq"));
-  register(createAIProvider("ollama"));
-  register(createAIProvider("custom"));
+  for (const def of providerChoices()) {
+    if (def.isAI && !has(def.id)) register(createAIProvider(def.id));
+  }
 
   return { register, get, has, listIds };
 }

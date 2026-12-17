@@ -81,10 +81,10 @@ export function createSrtTab({ api, t }) {
         );
         if (res?.success) {
           srtStatus.style.color = "var(--accent)";
-          srtStatus.textContent = `✔ Loaded ${res.count} lines!`;
+          srtStatus.textContent = t("srt_done").replace("{n}", res.count);
         } else {
           srtStatus.style.color = "#ff8fa3";
-          srtStatus.textContent = res?.error || "Error";
+          srtStatus.textContent = res?.error || t("status_srt_invalid");
         }
       } catch {
         srtStatus.style.color = "#ff8fa3";

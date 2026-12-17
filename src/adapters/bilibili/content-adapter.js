@@ -10,6 +10,7 @@ export function createBilibiliContentAdapter() {
   const getVideoId = () => isWatchPage() ? location.pathname + location.search : null;
   let lastBiliDomText = "";
   const biliFetchedUrls = new Set();
+  let cacheRevision = 0;
   const biliDomCache = new Map();
   let runtimeCtx = null;
 
@@ -126,6 +127,7 @@ export function createBilibiliContentAdapter() {
     const cacheKey = (needTranslation ? "tr:" : "ph:") + buildTranslationCacheKey(
       settings.provider, settings, lineSourceLang, settings.targetLang, text, needPhonetic, ipaAccent
     );
+    const revision = cacheRevision;
     const cached = biliDomCache.get(cacheKey);
     if (cached) {
       renderOverlay({ startMs: 0, endMs: 4000, text, trans: cached.trans || "", phonetic: cached.phonetic || "" });
@@ -152,7 +154,7 @@ export function createBilibiliContentAdapter() {
         if (res?.success && (tr || ph)) {
           const complete = (!needTranslation || tr || res.skipped?.[0]) &&
             (!needPhonetic || ph || res.phoneticStatus?.[0] === "unsupported");
-          if (complete && !res.fallbackUsed) {
+          if (revision === cacheRevision && complete && !res.fallbackUsed) {
             if (biliDomCache.size >= 500) biliDomCache.delete(biliDomCache.keys().next().value);
             biliDomCache.set(cacheKey, { trans: tr, phonetic: ph });
           }
@@ -268,6 +270,7 @@ export function createBilibiliContentAdapter() {
   }
 
   function clearSiteCache() {
+    cacheRevision++;
     biliDomCache.clear();
   }
 

@@ -2,7 +2,7 @@ import { saveErrorKey } from "../core/save-feedback.js";
 import { ensureOriginsPermission } from "../platform/permissions.js";
 import { getApi } from "../platform/api.js";
 import {
-  getRequiredOriginsForProvider,
+  getRequiredOriginsForProvider, providerConfig,
   mergeAppearance,
   mergeSettings
 } from "../core/constants.js";
@@ -20,6 +20,7 @@ import {
 import { createPopupStore } from "../features/popup/popup-store.js";
 import { createPlayerConnection } from "../features/popup/player-connection.js";
 import { createSubtitleListView } from "../features/popup/subtitle-list-view.js";
+import { populateProviders } from "../features/ui-shared/settings-fields.js";
 import { createPanelsController } from "../features/popup/panels-controller.js";
 
 (function initPopup() {
@@ -48,6 +49,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     btnOffM1000: document.getElementById("btn-off-m1000"),
     btnOffM500: document.getElementById("btn-off-m500"),
     btnOffReset: document.getElementById("btn-off-reset"),
+    btnOffAuto: document.getElementById("btn-off-auto"),
     btnOffP500: document.getElementById("btn-off-p500"),
     btnOffP1000: document.getElementById("btn-off-p1000"),
     btnAiAsr: document.getElementById("btn-ai-asr"),
@@ -59,6 +61,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     btnDownload: document.getElementById("btn-download"),
     downloadPanel: document.getElementById("download-panel"),
     dlFormat: document.getElementById("dl-format"),
+    dlProgress: document.getElementById("dl-progress"),
+    dlReview: document.getElementById("dl-review"),
+    btnPartial: document.getElementById("btn-download-partial"),
     btnTranslateFull: document.getElementById("btn-translate-full"),
     btnDoDownload: document.getElementById("btn-do-download"),
     btnRetranslate: document.getElementById("btn-retranslate"),
@@ -96,6 +101,12 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     valGlowSpeed: document.getElementById("val-glow-speed")
   };
 
+  populateProviders(els.translatorSelect);
+  function syncProvider() {
+    els.translatorSelect.value = store.state.settings.provider;
+    els.translatorSelect.title = t("tr_" + store.state.settings.provider);
+  }
+
   function t(key) {
     return dtT(store.state.settings.uiLang, key);
   }
@@ -125,11 +136,20 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     } else if (result?.success === false && result.error) {
       showStatus(result.error, true);
     }
+    if (msg.type === MSG.FOCUS_WORD && result?.success) {
+      const tab = await api.tabs.update(tabId, { active: true });
+      if (tab.windowId != null) await api.windows.update(tab.windowId, { focused: true });
+      if (!isFloatingMode) window.close();
+    }
     return result;
   }
 
   function renderToggleButtons() {
     const ps = store.state.pageState;
+    for (const [button, state] of [[els.btnEnable, ps.enabled], [els.btnLoop, ps.loopCurrent],
+      [els.btnAutoPause, ps.autoPause], [els.btnAiAsr, ps.aiAsrActive]]) {
+      button?.setAttribute("aria-pressed", String(!!state));
+    }
     els.btnEnable.textContent = ps.enabled ? t("btn_on") : t("btn_off");
     els.btnEnable.classList.toggle("active", ps.enabled);
     els.btnAutoPause.classList.toggle("active", ps.autoPause);
@@ -227,7 +247,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   window.addEventListener("keydown", (e) => {
     const ps = store.state.pageState;
     if (!ps.isWatchPage || !ps.enabled || !store.state.settings.enableShortcuts) return;
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey) return;
     const tag = document.activeElement?.tagName?.toUpperCase();
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     const sc = store.state.settings.shortcuts || {};
@@ -288,10 +308,8 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
         showStatus(t(saveErrorKey(err)), true);
         return;
       }
-      const needsKey =
-        (store.state.settings.provider === "gemini" && !store.state.settings.geminiKey) ||
-        (store.state.settings.provider === "groq" && !store.state.settings.groqKey);
-      if (needsKey) {
+      const key = providerConfig(store.state.settings.provider)?.keyField;
+      if (key && !store.state.settings[key]) {
         api.runtime.openOptionsPage();
         window.close();
       }
@@ -328,11 +346,17 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
         renderToggleButtons();
         renderTracks();
       }
-      if (els.translatorSelect) els.translatorSelect.value = store.state.settings.provider;
+      syncProvider();
       if (els.targetLangSelect) els.targetLangSelect.value = store.state.settings.targetLang || "vi";
     }
     if (changes.ltAppearance?.newValue) {
-      store.state.appearance = mergeAppearance(changes.ltAppearance.newValue);
+      const previous = store.state.appearance;
+      const next = mergeAppearance(changes.ltAppearance.newValue);
+      store.state.appearance = next;
+      if (!next.showPhonetic || previous.ipaAccent !== next.ipaAccent) {
+        for (const sub of store.state.pageState.subtitles) sub.phonetic = "";
+      }
+      subListView.redraw();
       panels.fillAppearanceInputs();
     }
   }, api);
@@ -342,6 +366,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     if (store.state.activeFrameId === null || !store.isMessageFromActiveTab(sender)) return;
     const ps = store.state.pageState;
 
+    if (msg.type === MSG.LT_POPUP_FULL_REFRESH) ps.trackId = msg.trackId;
+    if (msg.trackId != null && msg.trackId !== ps.trackId &&
+        [MSG.LT_POPUP_PATCH_INDICES, MSG.LT_POPUP_SYNC, MSG.LT_POPUP_ACTIVE].includes(msg.type)) return;
     if (msg.type === MSG.LT_ENABLED_STATE) {
       ps.enabled = !!msg.enabled;
       renderToggleButtons();
@@ -354,9 +381,17 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       ps.loopCurrent = !!msg.loopCurrent;
       renderToggleButtons();
     } else if (msg.type === MSG.LT_POPUP_PATCH_INDICES) {
-      subListView.patchIndices(msg.indices || [], msg.translations || [], msg.phonetics || []);
+      subListView.patchIndices(msg.indices || [], msg.translations || [], msg.phonetics || [], msg.skipped, msg.failed);
+      panels.updateDownloadProgress();
     } else if (msg.type === MSG.LT_POPUP_SYNC) {
-      ps.subtitles = msg.subtitles || [];
+      if (msg.append) {
+        if (msg.offset !== ps.subtitles.length) {
+          resolveAndConnectTab(store.state.activeTabId, true);
+          return;
+        }
+        ps.subtitles.push(...msg.append);
+      } else ps.subtitles = msg.subtitles || [];
+      panels.updateDownloadProgress(true);
       ps.activeIndex = msg.activeIndex ?? -1;
       subListView.render(true);
     } else if (msg.type === MSG.LT_POPUP_STATUS) {
@@ -365,6 +400,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       ps.tracks = msg.tracks || [];
       ps.currentTrackIndex = msg.currentTrackIndex || 0;
       ps.subtitles = msg.subtitles || [];
+      panels.updateDownloadProgress(true);
       ps.activeIndex = msg.activeIndex ?? -1;
       ps.isLrclibActive = !!msg.isLrclibActive;
       ps.lrcOffsetMs = msg.lrcOffsetMs || 0;
@@ -419,6 +455,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       store.state.pageState.activeIndex = -1;
     }
 
+    panels.updateDownloadProgress(true);
     renderToggleButtons();
     renderTracks();
     subListView.render(true);
@@ -448,12 +485,12 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     ) {
       store.state.appearance.showPhonetic = stored.ltSettings.showPhonetic;
     }
-    if (stored?.ltAppearance && !stored.ltAppearance.glowV2Migrated) {
+    if (stored?.ltAppearance?.appearanceVersion !== 3) {
       migrateGlowV2(api).catch(() => {});
     }
 
     applyDtI18n(store.state.settings.uiLang || "vi");
-    els.translatorSelect.value = store.state.settings.provider;
+    syncProvider();
     if (els.targetLangSelect) els.targetLangSelect.value = store.state.settings.targetLang || "vi";
     panels.fillAppearanceInputs();
 

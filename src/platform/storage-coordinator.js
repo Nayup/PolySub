@@ -4,6 +4,8 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SHORTCUTS,
   SHARED_STORAGE_KEYS,
+  validateProviderSettings,
+  validatedFields,
   mergeAppearance,
   mergeSettings
 } from "../core/constants.js";
@@ -56,6 +58,8 @@ export function pickValidatedSettingsPatch(patch, isExtPage) {
       throw new Error(`Invalid value for ${k}`);
     }
   }
+  validatedFields(out, DEFAULT_SETTINGS);
+  validateProviderSettings(out);
   return out;
 }
 
@@ -145,20 +149,25 @@ export function createStorageCoordinator(api = getApi()) {
       }
       if (op === STORAGE_OPS.MIGRATE_GLOW_V2) {
         return enqueueStorageKey(STORAGE_KEYS.APPEARANCE, async () => {
-          const res = await api.storage.local.get(STORAGE_KEYS.APPEARANCE);
-          const stored = res?.ltAppearance;
+          const { ltAppearance: stored, ltSettings } = await api.storage.local.get([STORAGE_KEYS.APPEARANCE, STORAGE_KEYS.SETTINGS]);
           const next = mergeAppearance(stored);
-          if (!stored || !stored.glowV2Migrated) {
+          if (typeof stored?.showPhonetic !== "boolean" && typeof ltSettings?.showPhonetic === "boolean") {
+            next.showPhonetic = ltSettings.showPhonetic;
+          }
+          if (stored?.appearanceVersion !== next.appearanceVersion || !stored.glowV2Migrated) {
             await api.storage.local.set({ [STORAGE_KEYS.APPEARANCE]: next });
           }
           return next;
         });
       }
       if (op === STORAGE_OPS.PATCH) {
-        const validated = pickValidatedAppearancePatch(payload, isExtPage);
+        const validated = validatedFields(pickValidatedAppearancePatch(payload, isExtPage), DEFAULT_APPEARANCE);
         return enqueueStorageKey(STORAGE_KEYS.APPEARANCE, async () => {
-          const res = await api.storage.local.get(STORAGE_KEYS.APPEARANCE);
+          const res = await api.storage.local.get([STORAGE_KEYS.APPEARANCE, STORAGE_KEYS.SETTINGS]);
           const current = mergeAppearance(res?.ltAppearance);
+          if (typeof res?.ltAppearance?.showPhonetic !== "boolean" && typeof res?.ltSettings?.showPhonetic === "boolean") {
+            current.showPhonetic = res.ltSettings.showPhonetic;
+          }
           const next = mergeAppearance({ ...current, ...validated });
           await api.storage.local.set({ [STORAGE_KEYS.APPEARANCE]: next });
           return next;
@@ -226,8 +235,9 @@ export function createStorageCoordinator(api = getApi()) {
       return enqueueStorageKey(STORAGE_KEYS.LYRICS_OFFSETS, async () => {
         const res = await api.storage.local.get(STORAGE_KEYS.LYRICS_OFFSETS);
         const map = res?.ltLyricsOffsets && typeof res.ltLyricsOffsets === "object" ? { ...res.ltLyricsOffsets } : {};
-        if (rounded === 0) delete map[videoId];
-        else map[videoId] = rounded;
+        // An explicit zero disables intro compensation for this video on reload.
+        delete map[videoId];
+        if (payload.offsetMs !== null) map[videoId] = rounded;
         const keys = Object.keys(map);
         if (keys.length > 250) delete map[keys[0]];
         await api.storage.local.set({ [STORAGE_KEYS.LYRICS_OFFSETS]: map });
@@ -255,6 +265,7 @@ export function createStorageCoordinator(api = getApi()) {
   }
 
   return {
+    publishCacheClear: () => enqueueStorageKey("ltCacheRevision", () => api.storage.local.set({ ltCacheRevision: Date.now() })),
     handleStorageMutate,
     enqueueStorageKey,
     enqueueAllStorageKeys

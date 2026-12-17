@@ -1,3 +1,5 @@
+import { DEFAULT_SETTINGS, providerConfig } from "./constants.js";
+
 export function isAllowedBiliSubUrl(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
   try {
@@ -29,18 +31,16 @@ export function hashString(str) {
 }
 
 export function getProviderModel(provider, settings = {}) {
-  if (provider === "gemini") return (settings.geminiModel || "gemini-2.5-flash").trim();
-  if (provider === "groq") return (settings.groqModel || "llama-3.3-70b-versatile").trim();
-  if (provider === "ollama") return (settings.ollamaModel || "qwen2.5:7b").trim();
-  if (provider === "custom") return (settings.customModel || "gpt-4o-mini").trim();
-  return "";
+  const def = providerConfig(provider);
+  const field = def?.modelKey;
+  return field ? settings[field]?.trim() || def.emptyModel || DEFAULT_SETTINGS[field] || "" : "";
 }
 
 function endpointKey(provider, settings) {
-  if (provider !== "ollama" && provider !== "custom") return "";
-  const raw = provider === "ollama"
-    ? (settings.ollamaUrl?.trim() || "http://localhost:11434").replace(/\/+$/, "")
-    : settings.customUrl?.trim() || "";
+  const def = providerConfig(provider);
+  if (!def?.urlKey) return "";
+  let raw = settings[def.urlKey]?.trim() || DEFAULT_SETTINGS[def.urlKey] || "";
+  if (def.baseUrl) raw = raw.replace(/\/+$/, "");
   try {
     const url = new URL(raw);
     url.hash = "";
@@ -52,10 +52,10 @@ function endpointKey(provider, settings) {
 }
 
 export function translationConfigKey(provider, settings = {}, sl, tl, needPhonetic = false, ipaAccent = "auto") {
-  const isAI = ["gemini", "groq", "ollama", "custom"].includes(provider);
+  const isAI = providerConfig(provider)?.isAI;
   return JSON.stringify([
-    2, provider, endpointKey(provider, settings), getProviderModel(provider, settings),
-    isAI ? hashString(settings.customPrompt) : "", settings.fallbackProvider || "auto",
+    needPhonetic ? 4 : 3, provider, endpointKey(provider, settings), getProviderModel(provider, settings),
+    settings.allowCloudForLocal === true, isAI ? hashString(settings.customPrompt) : "", settings.fallbackProvider || "auto",
     sl || "auto", tl || "vi", needPhonetic ? ipaAccent : ""
   ]);
 }
@@ -96,7 +96,12 @@ Danh sách đầu vào (${texts.length} dòng):
 ${JSON.stringify(texts)}`;
 }
 
+export function translationText(value) {
+  return typeof value === "string" && value.trim() !== "[object Object]" ? value.trim() : "";
+}
+
 export function extractJsonArray(rawText, expectedLength) {
+  if (typeof rawText !== "string") throw new Error("Invalid AI response");
   let cleaned = String(rawText || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
   const start = cleaned.indexOf("[");
   const end = cleaned.lastIndexOf("]");
@@ -108,17 +113,21 @@ export function extractJsonArray(rawText, expectedLength) {
     err.code = "LENGTH_MISMATCH";
     throw err;
   }
-  return arr.map((item) => (typeof item === "string" ? item.trim() : String(item ?? "").trim()));
+  const values = arr.map(translationText);
+  if (values.some((value) => !value)) {
+    throw Object.assign(new Error("Invalid translation row"), { code: "INVALID_ROW", values });
+  }
+  return values;
 }
 
-export function parseRetryAfterMs(headerVal) {
+export function parseRetryAfterMs(headerVal, capMs = 8000) {
   if (!headerVal) return 0;
   const sec = Number(headerVal);
-  if (Number.isFinite(sec) && sec > 0) return Math.min(8000, Math.round(sec * 1000));
+  if (Number.isFinite(sec) && sec > 0) return Math.min(capMs, Math.round(sec * 1000));
   const dt = Date.parse(headerVal);
   if (!Number.isNaN(dt)) {
     const diff = dt - Date.now();
-    if (diff > 0) return Math.min(8000, diff);
+    if (diff > 0) return Math.min(capMs, diff);
   }
   return 0;
 }

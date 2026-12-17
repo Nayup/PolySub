@@ -1,5 +1,5 @@
 import { LANG_NAMES } from "../../core/constants.js";
-import { buildBatchPrompt, extractJsonArray } from "../../core/translator-utils.js";
+import { buildBatchPrompt, extractJsonArray, getProviderModel } from "../../core/translator-utils.js";
 import { callGemini } from "./gemini.js";
 import { callOpenAICompatible } from "./openai-compat.js";
 import { callOllama } from "./ollama.js";
@@ -14,7 +14,7 @@ export async function runAIText(prompt, settings, expectJson = false) {
       prompt,
       "https://api.groq.com/openai/v1/chat/completions",
       key,
-      settings.groqModel?.trim() || "llama-3.3-70b-versatile",
+      getProviderModel(p, settings),
       "Groq", settings.signal
     );
   }
@@ -26,7 +26,7 @@ export async function runAIText(prompt, settings, expectJson = false) {
       prompt,
       url,
       settings.customKey?.trim(),
-      settings.customModel?.trim() || "gpt-4o-mini",
+      getProviderModel(p, settings),
       "Custom AI", settings.signal
     );
   }
@@ -39,6 +39,8 @@ export async function translateAIBatch(texts, tl, settings, depth = 0) {
   try {
     return extractJsonArray(raw, texts.length);
   } catch (err) {
+    // Exact length preserves alignment. Let the service retry only bad rows.
+    if (err.code === "INVALID_ROW") return err.values;
     if (texts.length > 1 && depth < 2) {
       const mid = Math.ceil(texts.length / 2);
       const left = await translateAIBatch(texts.slice(0, mid), tl, settings, depth + 1);
@@ -52,6 +54,7 @@ export async function translateAIBatch(texts, tl, settings, depth = 0) {
         settings,
         false
       );
+      if (typeof simpleRaw !== "string" || /^\s*(?:\[|\{|null\s*$)/.test(simpleRaw)) return [""];
       return [simpleRaw.trim().replace(/^["']|["']$/g, "")];
     }
     throw err;

@@ -1,9 +1,11 @@
-import { getRequiredOriginsForProvider } from "../../core/constants.js";
+import { DEFAULT_SETTINGS, getRequiredOriginsForProvider } from "../../core/constants.js";
+import { populateProviders } from "../ui-shared/settings-fields.js";
 import { MSG } from "../../core/messages.js";
 import { sendRuntimeMessage } from "../../platform/messaging.js";
 
 export function createProvidersTab({ store, api, saveSettingsPatch, requestOriginsIfNeeded, showToast, t }) {
   const pvProvider = document.getElementById("pv-provider");
+  populateProviders(pvProvider);
   const pvMymemoryEmail = document.getElementById("pv-mymemory-email");
   const pvGeminiKey = document.getElementById("pv-gemini-key");
   const pvGeminiModel = document.getElementById("pv-gemini-model");
@@ -31,6 +33,8 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
     if (prUnsavedBadge) prUnsavedBadge.style.display = store.prDirty ? "inline-block" : "none";
   }
 
+  let originalFields = {};
+
   function fillProviders() {
     const s = store.settings;
     pvProvider.value = s.provider;
@@ -46,7 +50,8 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
     pvCustomModel.value = s.customModel;
     if (pvWhisperMode) pvWhisperMode.value = s.whisperMode || "groq";
     if (pvWhisperLang) pvWhisperLang.value = s.whisperLang || "auto";
-    if (pvWhisperUrl) pvWhisperUrl.value = s.whisperLocalUrl || "http://localhost:8000/v1/audio/transcriptions";
+    if (pvWhisperUrl) pvWhisperUrl.value = s.whisperLocalUrl || DEFAULT_SETTINGS.whisperLocalUrl;
+    originalFields = collectProviderPatch();
   }
 
   function fillPrompt() {
@@ -79,11 +84,11 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
       provider: pvProvider.value,
       mymemoryEmail: pvMymemoryEmail ? pvMymemoryEmail.value.trim() : "",
       geminiKey: pvGeminiKey.value.trim(),
-      geminiModel: pvGeminiModel.value.trim() || "gemini-2.5-flash",
+      geminiModel: pvGeminiModel.value.trim() || DEFAULT_SETTINGS.geminiModel,
       groqKey: pvGroqKey.value.trim(),
-      groqModel: pvGroqModel.value.trim() || "llama-3.3-70b-versatile",
+      groqModel: pvGroqModel.value.trim() || DEFAULT_SETTINGS.groqModel,
       ollamaUrl: pvOllamaUrl.value.trim() || "http://localhost:11434",
-      ollamaModel: pvOllamaModel.value.trim() || "qwen2.5:7b",
+      ollamaModel: pvOllamaModel.value.trim() || DEFAULT_SETTINGS.ollamaModel,
       customUrl: pvCustomUrl.value.trim(),
       customKey: pvCustomKey.value.trim(),
       customModel: pvCustomModel.value.trim()
@@ -94,9 +99,15 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
     return patch;
   }
 
+  function changedFields(fields) {
+    // A different tab may have saved a newer configuration while this draft was open.
+    return Object.fromEntries(Object.entries(fields).filter(([key, value]) => originalFields[key] !== value));
+  }
+
   document.getElementById("btn-save-providers")?.addEventListener("click", async () => {
-    const fields = collectProviderPatch();
-    const patch = Object.fromEntries(Object.entries(fields).filter(([key, value]) => store.settings[key] !== value));
+    const draft = collectProviderPatch();
+    const patch = changedFields(draft);
+    const fields = { ...store.settings, ...patch };
     const origins = getRequiredOriginsForProvider(fields.provider, fields);
     const changedWhisper = "whisperMode" in patch || "whisperLang" in patch ||
       ("whisperLocalUrl" in patch && fields.whisperMode === "local");
@@ -104,12 +115,14 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
     if (!await requestOriginsIfNeeded([...new Set(required)])) return;
     if (await saveSettingsPatch(patch)) {
       const latest = collectProviderPatch();
-      setPvDirty(Object.keys(fields).some((key) => fields[key] !== latest[key]));
+      originalFields = draft;
+      setPvDirty(Object.keys(changedFields(latest)).length > 0);
+      if (!store.pvDirty) fillProviders();
     }
   });
 
   document.getElementById("btn-test-provider")?.addEventListener("click", async () => {
-    const settings = { ...store.settings, ...collectProviderPatch() };
+    const settings = { ...store.settings, ...changedFields(collectProviderPatch()) };
     const resEl = document.getElementById("test-result");
     resEl.textContent = "";
     if (!await requestOriginsIfNeeded(getRequiredOriginsForProvider(settings.provider, settings))) return;
@@ -129,7 +142,7 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
 
   document.getElementById("btn-clear-cache")?.addEventListener("click", () => {
     api.runtime.sendMessage({ type: MSG.CLEAR_CACHE }, (res) => {
-      if (res?.success) showToast(t("toast_cache_cleared"));
+      showToast(t(!api.runtime.lastError && res?.success ? "toast_cache_cleared" : "status_conn_err"));
     });
   });
 

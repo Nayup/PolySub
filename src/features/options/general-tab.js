@@ -1,6 +1,10 @@
 import { LANG_LABELS, OPTIONAL_PROVIDER_ORIGINS, PROVIDER_LABELS } from "../../core/constants.js";
 
 export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNeeded, onAfterGeneralSave }) {
+  const allowCloud = document.getElementById("allow-cloud");
+  allowCloud.addEventListener("change", async () => {
+    if (!await saveSettingsPatch({ allowCloudForLocal: allowCloud.checked })) fill();
+  });
   const optUiLang = document.getElementById("opt-ui-lang");
   const optTargetLang = document.getElementById("opt-target-lang");
   const optTheme = document.getElementById("opt-theme");
@@ -43,6 +47,7 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
 
   function fill() {
     const s = store.settings;
+    allowCloud.checked = !!s.allowCloudForLocal;
     optUiLang.value = s.uiLang || "vi";
     optTargetLang.value = s.targetLang;
     optTheme.value = s.theme;

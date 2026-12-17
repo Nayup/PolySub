@@ -31,6 +31,7 @@ function createBgContractHarness(storedSettings, fetchImpl) {
     URLSearchParams,
     AbortController,
     TextDecoder,
+    TextEncoder,
     Blob,
     FormData,
     Uint8Array,

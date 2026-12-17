@@ -12,6 +12,7 @@ export function createPlaybackSync({
   onMaybeTranslateNextWindow,
   onTranslateFromIndex
 }) {
+  const hidden = () => typeof document !== "undefined" && document.hidden;
   let syncRafId = null;
   let boundaryTimer = null;
 
@@ -22,7 +23,7 @@ export function createPlaybackSync({
     }
     const v = store.playback.videoEl;
     const subs = store.track.subtitles;
-    if (!v || v.paused || v.ended || !store.config.enabled || subs.length === 0) {
+    if (!v || v.paused || v.ended || !store.canProcess() || subs.length === 0 || hidden()) {
       return;
     }
     const rate = Math.max(0.25, v.playbackRate || 1);
@@ -55,7 +56,7 @@ export function createPlaybackSync({
 
   function syncLoop() {
     const v = store.playback.videoEl;
-    if (!store.canProcess() || !v || v.paused || v.ended) {
+    if (!store.canProcess() || !v || v.paused || v.ended || hidden() || !store.track.subtitles.length) {
       syncRafId = null;
       return;
     }
@@ -67,6 +68,7 @@ export function createPlaybackSync({
     if (!store.canProcess() || !store.track.subtitles.length) return;
     const useGlow = (store.config.appearance.glowMode || "none") !== "none";
     checkSubtitleTick();
+    if (hidden() || store.playback.videoEl?.paused) return;
     if (useGlow) {
       if (syncRafId !== null) return;
       syncRafId = requestAnimationFrame(syncLoop);
@@ -189,11 +191,17 @@ export function createPlaybackSync({
     }
   }
 
-  const boundVideos = new WeakSet();
+  let boundVideo;
+  const removers = [];
+  function unbindVideoEvents() {
+    stopSyncTimer();
+    for (const remove of removers.splice(0)) remove();
+    boundVideo = null;
+  }
   function bindVideoEvents() {
     const v = getVideoElement();
-    if (v === store.playback.videoEl && (!v || boundVideos.has(v))) return;
-    stopSyncTimer();
+    if (v === store.playback.videoEl && v === boundVideo) return;
+    unbindVideoEvents();
     store.playback.videoEl = v;
     if (!v) {
       store.playback.activeIndex = -1;
@@ -201,18 +209,20 @@ export function createPlaybackSync({
       onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: -1 });
       return;
     }
-    if (!boundVideos.has(v)) {
-      boundVideos.add(v);
-      attachVideoEvents(v);
-    }
-    if (!v.paused && !document.hidden) startSyncTimer();
+    boundVideo = v;
+    attachVideoEvents(v);
+    if (!v.paused && !hidden()) startSyncTimer();
     else checkSubtitleTick();
   }
 
   function attachVideoEvents(v) {
-    const listen = (type, handler) => v.addEventListener(type, () => {
-      if (store.playback.videoEl === v && store.canProcess()) handler();
-    });
+    const listen = (type, handler) => {
+      const listener = () => {
+        if (store.playback.videoEl === v && store.canProcess()) handler();
+      };
+      v.addEventListener(type, listener);
+      removers.push(() => v.removeEventListener?.(type, listener));
+    };
 
     listen("play", startSyncTimer);
     listen("playing", () => {
@@ -221,12 +231,7 @@ export function createPlaybackSync({
     });
     listen("pause", stopSyncTimer);
     listen("ended", stopSyncTimer);
-    listen("waiting", () => {
-      if (boundaryTimer) {
-        clearTimeout(boundaryTimer);
-        boundaryTimer = null;
-      }
-    });
+    listen("waiting", stopSyncTimer);
     listen("ratechange", () => {
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
     });
@@ -238,7 +243,7 @@ export function createPlaybackSync({
     });
     listen("seeked", onVideoSeeked);
     listen("timeupdate", () => {
-      if (syncRafId !== null && !document.hidden) return;
+      if (syncRafId !== null || (hidden() && !store.playback.loopCurrent && !store.playback.autoPause)) return;
       checkSubtitleTick();
     });
   }
@@ -353,6 +358,7 @@ export function createPlaybackSync({
 
   return {
     bindVideoEvents,
+    unbindVideoEvents,
     startSyncTimer,
     stopSyncTimer,
     scheduleBoundaryTick,

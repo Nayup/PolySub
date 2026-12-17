@@ -1,6 +1,7 @@
-import { LANG_NAMES } from "../../core/constants.js";
+import { withRequestBudget } from "../../providers/http.js";
+import { restrictCloud, LANG_NAMES, providerConfig, validateProviderSettings } from "../../core/constants.js";
 import { detectTextMatchesTarget, isSameLanguage } from "../../core/language.js";
-import { buildTranslationCacheKey, dedupeBatchTexts, getFallbackChain } from "../../core/translator-utils.js";
+import { buildTranslationCacheKey, dedupeBatchTexts, getFallbackChain, translationText } from "../../core/translator-utils.js";
 import { TRANS_CACHE_TTL_MS } from "../../platform/idb-cache.js";
 import { requireProviderPermission } from "../../platform/permissions.js";
 import { fetchPhoneticsBatch, translateGoogleSingle } from "../../providers/translation/google.js";
@@ -25,7 +26,12 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
     await requireProviderPermission(providerId, settings, api);
     settings.signal?.throwIfAborted();
     const provider = providerRegistry.get(providerId);
-    return await provider.translateBatch(texts, normalizeProviderSourceLang(sl), tl, settings);
+    if (!provider) throw new Error("Unknown translation provider");
+    const source = normalizeProviderSourceLang(sl);
+    if (source === "auto" && providerConfig(providerId)?.supportsAuto === false) {
+      throw new Error(providerId + " requires a source language (auto unsupported)");
+    }
+    return await provider.translateBatch(texts, source, tl, settings);
   }
 
   // Reserve each line before the first IndexedDB read. A later forced refresh
@@ -41,7 +47,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
       const missing = [];
       for (const row of rows) {
         const hit = hits.get(row.key);
-        if (!hit?.[field]) {
+        if (!translationText(hit?.[field])) {
           missing.push(row);
           continue;
         }
@@ -49,15 +55,16 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
         if (owns(row)) cacheStore.l1Set(cacheStore.l1TransCache, row.key, hit);
       }
       if (!missing.length) return;
-      const { values, fallbackUsed } = await fetchRows(missing.map((r) => r.text));
+      const { values, fallbackIds, error, details } = await fetchRows(missing.map((r) => r.text));
       settings.signal?.throwIfAborted();
       const records = [];
       missing.forEach((row, i) => {
-        const value = values[i] || "";
-        row.value = { [field]: value, fallbackUsed };
-        if (!value || fallbackUsed || !owns(row)) return;
+        const value = translationText(values[i]);
+        const fallbackUsed = fallbackIds?.[i];
+        row.value = { [field]: value, detail: details?.[i], fallbackUsed, error: value ? null : error };
+        if (!value || fallbackUsed || (row.value.detail && row.value.detail.accent !== row.value.detail.requested) || !owns(row)) return;
         cacheStore.l1Set(cacheStore.l1TransCache, row.key, row.value);
-        records.push({ k: row.key, [field]: value, ts: Date.now() });
+        records.push({ k: row.key, [field]: value, detail: row.value.detail, ts: Date.now() });
       });
       if (records.length) cacheStore.idbPutMany("translations", records, 12000).catch(() => {});
     } finally {
@@ -72,11 +79,11 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
       const key = keyFor(text);
       if (!forceRefresh) {
         const active = pending.get(key);
-        if (active && active.signal === settings.signal) return active;
+        if (active && active.signal === settings.generation) return active;
         const hit = cacheStore.l1TransCache.get(key);
-        if (hit?.[field]) return { value: hit };
+        if (translationText(hit?.[field])) return { value: hit };
       }
-      const row = { text, key, signal: settings.signal };
+      const row = { text, key, signal: settings.generation };
       pending.set(key, row);
       fresh.push(row);
       return row;
@@ -90,34 +97,60 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
   }
 
   async function translateWithFallback(provider, texts, sl, tl, settings) {
-    try {
-      return { values: await runProviderBatch(provider, texts, sl, tl, settings) };
-    } catch (err) {
-      settings.signal?.throwIfAborted();
-      if (err.code === "PERMISSION_REQUIRED") throw err;
-      for (const fb of getFallbackChain(provider, settings.fallbackProvider)) {
-        try {
-          return { values: await runProviderBatch(fb, texts, sl, tl, settings), fallbackUsed: fb };
-        } catch {
-          settings.signal?.throwIfAborted();
+    const values = texts.map(() => "");
+    const fallbackIds = texts.map(() => null);
+    let pendingIndices = texts.map((_, i) => i);
+    let primaryError;
+    for (const id of [provider, ...getFallbackChain(provider, restrictCloud(settings) ? "none" : settings.fallbackProvider)]) {
+      if (!pendingIndices.length) break;
+      try {
+        const translated = await runProviderBatch(id, pendingIndices.map((i) => texts[i]), sl, tl, settings);
+        if (!Array.isArray(translated) || translated.length !== pendingIndices.length) {
+          throw new Error("Translation count mismatch");
+        }
+        pendingIndices.forEach((index, k) => {
+          values[index] = translationText(translated[k]);
+          if (values[index] && id !== provider) fallbackIds[index] = id;
+        });
+        pendingIndices = pendingIndices.filter((index) => !values[index]);
+        if (pendingIndices.length && id === provider) primaryError = new Error("Missing or invalid translation");
+      } catch (err) {
+        settings.signal?.throwIfAborted();
+        if (id === provider) {
+          primaryError = err;
+          if (err.code === "PERMISSION_REQUIRED") break;
         }
       }
-      throw err;
     }
+    return { values, fallbackIds, error: primaryError };
   }
 
-  async function runBatchTranslate(texts, sl, tl, settings, options = {}) {
+  function runBatchTranslate(texts, sl, tl, settings, options = {}) {
+    return withRequestBudget(settings.signal, signal =>
+      runBatch(texts, sl, tl, { ...settings, generation: settings.signal, signal }, options));
+  }
+
+  async function runBatch(texts, sl, tl, settings, options) {
     const provider = settings.provider || "google";
     const needTranslation = options.needTranslation !== false;
     const needPhonetic = options.needPhonetic ?? !!settings.showPhonetic;
     const ipaAccent = options.ipaAccent || "auto";
     const lines = texts.map((text) => String(text || "").trim());
     const translations = lines.map(() => "");
+    const phoneticDetails = [];
     const phonetics = lines.map(() => "");
     const sameLang = isSameLanguage(sl, tl);
-    const skipped = lines.map((line) => !line || sameLang || (sl === "auto" && detectTextMatchesTarget(line, tl)));
+    const skipReasons = lines.map((line) => {
+      if (!line) return "empty";
+      if (sameLang) return "same-language";
+      if (!/[\p{L}\p{N}]/u.test(line)) return "symbols";
+      if (sl === "auto" && detectTextMatchesTarget(line, tl)) return "target-language";
+      return null;
+    });
+    const skipped = skipReasons.map(Boolean);
     const phoneticStatus = lines.map((line) => {
       if (!needPhonetic) return "off";
+      if (restrictCloud(settings) && phoneticRegistry?.resolveForLine?.(line, sl)?.type !== "ipa") return "unsupported";
       if (!line || (phoneticRegistry?.resolveForLine && !phoneticRegistry.resolveForLine(line, sl))) return "unsupported";
       return "retry";
     });
@@ -126,6 +159,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
 
     async function fillTranslations() {
       if (!needTranslation) return;
+      validateProviderSettings(settings);
       const list = lines.filter((_, i) => !skipped[i]);
       const rows = await cachedRows(list,
         (text) => buildTranslationCacheKey(provider, settings, sl, tl, text),
@@ -137,23 +171,34 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
         const row = rows[j++];
         translations[i] = row.tr;
         if (row.fallbackUsed) fallbackUsed = row.fallbackUsed;
+        if (row.error) translationError = row.error.message;
       });
+      if (translationError && !translations.some(Boolean) && !skipped.some(Boolean)) throw rows.find((r) => r.error).error;
     }
 
     async function fillPhonetics() {
       if (!needPhonetic) return;
+      const details = [];
       const list = lines.filter((_, i) => phoneticStatus[i] === "retry");
       const rows = await cachedRows(list,
         (text) => buildTranslationCacheKey(provider, settings, sl, tl, text, true, ipaAccent),
         "ph", settings, options.forceRefresh,
-        async (batch) => ({ values: await runPhoneticsBatch(batch, sl, tl, {
-          ipaAccent, signal: settings.signal, allowOnlineOov: options.allowOnlineOov ?? needTranslation
+        async (batch) => ({ details, values: await runPhoneticsBatch(batch, sl, tl, { details,
+          ipaAccent, signal: settings.signal, allowOnlineOov: !restrictCloud(settings) && (options.allowOnlineOov ?? needTranslation)
         }) }));
       let j = 0;
       phoneticStatus.forEach((status, i) => {
         if (status !== "retry") return;
+        phoneticDetails[i] = rows[j].detail;
         phonetics[i] = rows[j++].ph;
-        if (phonetics[i]) phoneticStatus[i] = "ready";
+        if (phonetics[i]) {
+          // Keep the provider API slash-delimited. In the UI only wrap actual IPA.
+          if (phoneticDetails[i] && /[⟨≈]/.test(phonetics[i])) {
+            phonetics[i] = phonetics[i].slice(1, -1).split(/(⟨[^⟩]*⟩|≈\S+)/u)
+              .map((part, k) => k % 2 || !part.trim() ? part : part.replace(/\S.*\S|\S/u, "/$&/")).join("");
+          }
+          phoneticStatus[i] = "ready";
+        }
       });
     }
 
@@ -167,7 +212,9 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
       fillPhonetics().catch(() => {})
     ]);
     settings.signal?.throwIfAborted();
-    return { translations, phonetics, skipped, phoneticStatus, fallbackUsed, translationError };
+    const translationStatus = translations.map((value, i) =>
+      !needTranslation ? "off" : skipped[i] ? "skipped" : value ? "ready" : "error");
+    return { translations, phonetics, phoneticDetails, skipped, skipReasons, translationStatus, phoneticStatus, fallbackUsed, translationError };
   }
 
   function decodeBasicHtmlEntities(str) {
@@ -245,6 +292,11 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
 
   async function lookupWord(text, sl, tl, settings, contextSentence = "", options = {}) {
     const ipaAccent = options.ipaAccent || "auto";
+    if (restrictCloud(settings)) {
+      const [translation] = await runProviderBatch(settings.provider, [text], sl, tl, settings);
+      if (!translationText(translation)) throw new Error("Local translation unavailable");
+      return { translation, detectedLang: sl, dictEntries: [], examples: [], phonetic: "", aiContextNote: "" };
+    }
     const translateSl = normalizeProviderSourceLang(sl);
     let mainTranslation = "";
     let phonetic = "";
@@ -309,7 +361,7 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
     if (!mainTranslation) throw new Error("Không nhận được bản dịch");
 
     let aiContextNote = "";
-    const isAI = ["gemini", "groq", "ollama", "custom"].includes(settings.provider);
+    const isAI = providerConfig(settings.provider)?.isAI;
     if (isAI) {
       try {
         const langName = LANG_NAMES[tl] || tl;
@@ -378,5 +430,9 @@ Hãy trả về DUY NHẤT một JSON object hợp lệ (không markdown) theo �
     };
   }
 
-  return { runBatchTranslate, lookupWord };
+  return {
+    runBatchTranslate,
+    lookupWord: (text, sl, tl, settings, ...args) => withRequestBudget(settings.signal, signal =>
+      lookupWord(text, sl, tl, { ...settings, signal }, ...args))
+  };
 }

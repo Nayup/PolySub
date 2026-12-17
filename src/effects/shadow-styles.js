@@ -135,6 +135,7 @@ export const SHADOW_OVERLAY_CSS = `
   .lt-overlay-phonetic .lt-word {
     cursor: default;
   }
+  .lt-overlay-orig .lt-word:focus-visible { outline: 2px solid #67e8c4; outline-offset: 2px; }
   .lt-overlay-orig .lt-word:hover {
     background-color: rgba(var(--lt-glow-rgb), 0.24);
     color: var(--lt-glow-color) !important;

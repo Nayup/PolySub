@@ -20,6 +20,7 @@ export function createLyricsService({ cacheStore }) {
     if (!forceRefresh) {
       if (cacheStore.l1LyricsCache.has(cacheKey)) return cacheStore.l1LyricsCache.get(cacheKey);
       const hits = await cacheStore.idbGetMany("lyrics", [cacheKey], LYRICS_CACHE_TTL_MS);
+      signal?.throwIfAborted();
       const rec = hits.get(cacheKey);
       if (rec?.data) {
         cacheStore.l1Set(cacheStore.l1LyricsCache, cacheKey, rec.data);

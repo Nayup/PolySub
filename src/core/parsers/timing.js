@@ -45,32 +45,56 @@ export function buildWordTimeline(sub, tokens, glowSpeed = 1) {
   return starts.map((startMs, i) => ({ startMs, endMs: starts[i + 1] ?? endMs }));
 }
 
+// Some sources serialize seconds as decimal strings. Missing or invalid times
+// must never become cues at the start of a video.
+export function parseMediaTime(value, scale = 1) {
+  if (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim())) value = Number(value);
+  if (!Number.isFinite(value) || value < 0) return NaN;
+  const ms = Math.round(value * scale);
+  return Number.isSafeInteger(ms) ? ms : NaN;
+}
+
 export function clampOverlappingSubs(subs) {
-  for (let i = 0; i < subs.length - 1; i++) {
-    const nextStart = subs[i + 1].startMs;
-    if (subs[i].endMs >= nextStart && nextStart > subs[i].startMs) {
-      subs[i].endMs = Math.max(subs[i].startMs, nextStart - 10);
+  const ordered = subs.filter((s) => Number.isFinite(s.startMs) && s.startMs >= 0 &&
+    Number.isFinite(s.endMs) && s.endMs > s.startMs).sort((a, b) => a.startMs - b.startMs);
+  const timeline = [];
+  for (const sub of ordered) {
+    const prev = timeline.at(-1);
+    if (prev && prev.startMs === sub.startMs) {
+      // Simultaneous native lines share a single display interval.
+      prev.endMs = Math.max(prev.endMs, sub.endMs);
+      if (prev.text !== sub.text) {
+        prev.text += " " + sub.text;
+        prev.trans = "";
+        prev.phonetic = "";
+        if (prev.words || sub.words) prev.words = null;
+      } else if (!prev.words && sub.words) prev.words = sub.words;
+      continue;
     }
+    if (prev && prev.endMs >= sub.startMs) {
+      // Leave the usual 10 ms gap, shortened for very short cues.
+      const gap = Math.min(10, Math.floor((sub.startMs - prev.startMs) / 2));
+      prev.endMs = sub.startMs - gap;
+    }
+    timeline.push(sub);
   }
-  return subs;
+  return timeline;
 }
 
 export function findSubtitleIndex(subs, ms, cur = -1) {
-  const n = subs ? subs.length : 0;
-  if (n === 0) return -1;
-  if (cur >= 0 && cur < n) {
-    if (ms >= subs[cur].startMs && ms <= subs[cur].endMs) return cur;
-    if (cur + 1 < n && ms >= subs[cur + 1].startMs && ms <= subs[cur + 1].endMs) return cur + 1;
-  }
-  let lo = 0;
-  let hi = n - 1;
-  while (lo <= hi) {
+  const n = subs?.length || 0;
+  if (!n || !Number.isFinite(ms)) return -1;
+  // A hint is valid only if no later cue has started. The binary search uses
+  // the same rightmost-start rule, including while seeking backwards.
+  if (cur >= 0 && cur < n && subs[cur].startMs <= ms &&
+      (cur + 1 === n || ms < subs[cur + 1].startMs)) return ms <= subs[cur].endMs ? cur : -1;
+  let lo = 0, hi = n;
+  while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (ms < subs[mid].startMs) hi = mid - 1;
-    else if (ms > subs[mid].endMs) lo = mid + 1;
-    else return mid;
+    if (subs[mid].startMs <= ms) lo = mid + 1;
+    else hi = mid;
   }
-  return -1;
+  return lo > 0 && ms <= subs[lo - 1].endMs ? lo - 1 : -1;
 }
 
 export function findNearestSubtitleIndex(subs, ms, cur = -1) {

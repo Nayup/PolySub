@@ -1,3 +1,4 @@
+import { restrictCloud } from "../../core/constants.js";
 import { saveErrorKey } from "../../core/save-feedback.js";
 import { MSG } from "../../core/messages.js";
 import { inferSpeechLang } from "../../core/language.js";
@@ -64,6 +65,15 @@ export function createDictPopup({
       pStyle.textContent = SHADOW_POPUP_CSS;
       popupEl = document.createElement("div");
       popupEl.id = "lt-dict-popup";
+      popupEl.setAttribute("role", "dialog");
+      popupEl.setAttribute("aria-label", t("sc_click"));
+      popupEl.addEventListener("keydown", e => {
+        if (e.key === "Escape" && !e.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          hide();
+        }
+      });
       popupEl.style.display = "none";
       popupShadow.append(pStyle, popupEl);
 
@@ -90,8 +100,11 @@ export function createDictPopup({
   }
 
   let lookupId = 0;
+  let returnTo;
   function hide() {
     lookupId++;
+    if (popupShadow?.activeElement) returnTo?.focus({ preventScroll: true });
+    returnTo = null;
     if (popupEl) popupEl.style.display = "none";
   }
 
@@ -125,7 +138,7 @@ export function createDictPopup({
     closeBtn.type = "button";
     closeBtn.className = "lt-speak-btn lt-close-btn";
     closeBtn.textContent = "✕";
-    closeBtn.setAttribute("aria-label", "Close");
+    closeBtn.setAttribute("aria-label", t("close_panel"));
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       hide();
@@ -140,7 +153,9 @@ export function createDictPopup({
     const msgEl = document.createElement("span");
     msgEl.textContent = message;
     row.append(msgEl, createCloseBtn());
+    row.setAttribute("role", "status");
     popupEl.appendChild(row);
+    if (returnTo) row.querySelector("button").focus({ preventScroll: true });
   }
 
   function handleWordClick(rawWord, targetRect, contextSentence = "") {
@@ -156,15 +171,14 @@ export function createDictPopup({
     ensurePopupHost();
     if (!popupEl) return;
 
+    const focus = document.activeElement?.shadowRoot?.activeElement;
+    returnTo = focus?.classList.contains("lt-word") ? focus : null;
     renderSimpleStatus("...");
     positionPopupNearRect(targetRect);
+    if (returnTo) popupEl.querySelector("button").focus({ preventScroll: true });
 
-    const currentTrack = store.track.tracks[store.track.currentTrackIndex];
-    const sourceLang = store.track.isLrclibActive
-      ? "auto"
-      : currentTrack?.languageCode
-        ? currentTrack.languageCode.replace(/^ai-/, "")
-        : defaultSiteLang;
+    const selection = store.track.selection;
+    const sourceLang = (store.track.currentLang || defaultSiteLang || "auto").replace(/^ai-/, "");
     const tl = store.config.settings.targetLang || "vi";
 
     sendBgMessage({
@@ -175,7 +189,8 @@ export function createDictPopup({
       targetLang: tl
     })
       .then((res) => {
-        if (lookupId !== id || !store.canProcess()) return;
+        if (lookupId !== id || selection !== store.track.selection || !store.canProcess()) return;
+        const focusResult = !!popupShadow.activeElement;
         popupEl.textContent = "";
         if (!res || !res.success) {
           renderSimpleStatus(t("status_word_err") + (res?.error ? ` (${res.error})` : "."));
@@ -193,7 +208,7 @@ export function createDictPopup({
         const resolvedSpeakLang = inferSpeechLang(
           cleanWord,
           res.detectedLang || "",
-          currentTrack?.languageCode || "",
+          sourceLang,
           defaultSiteLang !== "auto" ? defaultSiteLang : "en-US"
         );
 
@@ -201,6 +216,7 @@ export function createDictPopup({
         saveBtn.className = "lt-speak-btn";
         saveBtn.textContent = "☆";
         saveBtn.title = t("save_word");
+        saveBtn.setAttribute("aria-label", saveBtn.title);
         const saveStatus = document.createElement("div");
         saveStatus.setAttribute("role", "status");
         saveBtn.addEventListener("click", async () => {
@@ -219,6 +235,9 @@ export function createDictPopup({
             });
             saveBtn.textContent = "★";
             saveBtn.title = t("saved_word");
+            saveBtn.setAttribute("aria-label", saveBtn.title);
+            saveStatus.textContent = saveBtn.title;
+            if (returnTo) actionBtns.querySelector(".lt-close-btn")?.focus();
             saveBtn.style.color = "#ecd08b";
           } catch (err) {
             saveBtn.disabled = false;
@@ -231,13 +250,15 @@ export function createDictPopup({
         speakBtn.className = "lt-speak-btn";
         speakBtn.textContent = "🔊";
         speakBtn.title = resolvedSpeakLang;
+        speakBtn.setAttribute("aria-label", t("speak_action"));
         speakBtn.addEventListener("click", () => {
-          speakText(cleanWord, resolvedSpeakLang, { sendBgMessage });
+          speakText(cleanWord, resolvedSpeakLang, { sendBgMessage, localOnly: restrictCloud(store.config.settings) });
         });
 
         actionBtns.append(saveBtn, speakBtn, createCloseBtn());
         header.append(wordTitle, actionBtns);
         popupEl.append(header, saveStatus);
+        if (focusResult) saveBtn.focus({ preventScroll: true });
 
         if (res.phonetic) {
           const phon = document.createElement("div");
@@ -296,7 +317,7 @@ export function createDictPopup({
             exSpeak.title = resolvedSpeakLang;
             exSpeak.addEventListener("click", (ev) => {
               ev.stopPropagation();
-              speakText(ex.orig, resolvedSpeakLang, { sendBgMessage });
+              speakText(ex.orig, resolvedSpeakLang, { sendBgMessage, localOnly: restrictCloud(store.config.settings) });
             });
 
             row.append(orig, exSpeak);
@@ -315,7 +336,7 @@ export function createDictPopup({
         positionPopupNearRect(targetRect);
       })
       .catch((err) => {
-        if (lookupId !== id || !store.canProcess()) return;
+        if (lookupId !== id || selection !== store.track.selection || !store.canProcess()) return;
         renderSimpleStatus(`${t("status_conn_err")}: ${err?.message || ""}`);
         positionPopupNearRect(targetRect);
       });

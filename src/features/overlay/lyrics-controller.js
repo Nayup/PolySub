@@ -1,4 +1,5 @@
 import { MSG } from "../../core/messages.js";
+import { clampOverlappingSubs } from "../../core/parsers/timing.js";
 import { parseLrc } from "../../core/parsers/lrc.js";
 
 export function createLyricsController({
@@ -19,7 +20,7 @@ export function createLyricsController({
     if (!videoId) return null;
     try {
       const map = await getSavedOffsets();
-      if (map && typeof map[videoId] === "number") return map[videoId];
+      if (map && Number.isFinite(map[videoId])) return map[videoId];
     } catch {}
     return null;
   }
@@ -45,6 +46,7 @@ export function createLyricsController({
       await saveOffset(meta.videoId, newOffsetMs);
       if (subs !== store.track.subtitles) return;
     }
+    if (newOffsetMs === null) newOffsetMs = store.config.settings.enableSponsorBlock ? store.track.autoOffsetMs : 0;
     store.track.lrcOffsetMs = newOffsetMs;
     shiftLines(store.track.subtitles, newOffsetMs);
     hideOverlay();
@@ -62,10 +64,11 @@ export function createLyricsController({
 
   // Calculate each delta from the last acknowledged offset, including rapid clicks.
   let pendingOffset = Promise.resolve();
-  function shiftOffsetBy(delta, reset) {
+  function shiftOffsetBy(delta, reset, automatic = false) {
     const subs = store.track.subtitles;
     pendingOffset = pendingOffset.catch(() => {}).then(() => {
       if (subs !== store.track.subtitles) return;
+      if (automatic) return applySubOffset(null);
       return applySubOffset(reset ? 0 : store.track.lrcOffsetMs + delta);
     });
     return pendingOffset;
@@ -101,20 +104,17 @@ export function createLyricsController({
 
       let parsed = [];
       if (Array.isArray(res.structuredLines) && res.structuredLines.length > 0) {
-        parsed = res.structuredLines.filter((line) =>
+        parsed = clampOverlappingSubs(res.structuredLines.filter((line) =>
           typeof line?.text === "string" && line.text.trim() && Number.isFinite(line.startMs) &&
           Number.isFinite(line.endMs) && line.endMs > line.startMs
         ).map((l) => ({
           startMs: l.startMs,
           endMs: l.endMs,
-          origStartMs: l.startMs,
-          origEndMs: l.endMs,
           text: l.text,
           trans: "",
           phonetic: "",
-          words: Array.isArray(l.words) ? l.words.map((w) => ({ ...w })) : null,
-          origWords: Array.isArray(l.words) ? l.words.map((w) => ({ ...w })) : null
-        }));
+          words: Array.isArray(l.words) ? l.words.map((w) => ({ ...w })) : null
+        })));
       } else {
         parsed = parseLrc(res.syncedLyrics, durMs);
       }
@@ -126,18 +126,19 @@ export function createLyricsController({
 
       const savedOffset = await getSavedVideoOffset(meta.videoId);
       if (!current()) return cancelled;
+      const autoOffsetMs = Number.isFinite(res.autoOffsetMs) && res.autoOffsetMs > 0 ? res.autoOffsetMs : 0;
       let appliedOffset = 0;
       let offsetTag = "";
-      if (savedOffset !== null && savedOffset !== 0) {
+      if (savedOffset !== null) {
         appliedOffset = savedOffset;
         offsetTag = ` • Offset ${(savedOffset > 0 ? "+" : "") + (savedOffset / 1000).toFixed(1)}s`;
-      } else if (store.config.settings.enableSponsorBlock && res.autoOffsetMs > 0) {
-        appliedOffset = res.autoOffsetMs;
+      } else if (store.config.settings.enableSponsorBlock && autoOffsetMs) {
+        appliedOffset = autoOffsetMs;
         offsetTag = ` • Auto Intro +${(res.autoOffsetMs / 1000).toFixed(1)}s`;
       }
 
       if (appliedOffset) shiftLines(parsed, appliedOffset);
-      if (!commitTrack(request, parsed, { lang: "auto", isLrclib: true, offsetMs: appliedOffset })) return cancelled;
+      if (!commitTrack(request, parsed, { lang: "auto", isLrclib: true, offsetMs: appliedOffset, autoOffsetMs })) return cancelled;
 
       const srcLabel = res.source || "LRCLIB";
       const displayTitle = [res.artistName, res.trackName].filter(Boolean).join(" - ") || meta.title;

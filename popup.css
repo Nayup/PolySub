@@ -1,14 +1,21 @@
 * { box-sizing: border-box; }
+/* Chromium measures the toolbar popup in a tiny initial viewport.
+   Keep its preferred size independent of that viewport. */
 html, body {
   margin: 0;
-  height: 590px;
-  max-height: 600px;
-  overflow: hidden;
-}
-body {
   width: 425px;
   height: 590px;
-  max-height: 600px;
+  overflow: hidden;
+}
+/* On shorter screens Chromium caps the height. Keep subtitle scrolling
+   from moving the toolbar out of view. */
+html:not(.lt-floating) body {
+  position: fixed;
+  inset: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+body {
   display: flex;
   flex-direction: column;
   background: linear-gradient(175deg, #0f1526 0%, #161f38 55%, #11182c 100%);
@@ -20,7 +27,6 @@ body {
 html.lt-floating, html.lt-floating body {
   width: 100%;
   height: 100vh;
-  max-height: none;
   border: none;
 }
 html.lt-floating .lt-panel {
@@ -204,6 +210,12 @@ select:focus, .lt-panel input:focus, .lt-sub-search-bar input:focus { border-col
 .dt-picker-item:hover { background: rgba(103, 232, 196, 0.14); color: #ffffff; }
 .dt-picker-item.active { background: rgba(103, 232, 196, 0.22); color: #7ef7d6; font-weight: 600; }
 .dt-picker-check { font-size: 11px; flex-shrink: 0; }
+#dl-progress, #dl-review { font-size: 12px; line-height: 1.45; margin: 0 0 7px; }
+#dl-progress { color: #b7c3db; font-variant-numeric: tabular-nums; }
+#dl-review, #btn-download-partial { color: #f7d69f; }
+#btn-download-partial { margin-bottom: 6px; }
+#download-panel button:disabled { opacity: .6; cursor: wait; }
+
 .lt-panel-title {
   font-family: Georgia, "Times New Roman", serif;
   color: #ecd08b;
@@ -290,3 +302,17 @@ select:focus, .lt-panel input:focus, .lt-sub-search-bar input:focus { border-col
 .lt-sub-trans { font-size: 12.5px; color: #ecd08b; }
 .lt-empty { padding: 24px 14px; text-align: center; color: #9aa8c7; font-size: 13px; line-height: 1.5; }
 .lt-load-more { width: 100%; margin: 4px 0; }
+
+:focus-visible { outline: 2px solid #67e8c4 !important; outline-offset: -2px; }
+.lt-sub-item { width: 100%; background: transparent; text-align: left; color: inherit; font: inherit; }
+.lt-sub-item > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.lt-sub-item :is(.lt-sub-orig,.lt-sub-phon,.lt-sub-trans) { display: block; }
+.lt-header, .lt-controls, .lt-translator-row, .lt-nav-bar { flex-wrap: wrap; }
+.lt-field, select, input[type=text] { min-width: 0; }
+#translator-select { flex: 1 1 192px; }
+@media (max-width: 410px) {
+  html.lt-floating :is(.lt-select-bar > div, .lt-range-row, .lt-layer-row) { flex-wrap: wrap; }
+  html.lt-floating .lt-field { flex-basis: 140px; }
+  html.lt-floating .lt-nav-btn { white-space: normal; }
+  html.lt-floating #sub-list { min-height: 110px; }
+}

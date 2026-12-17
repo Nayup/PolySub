@@ -1,4 +1,4 @@
-import { safeFetchJson, withRetry } from "../http.js";
+import { safeFetchJson, withRetry, withRequestBudget } from "../http.js";
 
 function base64ToUint8Array(b64) {
   const bin = atob(b64);
@@ -34,22 +34,18 @@ export async function callWhisperASR(audioPayload, mimeType, settings) {
     form.append("language", settings.whisperLang);
   }
 
-  const data = await withRetry(
-    () => safeFetchJson(url, { method: "POST", headers, body: form, signal: settings.signal }, 35000, "Whisper"),
+  const data = await withRequestBudget(settings.signal, signal => withRetry(
+    () => safeFetchJson(url, { method: "POST", headers, body: form, signal }, 22000, "Whisper"),
     { maxRetries: 1, baseDelayMs: 1200 }
-  );
+  ), { maxRequests: 2 });
 
-  const hallu = /^(thank you\.?|thanks for watching\.?|subtitles by.*|you|\.+|\s*)$/i;
-  const segments =
-    Array.isArray(data.segments) && data.segments.length > 0
-      ? data.segments.map((s) => ({
-          startOffsetMs: Math.round((s.start || 0) * 1000),
-          endOffsetMs: Math.round((s.end || 3) * 1000),
-          text: (s.text || "").trim()
-        }))
-      : data.text
-        ? [{ startOffsetMs: 0, endOffsetMs: 4800, text: data.text.trim() }]
-        : [];
-
-  return segments.filter((s) => s.text && !hallu.test(s.text));
+  if (!Array.isArray(data.segments) || !data.segments.length) {
+    const text = typeof data.text === "string" ? data.text.trim() : "";
+    return text ? [{ startOffsetMs: 0, endOffsetMs: 4800, text }] : [];
+  }
+  return data.segments.flatMap(s => {
+    if (!Number.isFinite(s?.start) || !Number.isFinite(s.end) || s.start < 0 || s.end <= s.start ||
+        typeof s.text !== "string" || !/[\p{L}\p{N}]/u.test(s.text)) return [];
+    return [{ startOffsetMs: Math.round(s.start * 1000), endOffsetMs: Math.round(s.end * 1000), text: s.text.trim() }];
+  });
 }

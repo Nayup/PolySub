@@ -10,8 +10,46 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
   let renderWindowStart = 0;
   let renderWindowEnd = 120;
 
+  function focusRow(row) {
+    if (!row) return;
+    const prev = subList.querySelector('.lt-sub-item[tabindex="0"]');
+    if (prev) prev.tabIndex = -1;
+    row.tabIndex = 0;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
+  }
+
+  subList.addEventListener("keydown", e => {
+    const row = e.target.closest(".lt-sub-item");
+    if (!row || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const direction = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!direction && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    if (!direction) {
+      sendToTab({ type: MSG.FOCUS_WORD, index: Number(row.dataset.index), trackId: store.state.pageState.trackId });
+      return;
+    }
+    let next = direction > 0 ? row.nextElementSibling : row.previousElementSibling;
+    if (next?.classList.contains("lt-load-more")) {
+      next.click();
+      next = subList.querySelector('.lt-sub-item[data-index="' + (Number(row.dataset.index) + direction) + '"]');
+    }
+    focusRow(next);
+  });
+
+  function redraw() {
+    const scroll = subList.scrollTop;
+    const focused = subList.contains(document.activeElement) ? document.activeElement.dataset.index : null;
+    render(false);
+    subList.scrollTop = scroll;
+    if (focused != null) focusRow(subList.querySelector('.lt-sub-item[data-index="' + focused + '"]'));
+  }
+
   function createSubRowEl(sub, index) {
-    const item = document.createElement("div");
+    const item = document.createElement("button");
+    item.type = "button";
+    item.tabIndex = -1;
+    item.title = t("keyboard_hint");
     item.className = "lt-sub-item" + (index === store.state.pageState.activeIndex ? " active" : "");
     item.dataset.index = index;
 
@@ -19,27 +57,36 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
     timeSpan.className = "lt-sub-time";
     timeSpan.textContent = formatTime(sub.startMs / 1000);
 
-    const contentDiv = document.createElement("div");
-    const origP = document.createElement("div");
+    const contentDiv = document.createElement("span");
+    const origP = document.createElement("span");
     origP.className = "lt-sub-orig";
     origP.textContent = sub.text;
     contentDiv.appendChild(origP);
 
     if (sub.phonetic && store.state.appearance.showPhonetic) {
-      const phonP = document.createElement("div");
+      const phonP = document.createElement("span");
       phonP.className = "lt-sub-phon";
       phonP.textContent = sub.phonetic;
       contentDiv.appendChild(phonP);
     }
 
-    const transP = document.createElement("div");
+    const transP = document.createElement("span");
     transP.className = "lt-sub-trans";
-    transP.textContent = sub.trans || (sub.transSkipped ? "" : "...");
+    transP.textContent = stateText(sub);
     contentDiv.appendChild(transP);
 
     item.append(timeSpan, contentDiv);
     item.addEventListener("click", () => sendToTab({ type: MSG.SEEK_TO, startMs: sub.startMs }));
     return item;
+  }
+
+  function stateText(sub) {
+    return sub.trans || (sub.transSkipped || !store.state.appearance.showTrans ? "" : sub.transError ? t("status_translate_err") : "…");
+  }
+
+  function setTabStop(frag) {
+    const row = frag.querySelector(".lt-sub-item.active") || frag.querySelector(".lt-sub-item");
+    if (row) row.tabIndex = 0;
   }
 
   function render(resetWindow = true) {
@@ -74,7 +121,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
         if (
           (s.text && s.text.toLowerCase().includes(q)) ||
           (s.trans && s.trans.toLowerCase().includes(q)) ||
-          (s.phonetic && s.phonetic.toLowerCase().includes(q))
+          (store.state.appearance.showPhonetic && s.phonetic && s.phonetic.toLowerCase().includes(q))
         ) {
           frag.appendChild(createSubRowEl(s, i));
           if (++matched >= 200) break;
@@ -86,12 +133,13 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
         empty.textContent = t("sub_search_empty");
         frag.appendChild(empty);
       }
+      setTabStop(frag);
       subList.appendChild(frag);
       return;
     }
 
     const total = allSubs.length;
-    if (resetWindow) {
+    if (resetWindow || renderWindowEnd > total || renderWindowStart >= total) {
       const center = pageState.activeIndex >= 0 ? pageState.activeIndex : 0;
       renderWindowStart = Math.max(0, center - 40);
       renderWindowEnd = Math.min(total, Math.max(120, center + 80));
@@ -123,6 +171,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
       frag.appendChild(nextBtn);
     }
 
+    setTabStop(frag);
     subList.appendChild(frag);
     if (resetWindow && pageState.activeIndex !== -1) {
       subList
@@ -133,7 +182,8 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
 
   function highlightActive(idx) {
     store.state.pageState.activeIndex = idx;
-    if (idx !== -1 && !store.state.subSearchQuery && (idx < renderWindowStart || idx >= renderWindowEnd)) {
+    const navigating = subList.contains(document.activeElement);
+    if (!navigating && idx !== -1 && !store.state.subSearchQuery && (idx < renderWindowStart || idx >= renderWindowEnd)) {
       render(true);
       return;
     }
@@ -142,28 +192,33 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
       const el = subList.querySelector(`.lt-sub-item[data-index="${idx}"]`);
       if (el) {
         el.classList.add("active");
-        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (!navigating && !store.state.subSearchQuery) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
     }
   }
 
-  function patchIndices(indices, translations, phonetics) {
+  function patchIndices(indices, translations, phonetics, skipped, failed) {
     (translations || []).forEach((tr, k) => {
       const subIdx = indices[k];
       if (subIdx === undefined) return;
       const ph = phonetics?.[k] || "";
       if (store.state.pageState.subtitles[subIdx]) {
-        store.state.pageState.subtitles[subIdx].trans = tr;
-        if (ph) store.state.pageState.subtitles[subIdx].phonetic = ph;
+        const sub = store.state.pageState.subtitles[subIdx];
+        sub.trans = tr;
+        if (skipped) sub.transSkipped = skipped[k];
+        if (failed) sub.transError = failed[k];
+        if (phonetics) sub.phonetic = ph;
       }
+      if (store.state.subSearchQuery) return;
       const rowEl = subList.querySelector(`.lt-sub-item[data-index="${subIdx}"]`);
       if (rowEl) {
         const node = rowEl.querySelector(".lt-sub-trans");
-        if (node) node.textContent = tr || "";
+        if (node) node.textContent = stateText(store.state.pageState.subtitles[subIdx]);
+        if (!ph || !store.state.appearance.showPhonetic) rowEl.querySelector(".lt-sub-phon")?.remove();
         if (ph && store.state.appearance.showPhonetic) {
           let phNode = rowEl.querySelector(".lt-sub-phon");
           if (!phNode) {
-            phNode = document.createElement("div");
+            phNode = document.createElement("span");
             phNode.className = "lt-sub-phon";
             if (node && node.parentNode) node.parentNode.insertBefore(phNode, node);
           }
@@ -171,6 +226,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
         }
       }
     });
+    if (store.state.subSearchQuery) redraw();
   }
 
   if (subSearchInput) {
@@ -180,5 +236,5 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
     });
   }
 
-  return { render, highlightActive, patchIndices };
+  return { render, redraw, highlightActive, patchIndices };
 }
