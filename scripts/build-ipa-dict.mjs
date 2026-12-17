@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -7,9 +8,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "assets", "ipa");
 
-const IPA_US_URL = "https://raw.githubusercontent.com/open-dict-data/ipa-dict/master/data/en_US.txt";
-const IPA_UK_URL = "https://raw.githubusercontent.com/open-dict-data/ipa-dict/master/data/en_UK.txt";
-const FREQ_URL = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/en/en_50k.txt";
+const IPA_US_URL = "https://raw.githubusercontent.com/open-dict-data/ipa-dict/972cd67dd5f96bc5660e28070cde26e3928abcd7/data/en_US.txt";
+const IPA_UK_URL = "https://raw.githubusercontent.com/open-dict-data/ipa-dict/972cd67dd5f96bc5660e28070cde26e3928abcd7/data/en_UK.txt";
+const FREQ_URL = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/en/en_50k.txt";
 
 // Normalize narrow CMU/ipa-dict General American transcription into crisp learner-friendly IPA
 export function normalizeLearnerEnIpa(rawIpa) {
@@ -169,6 +170,12 @@ function writeGzippedDict(filename, pickedMap) {
   const gz = zlib.gzipSync(Buffer.from(tsv, "utf8"), { level: 9 });
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const outPath = path.join(OUT_DIR, filename);
+  if (process.argv.includes("--verify")) {
+    const bundled = zlib.gunzipSync(fs.readFileSync(outPath));
+    if (!bundled.equals(Buffer.from(tsv))) throw new Error("Dictionary content mismatch: " + filename);
+    console.log("Verified TSV", filename, createHash("sha256").update(bundled).digest("hex"));
+    return;
+  }
   fs.writeFileSync(outPath, gz);
   console.log(
     `[build-ipa-dict] Wrote ${outPath}: entries=${sorted.length}, raw=${(tsv.length / 1024).toFixed(1)} KB, gz=${(gz.length / 1024).toFixed(1)} KB`
@@ -177,12 +184,18 @@ function writeGzippedDict(filename, pickedMap) {
 
 async function main() {
   console.log("[build-ipa-dict] Downloading en_US, en_UK IPA dicts & OpenSubtitles frequency list...");
-  const [usRes, ukRes, freqRes] = await Promise.all([fetch(IPA_US_URL), fetch(IPA_UK_URL), fetch(FREQ_URL)]);
-  if (!usRes.ok) throw new Error(`Failed to fetch en_US ipa-dict: HTTP ${usRes.status}`);
-  if (!ukRes.ok) throw new Error(`Failed to fetch en_UK ipa-dict: HTTP ${ukRes.status}`);
-  if (!freqRes.ok) throw new Error(`Failed to fetch frequency list: HTTP ${freqRes.status}`);
-
-  const [usTxt, ukTxt, freqTxt] = await Promise.all([usRes.text(), ukRes.text(), freqRes.text()]);
+  async function verifiedText(url, sha256) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error("HTTP " + response.status + " " + url);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (createHash("sha256").update(bytes).digest("hex") !== sha256) throw new Error("Source mismatch: " + url);
+    return bytes.toString("utf8");
+  }
+  const [usTxt, ukTxt, freqTxt] = await Promise.all([
+    verifiedText(IPA_US_URL, "2af6f154a5c363275f052d1f85acedef38ed185ca9745aa4314be77f6b70de67"),
+    verifiedText(IPA_UK_URL, "221394caef0cf723b4f2df81a98ac33191293257b88aed5b1fb89466d3a0dc77"),
+    verifiedText(FREQ_URL, "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458")
+  ]);
   const freqWords = freqTxt
     .split(/\r?\n/)
     .map((l) => l.split(/\s+/)[0]?.trim().toLowerCase())

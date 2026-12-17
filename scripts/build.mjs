@@ -10,8 +10,9 @@ const DIST = path.join(ROOT, "dist");
 const isProd = process.argv.includes("--prod");
 const isWatch = process.argv.includes("--watch");
 
-// Temporary PR-2..PR-3 shim: strips legacy top-level importScripts("shared/...") when bundling root background.js.
-// Removed in PR-4 once src/entries/background.js uses pure ES modules.
+const notices = ["PRIVACY.txt", "THIRD_PARTY_NOTICES.txt", "LICENSE"];
+const licenses = ["ipa-dict-MIT.txt", "GPL-3.0.txt", "CC-BY-SA-4.0.txt", "cmudict.txt"];
+
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
@@ -92,6 +93,9 @@ function copyStaticAssets() {
   transformHtml("options.html", "options.js");
   copyManifestIcons(manifest);
   copyIpaDataAssets();
+  for (const file of notices) fs.copyFileSync(path.join(ROOT, file), path.join(DIST, file));
+  ensureDir(path.join(DIST, "licenses"));
+  for (const file of licenses) fs.copyFileSync(path.join(ROOT, "docs/licenses", file), path.join(DIST, "licenses", file));
 }
 
 function cleanDist() {
@@ -163,6 +167,20 @@ async function run() {
   if (isWatch) {
     const [jsCtx, cssCtx] = await Promise.all([esbuild.context(jsOptions), esbuild.context(cssOptions)]);
     await Promise.all([jsCtx.watch(), cssCtx.watch()]);
+    let refresh;
+    const changed = () => {
+      clearTimeout(refresh);
+      refresh = setTimeout(() => {
+        try {
+          copyStaticAssets();
+          console.log("[build] updated static assets");
+        } catch (err) { console.error("[build] static assets", err.message); }
+      }, 120);
+    };
+    for (const file of ["manifest.json", "popup.html", "options.html", ...notices]) {
+      fs.watchFile(path.join(ROOT, file), { interval: 300 }, changed);
+    }
+    for (const dir of ["assets/ipa", "icons", "docs/licenses"]) fs.watch(path.join(ROOT, dir), changed);
     console.log("[build] watching for changes...");
     return;
   }
