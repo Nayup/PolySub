@@ -1,5 +1,19 @@
 import { buildEstimatedWords, clampOverlappingSubs } from "./timing.js";
 
+function cleanCaptionText(text) {
+  return text
+    .replace(/\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]/gi, " ")
+    .replace(/[♪♫]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function getJson3CaptionText(event) {
+  if (!Array.isArray(event?.segs)) return "";
+  const text = event.segs.map((seg) => typeof seg?.utf8 === "string" ? seg.utf8 : "").join("");
+  return cleanCaptionText(text);
+}
+
 export function parseJson3Events(json3Data, mergeShortSubs = true) {
   const rawEvents = (json3Data?.events || []).filter(
     (ev) => Array.isArray(ev?.segs) && ev.segs.some((s) => typeof s?.utf8 === "string" && s.utf8.trim())
@@ -8,41 +22,27 @@ export function parseJson3Events(json3Data, mergeShortSubs = true) {
   const cleaned = [];
   for (let i = 0; i < rawEvents.length; i++) {
     const ev = rawEvents[i];
-    const startMs = ev.tStartMs || 0;
-    const nextStart = rawEvents[i + 1]?.tStartMs ?? startMs + 5000;
-    const endMs = Math.max(startMs + 300, Math.min(startMs + (ev.dDurationMs || 4000), nextStart));
+    const startMs = Number(ev.tStartMs) || 0;
+    const nextStart = rawEvents[i + 1]?.tStartMs ?? Infinity;
+    const endMs = Math.max(startMs + 300, Math.min(startMs + (Number(ev.dDurationMs) || 4000), nextStart));
 
     let hasTiming = false;
+    let segAbsMs = startMs;
     const rawWords = [];
-    let fullText = "";
+    const text = getJson3CaptionText(ev);
+    if (!text) continue;
 
     for (const s of ev.segs) {
       if (typeof s?.utf8 !== "string") continue;
       const piece = s.utf8.replace(/\s+/g, " ");
       if (!piece) continue;
-      if (typeof s.tOffsetMs === "number" && s.tOffsetMs > 0) hasTiming = true;
-      const segAbsMs = startMs + (typeof s.tOffsetMs === "number" ? s.tOffsetMs : 0);
-      fullText += piece;
-
-      const cleanPiece = piece
-        .replace(/\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]/gi, " ")
-        .replace(/[♪♫]+/g, " ");
-      const parts = cleanPiece.trim().split(/\s+/).filter(Boolean);
-      if (parts.length === 1) {
-        rawWords.push({ text: parts[0], startMs: segAbsMs });
-      } else if (parts.length > 1) {
-        parts.forEach((p, pIdx) => {
-          rawWords.push({ text: p, startMs: segAbsMs + pIdx * 110 });
-        });
+      if (Number.isFinite(s.tOffsetMs) && s.tOffsetMs > 0) {
+        hasTiming = true;
+        segAbsMs = startMs + s.tOffsetMs;
       }
+      const parts = cleanCaptionText(piece).split(/\s+/).filter(Boolean);
+      for (const part of parts) rawWords.push({ text: part, startMs: segAbsMs });
     }
-
-    const text = fullText
-      .replace(/\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]/gi, " ")
-      .replace(/[♪♫]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!text) continue;
 
     const words = hasTiming && rawWords.length > 0 ? rawWords : null;
 

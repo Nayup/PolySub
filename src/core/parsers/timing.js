@@ -1,25 +1,55 @@
-export function buildEstimatedWords(text, startMs, endMs) {
-  const tokens = String(text || "").split(/\s+/).filter(Boolean);
-  // Add a per-word baseline (+2.5) so short words ("I", "a", "to") don't flash in <70ms
-  const weights = tokens.map((w) => Math.max(1, w.length) + 2.5);
-  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
-  const rawDur = Math.max(250, endMs - startMs);
-  const totalChars = tokens.reduce((acc, w) => acc + w.length, 0) || 1;
-  const speechCap = Math.max(900, totalChars * 115 + tokens.length * 65);
-  const spanMs = Math.min(rawDur * 0.92, Math.max(rawDur * 0.78, speechCap));
-  let acc = 0;
-  return tokens.map((tk, idx) => {
-    const wStart = startMs + Math.round((acc / totalWeight) * spanMs);
-    acc += weights[idx];
-    return { text: tk, startMs: wStart };
+import { countSyllables, tokenizeSubtitleText } from "./tokenizer.js";
+
+function estimateStarts(tokens, startMs, endMs, speed = 1) {
+  const weights = tokens.map((tk) => tk.isCjk ? tk.text.length * 1.15 : countSyllables(tk.text) + 0.15);
+  const total = weights.reduce((a, b) => a + b, 0);
+  let elapsed = 0;
+  return weights.map((weight) => {
+    // Scale the remaining weight so slow settings cannot push words past the cue.
+    const fraction = elapsed / (elapsed + (total - elapsed) * speed);
+    elapsed += weight;
+    return Math.max(startMs, Math.min(endMs - 1, startMs + Math.round((endMs - startMs) * fraction)));
   });
+}
+
+export function buildEstimatedWords(text, startMs, endMs) {
+  const tokens = tokenizeSubtitleText(text).filter((tk) => !tk.isSpace);
+  const starts = estimateStarts(tokens, startMs, endMs);
+  return tokens.map((tk, i) => ({ text: tk.text, startMs: starts[i] }));
+}
+
+export function buildWordTimeline(sub, tokens, glowSpeed = 1) {
+  const startMs = Number(sub.startMs) || 0;
+  const endMs = Math.max(startMs + 1, Number(sub.endMs) || startMs + 2000);
+  const speed = Math.max(0.5, Math.min(3, Number(glowSpeed) || 1));
+  const mapped = mapRealWordStartsToTokens(sub.words, tokens);
+  let starts;
+  if (!mapped || !mapped.some((ms) => Number.isFinite(ms) && ms >= startMs && ms < endMs)) {
+    starts = estimateStarts(tokens, startMs, endMs, speed);
+  } else {
+    // Keep source anchors in media time. Fill only runs sharing a timestamp
+    // (multi-word segments, CJK splits or missing offsets) up to the next anchor.
+    starts = [];
+    let first = 0;
+    let anchor = Math.max(startMs, Number.isFinite(mapped[0]) ? mapped[0] : startMs);
+    if (anchor >= endMs) anchor = startMs;
+    for (let i = 1; i <= tokens.length; i++) {
+      const next = i === tokens.length ? endMs : mapped[i];
+      if (!Number.isFinite(next) || next <= anchor || (i < tokens.length && next >= endMs)) continue;
+      if (i === first + 1) starts.push(anchor);
+      else starts.push(...estimateStarts(tokens.slice(first, i), anchor, next));
+      first = i;
+      anchor = next;
+    }
+  }
+  return starts.map((startMs, i) => ({ startMs, endMs: starts[i + 1] ?? endMs }));
 }
 
 export function clampOverlappingSubs(subs) {
   for (let i = 0; i < subs.length - 1; i++) {
     const nextStart = subs[i + 1].startMs;
-    if (subs[i].endMs >= nextStart) {
-      subs[i].endMs = Math.max(subs[i].startMs + 250, nextStart - 10);
+    if (subs[i].endMs >= nextStart && nextStart > subs[i].startMs) {
+      subs[i].endMs = Math.max(subs[i].startMs, nextStart - 10);
     }
   }
   return subs;

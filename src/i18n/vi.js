@@ -62,7 +62,7 @@ export default {
   "ap_glow_color_desc": "Chọn màu chữ và hào quang khi hiệu ứng Lyric Glow đang chạy",
   "ap_glow_speed": "Tốc độ chạy sáng:",
   "ap_glow_speed_lbl": "Tốc độ hiệu ứng chạy sáng",
-  "ap_glow_speed_desc": "Chỉnh nhanh hơn (>1.0x) cho nhạc nhanh hoặc chậm hơn (<1.0x)",
+  "ap_glow_speed_desc": "Điều chỉnh hiệu ứng và nhịp ước tính. Các mốc từ có sẵn trong phụ đề được giữ nguyên.",
   "ap_glow_lbl": "Hiệu ứng phát sáng (Lyric Glow)",
   "ap_glow_desc": "Chữ tự chạy sáng phát quang theo nhịp phụ đề",
   "ap_glow_none": "Tắt (Chữ tĩnh)",

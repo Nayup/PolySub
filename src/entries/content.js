@@ -80,7 +80,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   const overlay = createOverlayRenderer({
     store,
     getPlayerContainer: () => adapter.getPlayerContainer(),
-    hasNativeCaptions: adapter.hasNativeCaptions,
+    getNativeCaptionElement: adapter.getNativeCaptionElement,
     patchAppearance: (patch) => patchAppearance(patch, api),
     t,
     onWordClick: (word, rect, sentence) => dictPopup.handleWordClick(word, rect, sentence)
@@ -272,6 +272,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     updateOverlayTranslationOnly: (sub) => overlay.updateTranslationOnly(sub),
     ensurePlayerToggleButton: () => playerToggle.ensure(),
     isToggleMounted: () => playerToggle.isMounted(),
+    isOverlayMounted: overlay.isMounted,
     setStatus, t
   };
 

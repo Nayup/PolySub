@@ -1,6 +1,6 @@
 import { hexToRgbStr } from "../../core/constants.js";
-import { countSyllables, tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
-import { mapRealWordStartsToTokens } from "../../core/parsers/timing.js";
+import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
+import { buildWordTimeline } from "../../core/parsers/timing.js";
 import { SHADOW_OVERLAY_CSS } from "../../effects/shadow-styles.js";
 import { applyEffectClasses, getGlowEffect } from "../../effects/registry.js";
 import {
@@ -13,11 +13,12 @@ import {
 export function createOverlayRenderer({
   store,
   getPlayerContainer,
-  hasNativeCaptions,
+  getNativeCaptionElement,
   patchAppearance,
   t,
   onWordClick
 }) {
+  let nativeObserver = null;
   let overlayHost = null;
   let overlayShadow = null;
   let overlayStageEl = null;
@@ -28,8 +29,7 @@ export function createOverlayRenderer({
   let activePhoneticWordEls = [];
   let lastGlowWordIdx = -2;
   let lastPhoneticGlowWordIdx = -2;
-  let activeUsesRealTiming = false;
-  let activeSubSpanMs = 2000;
+  let activeTimeline = [];
   let suppressNextWordClick = false;
 
   let suppressAnimTimer = null;
@@ -262,7 +262,7 @@ export function createOverlayRenderer({
       let floatPos = activeWordIdx;
       if (activeWordIdx >= 0) {
         const cur = wordEls[activeWordIdx];
-        const dur = Math.max(120, (cur.endMs || cur.startMs + 350) - cur.startMs);
+        const dur = Math.max(1, cur.endMs - cur.startMs);
         floatPos = activeWordIdx + Math.max(0, Math.min(1, (targetMs - cur.startMs) / dur));
       }
       applyRafWaveTransforms(
@@ -281,12 +281,10 @@ export function createOverlayRenderer({
     const gm = store.config.appearance.glowMode || "none";
     if (gm === "none" || (activeWordEls.length === 0 && activePhoneticWordEls.length === 0)) return;
 
-    const leadMs = activeUsesRealTiming && !store.track.isLrclibActive ? 40 : 20;
-    const targetMs = currentMs + leadMs;
     const nowMs = performance.now();
 
-    lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, targetMs, gm, nowMs);
-    lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, targetMs, gm, nowMs);
+    lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, currentMs, gm, nowMs);
+    lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, currentMs, gm, nowMs);
   }
 
   function populatePhoneticLine(phonLine, sub) {
@@ -308,16 +306,20 @@ export function createOverlayRenderer({
       return;
     }
 
-    const startMs = Number(sub?.startMs) || 0;
-    const endMs = Math.max(startMs + 250, Number(sub?.endMs) || startMs + 2000);
-    const spanMs = Math.max(220, activeSubSpanMs || (endMs - startMs) * 0.92);
-    const refTimeline = activeWordEls;
+    // IPA and romanization follow the original timeline even when its row is hidden.
+    const refTimeline = activeTimeline;
+    const phoneticStart = (i) => {
+      if (!refTimeline.length) return 0;
+      if (i === wordParts.length) return refTimeline[refTimeline.length - 1].endMs;
+      const pos = i * refTimeline.length / wordParts.length;
+      const ref = refTimeline[Math.floor(pos)];
+      if (wordParts.length <= refTimeline.length) return ref.startMs;
+      return ref.startMs + Math.round((pos % 1) * (ref.endMs - ref.startMs));
+    };
 
     const frag = document.createDocumentFragment();
     if (isSlashedIpa) frag.appendChild(document.createTextNode("/"));
 
-    const totalPhonChars = wordParts.reduce((acc, w) => acc + Math.max(1, w.length), 0) || 1;
-    let accChars = 0;
     let pIdx = 0;
 
     for (const part of parts) {
@@ -326,50 +328,17 @@ export function createOverlayRenderer({
         continue;
       }
 
-      let wStart;
-      let wEnd;
-      if (refTimeline.length > 0 && refTimeline.length === wordParts.length) {
-        wStart = refTimeline[pIdx].startMs;
-        wEnd = refTimeline[pIdx].endMs;
-      } else if (refTimeline.length > 0) {
-        const refIdx = Math.min(refTimeline.length - 1, Math.floor((pIdx * refTimeline.length) / wordParts.length));
-        wStart = refTimeline[refIdx].startMs;
-        wEnd = refTimeline[refIdx].endMs;
-      } else {
-        wStart = startMs + Math.round((accChars / totalPhonChars) * spanMs);
-        wEnd = endMs;
-      }
-      accChars += Math.max(1, part.length);
-
       const sp = document.createElement("span");
       sp.className = useGlow ? "lt-word lt-phonetic-word lt-dim" : "lt-word lt-phonetic-word";
       sp.textContent = part;
       sp.dataset.text = part;
       sp.style.setProperty("--lt-i", String(pIdx));
       frag.appendChild(sp);
-      activePhoneticWordEls.push({ el: sp, startMs: wStart, endMs: wEnd });
+      activePhoneticWordEls.push({ el: sp, startMs: phoneticStart(pIdx), endMs: phoneticStart(pIdx + 1) });
       pIdx++;
     }
 
     if (isSlashedIpa) frag.appendChild(document.createTextNode("/"));
-
-    // Ensure monotonic start/end boundaries when phonetic count != original count or Original is hidden
-    if (refTimeline.length !== wordParts.length) {
-      for (let i = 0; i < activePhoneticWordEls.length; i++) {
-        if (i > 0 && activePhoneticWordEls[i].startMs < activePhoneticWordEls[i - 1].startMs) {
-          activePhoneticWordEls[i].startMs = activePhoneticWordEls[i - 1].startMs;
-        }
-      }
-      for (let i = 0; i < activePhoneticWordEls.length; i++) {
-        const nextStart =
-          i + 1 < activePhoneticWordEls.length
-            ? activePhoneticWordEls[i + 1].startMs
-            : activeUsesRealTiming
-              ? endMs
-              : Math.min(endMs, startMs + spanMs);
-        activePhoneticWordEls[i].endMs = Math.max(activePhoneticWordEls[i].startMs + 120, nextStart);
-      }
-    }
 
     phonLine.appendChild(frag);
   }
@@ -419,14 +388,36 @@ export function createOverlayRenderer({
     }
   }
 
+  function useNativeFallback(sub) {
+    // Check the player's own visibility after undoing our CSS for the previous cue.
+    document.body?.classList.remove("lt-hide-yt-subs");
+    const native = getNativeCaptionElement();
+    const visible = () => native?.isConnected && native.innerText.trim() &&
+      (native.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? native.getClientRects().length > 0);
+    if (!visible()) return false;
+
+    // Native CC may end earlier than a merged cue or disappear while paused.
+    nativeObserver = new MutationObserver(() => {
+      if (!visible()) render(sub);
+    });
+    nativeObserver.observe(native, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ["class", "style", "hidden"]
+    });
+    nativeObserver.observe(native.parentNode, { childList: true });
+    return true;
+  }
+
   function render(sub) {
+    nativeObserver?.disconnect();
+    nativeObserver = null;
     if (!overlayEl) return syncNativeCaptions();
     overlayEl.textContent = "";
     activeWordEls = [];
     activePhoneticWordEls = [];
     lastGlowWordIdx = -2;
     lastPhoneticGlowWordIdx = -2;
-    activeUsesRealTiming = false;
+    activeTimeline = [];
 
     if (!sub || !sub.text || !store.canProcess()) {
       overlayEl.style.display = "none";
@@ -440,7 +431,7 @@ export function createOverlayRenderer({
     // For a user-supplied source the site's caption may be unrelated.
     const missingLayer = (a.showPhonetic || a.showTrans) && !showPhonetic && !showTrans;
     const showOrig = a.showOrig !== false || (missingLayer &&
-      (["file", "lyrics", "asr"].includes(store.track.source) || !hasNativeCaptions()));
+      (["file", "lyrics", "asr"].includes(store.track.source) || !useNativeFallback(sub)));
 
     if (!showOrig && !showPhonetic && !showTrans) {
       overlayEl.style.display = "none";
@@ -458,79 +449,38 @@ export function createOverlayRenderer({
     attachOverlayDrag(dragHandle);
     overlayEl.appendChild(dragHandle);
 
+    const useGlow = (a.glowMode || "none") !== "none";
+    const tokens = showOrig || (showPhonetic && useGlow) ? tokenizeSubtitleText(sub.text, store.track.currentLang) : [];
+    if (useGlow) activeTimeline = buildWordTimeline(sub, tokens.filter((tk) => !tk.isSpace), a.glowSpeed);
+
     if (showOrig) {
       const origLine = document.createElement("div");
       origLine.className = "lt-overlay-orig";
       const frag = document.createDocumentFragment();
-      const tokens = tokenizeSubtitleText(sub.text, store.track.currentLang);
-      const wordTokens = tokens.filter((tk) => !tk.isSpace);
-      const weights = wordTokens.map((tk) => (tk.isCjk ? tk.text.length * 1.15 : countSyllables(tk.text) + 0.15));
-      const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
-      const cjkCount = wordTokens.filter((tk) => tk.isCjk).reduce((acc, tk) => acc + tk.text.length, 0);
-      const latinSyllables = wordTokens.filter((tk) => !tk.isCjk).reduce((acc, tk) => acc + countSyllables(tk.text), 0);
-      const latinWords = wordTokens.filter((tk) => !tk.isCjk).length;
-      const spd = Math.max(0.5, Math.min(3.0, parseFloat(store.config.appearance.glowSpeed) || 1.0));
-      const mappedRealStarts = mapRealWordStartsToTokens(sub.words, wordTokens);
-      const useRealTiming = Array.isArray(mappedRealStarts);
-      activeUsesRealTiming = useRealTiming;
-
-      const rawDur = Math.max(250, sub.endMs - sub.startMs);
-      const estSpeechMs = Math.max(900, cjkCount * 360 + latinSyllables * 340 + latinWords * 65);
-      const maxAllowedDur = store.track.isLrclibActive
-        ? Math.min(rawDur * 0.92, Math.max(rawDur * 0.8, estSpeechMs * 1.15))
-        : Math.min(rawDur * 0.92, Math.max(rawDur * 0.78, estSpeechMs));
-      const spanMs = Math.max(220, maxAllowedDur / spd);
-      activeSubSpanMs = spanMs;
-
-      let accWeight = 0;
       let wordIdx = 0;
-      const useGlow = (store.config.appearance.glowMode || "none") !== "none";
-
       tokens.forEach((tk) => {
         if (tk.isSpace) {
           frag.appendChild(document.createTextNode(tk.text));
         } else {
-          let wordStartMs;
-          if (useRealTiming) {
-            const offset = Math.max(0, mappedRealStarts[wordIdx] - sub.startMs);
-            wordStartMs = sub.startMs + Math.round(offset / spd);
-          } else {
-            wordStartMs = sub.startMs + Math.round((accWeight / totalWeight) * spanMs);
-          }
-          accWeight += weights[wordIdx] || 1;
-          wordIdx++;
-
           const wordSpan = document.createElement("span");
           let cls = useGlow ? "lt-word lt-dim" : "lt-word";
           if (tk.isCjk) cls += " lt-word-cjk";
           wordSpan.className = cls;
           wordSpan.textContent = tk.text;
           wordSpan.dataset.text = tk.text;
-          wordSpan.style.setProperty("--lt-i", String(wordIdx - 1));
+          wordSpan.style.setProperty("--lt-i", String(wordIdx));
           wordSpan.addEventListener("click", (e) => {
             e.stopPropagation();
             if (suppressNextWordClick) return;
             onWordClick(tk.text, wordSpan.getBoundingClientRect(), sub.text);
           });
           frag.appendChild(wordSpan);
-          activeWordEls.push({ el: wordSpan, startMs: wordStartMs, endMs: sub.endMs });
+          activeWordEls.push({ el: wordSpan, ...activeTimeline[wordIdx] });
+          wordIdx++;
         }
       });
-      for (let i = 0; i < activeWordEls.length; i++) {
-        const nextStart =
-          i + 1 < activeWordEls.length
-            ? activeWordEls[i + 1].startMs
-            : useRealTiming
-              ? sub.endMs
-              : Math.min(sub.endMs, sub.startMs + spanMs);
-        activeWordEls[i].endMs = Math.max(activeWordEls[i].startMs + 120, nextStart);
-      }
       origLine.appendChild(frag);
       overlayEl.appendChild(origLine);
-    } else {
-      const spd = Math.max(0.5, Math.min(3.0, parseFloat(store.config.appearance.glowSpeed) || 1.0));
-      const rawDur = Math.max(250, (Number(sub.endMs) || 2000) - (Number(sub.startMs) || 0));
-      activeSubSpanMs = Math.max(220, (rawDur * 0.92) / spd);
     }
 
     if (showPhonetic) {
@@ -554,6 +504,7 @@ export function createOverlayRenderer({
 
   return {
     syncNativeCaptions,
+    isMounted: () => !!overlayHost?.isConnected && overlayHost.parentNode === getPlayerContainer(),
     ensureOverlayHost,
     applyAppearance,
     render,

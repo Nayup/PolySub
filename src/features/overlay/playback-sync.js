@@ -109,7 +109,7 @@ export function createPlaybackSync({
       }
     }
 
-    const currentActive = subs[store.playback.activeIndex];
+    const currentActive = v.seeking ? null : subs[store.playback.activeIndex];
 
     if (store.playback.loopCurrent && currentActive && currentMs >= currentActive.endMs - 90) {
       if (!store.playback.loopResumeAt) {
@@ -161,7 +161,7 @@ export function createPlaybackSync({
       store.playback.activeIndex = idx;
       onRenderOverlay(idx !== -1 ? subs[idx] : null);
       onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: idx });
-      if (idx !== -1) onMaybeTranslateNextWindow(idx, 1);
+      if (idx !== -1 && !v.seeking) onMaybeTranslateNextWindow(idx, 1);
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
     }
     onUpdateWordGlow(currentMs);
@@ -229,6 +229,12 @@ export function createPlaybackSync({
     });
     listen("ratechange", () => {
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+    });
+    // A paused player may wait for the media buffer before firing seeked.
+    // Preview the destination now and defer translation until the seek settles.
+    listen("seeking", () => {
+      store.clearLoopTimer();
+      checkSubtitleTick();
     });
     listen("seeked", onVideoSeeked);
     listen("timeupdate", () => {

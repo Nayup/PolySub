@@ -29,9 +29,10 @@ export function createLyricsController({
       if (s.origStartMs === undefined) s.origStartMs = s.startMs;
       if (s.origEndMs === undefined) s.origEndMs = s.endMs;
       s.startMs = Math.max(0, s.origStartMs + newOffsetMs);
-      s.endMs = Math.max(s.startMs + 350, s.origEndMs + newOffsetMs);
+      s.endMs = Math.max(s.startMs + 1, s.origEndMs + newOffsetMs);
+      if (!s.origWords && Array.isArray(s.words)) s.origWords = s.words;
       if (Array.isArray(s.origWords)) {
-        s.words = s.origWords.map((w) => ({ text: w.text, startMs: Math.max(0, w.startMs + newOffsetMs) }));
+        s.words = s.origWords.map((w) => ({ ...w, startMs: Math.max(0, w.startMs + newOffsetMs) }));
       }
     });
   }

@@ -62,7 +62,7 @@ export default {
   "ap_glow_color_desc": "选择歌词滚动发光的高亮与光晕颜色",
   "ap_glow_speed": "发光速度:",
   "ap_glow_speed_lbl": "滚动发光速度",
-  "ap_glow_speed_desc": "快歌请调高 (>1.0x)，慢速视频请调低 (<1.0x)",
+  "ap_glow_speed_desc": "调整动画速度和估算节奏。字幕中已有的单词时间戳保持不变。",
   "ap_glow_lbl": "歌词发光滚动效果 (Lyric Glow)",
   "ap_glow_desc": "随节奏逐词发光高亮显示",
   "ap_glow_none": "关闭 (静态文字)",

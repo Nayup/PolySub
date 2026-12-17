@@ -98,6 +98,7 @@ export function createYoutubeContentAdapter() {
 
     if (data.type !== WINDOW_MSG.LT_TIMEDTEXT_DATA) return false;
     if (!Array.isArray(data.data?.events) || data.data.events.length > 20000) return true;
+    if (data.fromTranscript && store.track.subtitles.length && !store.track.pending) return true;
     const lang = typeof data.lang === "string" && data.lang ? data.lang.replace(/^ai-/i, "").trim() : "auto";
     let selection = store.track.pending || store.track.selection;
     if (store.hasManualSelection()) {
@@ -113,7 +114,8 @@ export function createYoutubeContentAdapter() {
     }
     const parsed = parseJson3Events(data.data, store.config.settings.mergeShortSubs);
     if (!parsed.length) {
-      if (store.track.pending === selection) store.track.pending = null;
+      // A missing transcript does not invalidate the player's still-pending manual choice.
+      if (store.track.pending === selection && !(data.fromTranscript && selection.manual)) store.track.pending = null;
       setStatus(t("status_no_sub_found"));
       notifyTrack();
       return true;
@@ -142,7 +144,9 @@ export function createYoutubeContentAdapter() {
       syncVideo();
       if (!isWatchPage()) return;
       if (!isToggleMounted()) ensurePlayerToggleButton();
-      if (ctx.store.playback.videoEl !== getVideoElement()) ensureOverlayUI();
+      if (ctx.store.canProcess() && (ctx.store.playback.videoEl !== getVideoElement() || !ctx.isOverlayMounted())) {
+        ensureOverlayUI();
+      }
     }, 600);
   }
 
@@ -165,7 +169,7 @@ export function createYoutubeContentAdapter() {
     isEmbedFrame: (loc) => (loc.pathname || "").startsWith("/embed/"),
     isWatchPage,
     getPlayerContainer,
-    hasNativeCaptions: () => !!getPlayerContainer()?.querySelector(".ytp-caption-window-container")?.textContent?.trim(),
+    getNativeCaptionElement: () => getPlayerContainer()?.querySelector(".ytp-caption-window-container"),
     getVideoElement,
     getVideoId: extractYtVideoIdFromLocation,
     setEnabled: (enabled) => postToPage({ type: WINDOW_MSG.LT_PLAYER_ENABLED, enabled }),

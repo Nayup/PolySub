@@ -320,7 +320,7 @@ export function createBilibiliContentAdapter() {
     isEmbedFrame: (loc) => (loc.hostname || "").startsWith("player."),
     isWatchPage,
     getPlayerContainer,
-    hasNativeCaptions: () => !!readBiliSubFromDom(),
+    getNativeCaptionElement: () => readBiliSubFromDom() ? biliObservedWrap : null,
     getVideoElement,
     getVideoId,
     resetForNavigation,

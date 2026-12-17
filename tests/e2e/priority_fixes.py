@@ -209,6 +209,9 @@ def run(ctx):
     page.wait_for_timeout(350)
     assert send()["activeIndex"] == 0 and native_visible() and not overlay_text()
     page.locator(".ytp-caption-window-container").evaluate("node => node.textContent = ''")
+    # Native CC can disappear before the current cue ends, without a new response.
+    page.locator("#lt-overlay .lt-overlay-orig").wait_for()
+    assert "Same 0." in overlay_text() and not native_visible()
     captions(page, "No native CC")
     page.locator("#lt-overlay .lt-overlay-orig").wait_for()
     assert "No native CC 0." in overlay_text()
@@ -224,6 +227,54 @@ def run(ctx):
     assert "Same 0." in overlay_text() and not native_visible()
     page.evaluate("() => document.exitFullscreen()")
     print("A05 same-language fallback, IPA and fullscreen passed")
+
+    # Removing only the extension host must not leave both layers hidden.
+    page.locator("#polysub-overlay-host").evaluate("node => node.remove()")
+    page.locator("#lt-overlay .lt-overlay-orig").wait_for()
+    assert "Same 0." in overlay_text()
+
+    def at(seconds):
+        page.locator("video").evaluate("""(v, sec) => new Promise(resolve => {
+            v.addEventListener('seeked', () => resolve(), {once:true});
+            v.currentTime = sec;
+        })""", seconds)
+
+    layers(showOrig=True, showTrans=False, glowMode="lyric", glowSpeed=2)
+    page.evaluate("""msg => postMessage(msg, location.origin)""", dict(
+        type="LT_TIMEDTEXT_DATA", videoId=VID, lang="en", data=dict(events=[
+            dict(tStartMs=1000, dDurationMs=4000, segs=[
+                dict(utf8="one two"), dict(utf8=" three", tOffsetMs=2000),
+                dict(utf8=" four", tOffsetMs=3000)])
+        ])))
+    active_word = page.locator(".lt-overlay-orig .lt-now")
+    for rate, second, expected in [(1, 1.8, "one"), (1.5, 2.99, "two"), (1.5, 3.01, "three"),
+                                   (0.75, 4.05, "four"), (0.75, 1.4, "one")]:
+        page.locator("video").evaluate("(v,r) => v.playbackRate = r", rate)
+        at(second)
+        assert active_word.text_content() == expected, (second, active_word.text_content())
+    layers(showOrig=False, showTrans=False, showPhonetic=True, glowMode="lyric", glowSpeed=0.5)
+    phon_words = page.locator(".lt-overlay-phonetic .lt-word")
+    phon_words.nth(3).wait_for()
+    at(3.01)
+    assert page.locator(".lt-overlay-phonetic .lt-now").text_content() == phon_words.nth(2).text_content()
+    at(2.99)
+    assert page.locator(".lt-overlay-phonetic .lt-now").text_content() == phon_words.nth(1).text_content()
+    layers(showOrig=True, showTrans=False, glowMode="lyric", glowSpeed=1)
+    at(1.5)
+    page.locator("video").evaluate("v => { v.playbackRate = 1.5; return v.play(); }")
+    page.wait_for_function("""() => document.querySelector('#polysub-overlay-host').shadowRoot
+        .querySelector('.lt-overlay-orig .lt-now')?.textContent === 'three'""")
+    played = page.locator("video").evaluate("v => { v.pause(); return v.currentTime; }")
+    assert 3 <= played < 4, played
+    print("Overlay recovery and word timing (original and IPA) passed")
+
+    layers(showOrig=True, showTrans=False)
+    fast = "\n\n".join(f"{i+1}\n00:00:01,{i}00 --> 00:00:01,900\nFast {i}" for i in range(4))
+    assert send("LOAD_CUSTOM_SUBS", rawText=fast)["count"] == 4
+    for i in [0, 1, 2, 3, 1]:
+        at(1.02 + i / 10)
+        assert f"Fast {i}" in overlay_text()
+    print("Rapid cues and backward seeking passed")
 
     popup.close()
     host = ctx.new_page()

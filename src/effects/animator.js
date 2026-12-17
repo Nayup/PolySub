@@ -47,7 +47,7 @@ export function applyWordStateClasses(wordEls, activeWordIdx, glowMode) {
 }
 
 export function computeKaraokeProgress(targetMs, startMs, endMs) {
-  const dur = Math.max(120, (endMs || startMs + 350) - startMs);
+  const dur = Math.max(1, (endMs ?? startMs + 350) - startMs);
   return Math.max(0, Math.min(100, ((targetMs - startMs) / dur) * 100));
 }
 

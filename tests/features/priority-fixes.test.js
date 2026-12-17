@@ -212,7 +212,7 @@ test("A04 captured requests use their send order and video, independent of arriv
   global.window = { location, postMessage: (m) => messages.push(m) };
   t.after(() => { delete global.window; delete global.location; });
   for (const [hook, url, data] of [
-    [createYoutubeMainHook(), "/api/timedtext?lang=en", { events: [{}] }],
+    [createYoutubeMainHook(), "/api/timedtext?lang=en", { events: [{ segs: [{ utf8: "Caption" }] }] }],
     [createBilibiliMainHook(), "https://aisubtitle.hdslb.com/subtitle/s.json", { body: [{}] }]
   ]) {
     messages.length = 0;
@@ -230,6 +230,37 @@ test("A04 captured requests use their send order and video, independent of arriv
     hook.handleCapturedJson(url, data, previousVideo);
     assert.equal(messages.length, 2);
   }
+});
+
+test("A04 an empty or unrelated YouTube response cannot block the selected captions arriving later", (t) => {
+  const { createYoutubeMainHook } = require("../../src/adapters/youtube/main-hook.js");
+  const messages = [];
+  const listeners = {};
+  const origin = "https://www.youtube.com";
+  global.location = { origin, pathname: "/watch", search: "?v=dQw4w9WgXcQ" };
+  global.window = { location, postMessage: (m) => messages.push(m), addEventListener: (k, fn) => { listeners[k] = fn; } };
+  global.document = { readyState: "loading", addEventListener() {}, getElementById() {}, querySelector() {} };
+  t.mock.method(global, "setInterval", () => 1);
+  t.after(() => { delete global.window; delete global.location; delete global.document; });
+  const hook = createYoutubeMainHook();
+  hook.init();
+  const send = (data) => listeners.message({ origin, source: window, data });
+  send({ type: "LT_PLAYER_ENABLED", enabled: true });
+  send({ type: "LT_SELECT_TRACK", requestId: 7, track: { languageCode: "en", isAuto: true } });
+  const selected = hook.captureContext();
+  const valid = { events: [{ tStartMs: 1000, segs: [{ utf8: "Selected" }] }] };
+  const url = "/api/timedtext?lang=en&kind=asr";
+  hook.handleCapturedJson(url, { events: [] }, hook.captureContext());
+  hook.handleCapturedJson(url, { events: [{ segs: [{ utf8: "\n" }] }] }, hook.captureContext());
+  hook.handleCapturedJson(url, { events: [{ segs: [{ utf8: "♪ [Music]" }] }] }, hook.captureContext());
+  hook.handleCapturedJson("/api/timedtext?lang=fr", valid, hook.captureContext());
+  hook.handleCapturedJson("/api/timedtext?lang=en", valid, hook.captureContext());
+  hook.handleCapturedJson(url, valid, selected);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].lang, "en");
+  assert.equal(messages[0].isAuto, true);
+  assert.equal(messages[0].requestId, 7);
+  assert.equal(messages[0].data, valid);
 });
 
 test("A05 the 550 ms hold only spans adjacent lines on the same timeline", () => {

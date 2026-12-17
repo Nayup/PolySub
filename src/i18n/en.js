@@ -62,7 +62,7 @@ export default {
   "ap_glow_color_desc": "Pick highlight & halo color for Lyric Glow",
   "ap_glow_speed": "Glow speed:",
   "ap_glow_speed_lbl": "Glow animation speed",
-  "ap_glow_speed_desc": "Increase (>1.0x) for fast songs or decrease (<1.0x) for slower speech",
+  "ap_glow_speed_desc": "Adjust animation and estimated timing. Words with timestamps stay in sync with the subtitle track.",
   "ap_glow_lbl": "Lyric Glow Effect",
   "ap_glow_desc": "Highlight & glow words dynamically as the video plays",
   "ap_glow_none": "Off (Static text)",

@@ -1,4 +1,6 @@
 import { extractYtVideoIdFromLocation, postToPage } from "../base.js";
+import { getJson3CaptionText } from "../../core/parsers/json3.js";
+import { fetchWatchTranscript } from "./transcript.js";
 
 export function createYoutubeMainHook() {
   let enabled = false;
@@ -10,6 +12,57 @@ export function createYoutubeMainHook() {
   let ytExtractToken = 0;
   let ytExtractTimer = null;
   let ytCcFallbackTimer = null;
+  let singleTrack = false;
+  let transcriptTimer = null;
+  let transcriptRequest = null;
+
+  function cancelTranscript() {
+    clearTimeout(transcriptTimer);
+    transcriptTimer = null;
+    transcriptRequest?.abort();
+    transcriptRequest = null;
+  }
+
+  function scheduleTranscript(videoId, track) {
+    cancelTranscript();
+    // The transcript button has no track selector. Never guess between languages.
+    if (!singleTrack || !track || location.pathname !== "/watch" || capturedForVideo === videoId) return;
+    const requestId = selection?.id || 0;
+    const current = () => enabled && videoId === extractYtVideoIdFromLocation() &&
+      requestId === (selection?.id || 0) && capturedForVideo !== videoId;
+
+    let metadataRetries = 0;
+    async function attempt() {
+      transcriptTimer = null;
+      if (!current()) return;
+      const controller = new AbortController();
+      transcriptRequest = controller;
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      let events = [];
+      try {
+        events = await fetchWatchTranscript(videoId, controller.signal);
+      } catch {
+        // Report an unavailable transcript only if this request is still active.
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (transcriptRequest !== controller) return;
+      transcriptRequest = null;
+      if (!current()) return;
+      // Retry only discovery of the page's transcript action, never a completed fetch.
+      if (events === null && metadataRetries++ < 16) {
+        transcriptTimer = setTimeout(attempt, 500);
+        return;
+      }
+      events ??= [];
+      if (events.some(getJson3CaptionText)) capturedForVideo = videoId;
+      postToPage({
+        type: "LT_TIMEDTEXT_DATA", videoId, lang: track.languageCode, isAuto: track.isAuto,
+        requestId, fromTranscript: true, data: { events }
+      });
+    }
+    transcriptTimer = setTimeout(attempt, 2500);
+  }
 
   function getYtPlayer() {
     return (
@@ -23,6 +76,7 @@ export function createYoutubeMainHook() {
     const player = getYtPlayer();
     if (!enabled || !player) return;
     const expectedVid = extractYtVideoIdFromLocation();
+    scheduleTranscript(expectedVid, track);
     try {
       if (typeof player.loadModule === "function") player.loadModule("captions");
       if (track && typeof player.setOption === "function") {
@@ -85,7 +139,7 @@ export function createYoutubeMainHook() {
       if (currentVideoId === lastVideoId) return;
       lastVideoId = currentVideoId;
       if (selection?.videoId !== currentVideoId) selection = null;
-      capturedForVideo = null;
+      if (capturedForVideo !== currentVideoId) capturedForVideo = null;
 
       const captionRenderer = playerResponse?.captions?.playerCaptionsTracklistRenderer;
       const tracks = captionRenderer?.captionTracks || [];
@@ -101,6 +155,7 @@ export function createYoutubeMainHook() {
         isDefault: idx === defaultIdx
       }));
 
+      singleTrack = mappedTracks.length === 1;
       postToPage({ type: "LT_CAPTIONS_DATA", videoId: currentVideoId, tracks: mappedTracks });
       if (mappedTracks.length > 0) {
         const preferred =
@@ -138,16 +193,23 @@ export function createYoutubeMainHook() {
             context.captureId < lastDelivered) return;
         const lang = u.searchParams.get("lang") || "";
         const tlang = u.searchParams.get("tlang") || "";
-        if (!tlang && Array.isArray(data?.events)) {
-          lastDelivered = context.captureId;
-          capturedForVideo = vid;
-          if (ytCcFallbackTimer) {
-            clearTimeout(ytCcFallbackTimer);
-            ytCcFallbackTimer = null;
-          }
-          postToPage({ type: "LT_TIMEDTEXT_DATA", videoId: vid, lang, data,
-            requestId: context.requestId, isAuto: u.searchParams.get("kind") === "asr" });
+        const isAuto = u.searchParams.get("kind") === "asr";
+        const expected = selection?.videoId === vid ? selection.track : null;
+        // Only a usable response for this selection supersedes an in-flight request.
+        if (tlang || (expected && (expected.languageCode !== lang.replace(/^ai-/i, "") ||
+            !!expected.isAuto !== isAuto))) return;
+        if (!Array.isArray(data?.events) || data.events.length > 20000 ||
+            !data.events.some(getJson3CaptionText)) return;
+
+        lastDelivered = context.captureId;
+        capturedForVideo = vid;
+        cancelTranscript();
+        if (ytCcFallbackTimer) {
+          clearTimeout(ytCcFallbackTimer);
+          ytCcFallbackTimer = null;
         }
+        postToPage({ type: "LT_TIMEDTEXT_DATA", videoId: vid, lang, data,
+          requestId: context.requestId, isAuto });
       } catch {}
     },
     init() {
@@ -156,16 +218,17 @@ export function createYoutubeMainHook() {
       const onYtNav = () => {
         const vid = extractYtVideoIdFromLocation();
         if (selection?.videoId !== vid) selection = null;
+        if (vid === lastVideoId) return;
+        cancelTranscript();
+        singleTrack = false;
         if (!vid) {
           ytExtractToken++;
           lastVideoId = null;
           capturedForVideo = null;
           return;
         }
-        if (vid !== lastVideoId) {
-          capturedForVideo = null;
-          scheduleYtExtract(false, 250);
-        }
+        capturedForVideo = null;
+        scheduleYtExtract(false, 250);
       };
 
       window.addEventListener("yt-navigate-finish", onYtNav);
@@ -185,6 +248,7 @@ export function createYoutubeMainHook() {
         if (event.data?.type === "LT_PLAYER_ENABLED") {
           enabled = !!event.data.enabled;
           if (!enabled) {
+            cancelTranscript();
             ytExtractToken++;
             clearTimeout(ytExtractTimer);
             clearTimeout(ytCcFallbackTimer);
