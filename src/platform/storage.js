@@ -3,28 +3,29 @@ import { mergeAppearance, mergeSettings } from "../core/constants.js";
 import { MSG, STORAGE_KEYS, STORAGE_OPS } from "../core/messages.js";
 import { sendRuntimeMessage } from "./messaging.js";
 
-export function getStorageKeys(keys, api = getApi()) {
-  return new Promise((resolve) => {
+export function getStorageKeys(keys, api = getApi(), { strict = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const fail = (err) => strict ? reject(err) : resolve({});
     try {
       if (!api?.storage?.local?.get) {
-        resolve({});
+        fail(new Error("Storage unavailable"));
         return;
       }
       if (api.storage.local.get.length <= 1) {
         Promise.resolve(api.storage.local.get(keys))
           .then((res) => resolve(res || {}))
-          .catch(() => resolve({}));
+          .catch(fail);
         return;
       }
       api.storage.local.get(keys, (res) => {
         if (api.runtime?.lastError) {
-          resolve({});
+          fail(new Error(api.runtime.lastError.message));
           return;
         }
         resolve(res || {});
       });
-    } catch {
-      resolve({});
+    } catch (err) {
+      fail(err);
     }
   });
 }
@@ -51,8 +52,8 @@ export async function getLyricsOffsets(api = getApi()) {
 
 export async function mutateStorage(key, op, payload, api = getApi()) {
   const res = await sendRuntimeMessage({ type: MSG.STORAGE_MUTATE, key, op, payload }, api);
-  if (!res?.success) {
-    throw new Error(res?.error || `Storage mutation failed (${key}.${op})`);
+  if (res?.success !== true || res.value == null) {
+    throw new Error(res?.error || `NO_ACK (${key}.${op})`);
   }
   return res.value;
 }
@@ -89,8 +90,8 @@ export function setLyricsOffset(videoId, offsetMs, api = getApi()) {
   return mutateStorage(STORAGE_KEYS.LYRICS_OFFSETS, STORAGE_OPS.SET_OFFSET, { videoId, offsetMs }, api);
 }
 
-export function importBackup(rawBackup, api = getApi()) {
-  return mutateStorage(STORAGE_KEYS.BACKUP_IMPORT, STORAGE_OPS.IMPORT_BACKUP, rawBackup, api);
+export function importBackup(backup, expected, api = getApi()) {
+  return mutateStorage(STORAGE_KEYS.BACKUP_IMPORT, STORAGE_OPS.IMPORT_BACKUP, { backup, expected }, api);
 }
 
 export function onStorageChanged(handler, api = getApi()) {

@@ -38,17 +38,17 @@ export function createBingProvider(api = getApi()) {
     } catch {}
   }
 
-  async function getBingAuth() {
+  async function getBingAuth(signal) {
     const cached = await loadBingAuthCache();
     if (cached) return cached;
-    const res = await fetchWithTimeout("https://www.bing.com/translator", { credentials: "include" }, 10000);
+    const { res, html } = await fetchWithTimeout("https://www.bing.com/translator", { credentials: "include", signal }, 10000,
+      async res => ({ res, html: res.ok ? await res.text() : "" }));
     if (!res.ok) {
       const err = new Error(`Không truy cập được Bing Translator (HTTP ${res.status})`);
       err.status = res.status;
       throw err;
     }
     const origin = new URL(res.url).origin;
-    const html = await res.text();
     const igMatch = html.match(/IG\s*:\s*["']([A-Za-z0-9]+)["']/);
     const iidMatch = html.match(/data-iid=["']([^"']+)["']/);
     const paramsMatch = html.match(/params_AbusePreventionHelper\s*=\s*\[(\d+)\s*,\s*["']([^"']+)["']\s*,\s*(\d+)\]/);
@@ -65,14 +65,14 @@ export function createBingProvider(api = getApi()) {
     return next;
   }
 
-  async function bingPost(auth, bodyParams) {
+  async function bingPost(auth, bodyParams, signal) {
     const url = `${auth.origin}/ttranslatev3?isVertical=1&&IG=${encodeURIComponent(auth.ig)}&IID=${encodeURIComponent(auth.iid)}.1`;
     let data;
     try {
       data = await safeFetchJson(
         url,
         {
-          method: "POST",
+          method: "POST", signal,
           credentials: "include",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: bodyParams.toString()
@@ -93,7 +93,7 @@ export function createBingProvider(api = getApi()) {
     return (data[0]?.translations?.[0]?.text || "").trim();
   }
 
-  async function translateBingSingle(text, tl, auth) {
+  async function translateBingSingle(text, tl, auth, signal) {
     const body = new URLSearchParams({
       fromLang: "auto-detect",
       text: text.replace(/\n+/g, " ").trim(),
@@ -102,12 +102,12 @@ export function createBingProvider(api = getApi()) {
       key: auth.key,
       tryFetchingGenderDebiasedTranslations: "true"
     });
-    return await withRetry(() => bingPost(auth, body), { maxRetries: 1 });
+    return await withRetry(() => bingPost(auth, body, signal), { maxRetries: 1 });
   }
 
-  async function translateBingChunk(texts, tl, auth) {
+  async function translateBingChunk(texts, tl, auth, signal) {
     if (texts.length === 1) {
-      return [await translateBingSingle(texts[0], tl, auth)];
+      return [await translateBingSingle(texts[0], tl, auth, signal)];
     }
 
     const joined = texts.map((t, idx) => (idx === 0 ? t : `\n[[${idx}]]\n${t}`).replace(/\r/g, "")).join("");
@@ -119,7 +119,7 @@ export function createBingProvider(api = getApi()) {
       key: auth.key,
       tryFetchingGenderDebiasedTranslations: "true"
     });
-    const translatedFull = await withRetry(() => bingPost(auth, body), { maxRetries: 1 });
+    const translatedFull = await withRetry(() => bingPost(auth, body, signal), { maxRetries: 1 });
     const marked = splitMarkedTranslation(translatedFull, texts.length, texts);
     if (marked) return marked;
 
@@ -130,20 +130,20 @@ export function createBingProvider(api = getApi()) {
       token: auth.token,
       key: auth.key
     });
-    const lineText = await withRetry(() => bingPost(auth, bodyLines), { maxRetries: 1 });
+    const lineText = await withRetry(() => bingPost(auth, bodyLines, signal), { maxRetries: 1 });
     const lines = lineText.split("\n").map((s) => s.trim());
     if (lines.length === texts.length && lines.every((p, i) => p || !texts[i].trim())) return lines;
 
     const singleResults = [];
     for (const t of texts) {
-      singleResults.push(await translateBingSingle(t, tl, auth));
+      singleResults.push(await translateBingSingle(t, tl, auth, signal));
       await sleep(80);
     }
     return singleResults;
   }
 
-  async function translateBatch(texts, _sl, tl) {
-    const auth = await getBingAuth();
+  async function translateBatch(texts, _sl, tl, { signal } = {}) {
+    const auth = await getBingAuth(signal);
     const results = [];
     let chunk = [];
     let charCount = 0;
@@ -151,7 +151,7 @@ export function createBingProvider(api = getApi()) {
     for (const t of texts) {
       const len = t.length + 8;
       if (chunk.length > 0 && (charCount + len > 750 || chunk.length >= 12)) {
-        results.push(...(await translateBingChunk(chunk, tl, auth)));
+        results.push(...(await translateBingChunk(chunk, tl, auth, signal)));
         chunk = [];
         charCount = 0;
       }
@@ -159,7 +159,7 @@ export function createBingProvider(api = getApi()) {
       charCount += len;
     }
     if (chunk.length > 0) {
-      results.push(...(await translateBingChunk(chunk, tl, auth)));
+      results.push(...(await translateBingChunk(chunk, tl, auth, signal)));
     }
     return results;
   }

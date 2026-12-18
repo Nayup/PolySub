@@ -1,6 +1,8 @@
+import { icon } from "../ui-shared/icons.js";
+import { saveErrorKey } from "../../core/save-feedback.js";
 import { hexToRgbStr } from "../../core/constants.js";
-import { countSyllables, tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
-import { mapRealWordStartsToTokens } from "../../core/parsers/timing.js";
+import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
+import { buildWordTimeline } from "../../core/parsers/timing.js";
 import { SHADOW_OVERLAY_CSS } from "../../effects/shadow-styles.js";
 import { applyEffectClasses, getGlowEffect } from "../../effects/registry.js";
 import {
@@ -13,22 +15,30 @@ import {
 export function createOverlayRenderer({
   store,
   getPlayerContainer,
+  getNativeCaptionElement,
   patchAppearance,
   t,
   onWordClick
 }) {
+  let nativeObserver = null;
   let overlayHost = null;
   let overlayShadow = null;
   let overlayStageEl = null;
   let overlayEl = null;
+  let linesEl = null;
   let playerToastEl = null;
   let toastTimer = null;
   let activeWordEls = [];
   let activePhoneticWordEls = [];
+  const motion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let lastWaveAt = -Infinity;
+  motion?.addEventListener("change", () => {
+    clearWordTransforms(activeWordEls);
+    clearWordTransforms(activePhoneticWordEls);
+  });
   let lastGlowWordIdx = -2;
   let lastPhoneticGlowWordIdx = -2;
-  let activeUsesRealTiming = false;
-  let activeSubSpanMs = 2000;
+  let activeTimeline = [];
   let suppressNextWordClick = false;
 
   let suppressAnimTimer = null;
@@ -66,13 +76,24 @@ export function createOverlayRenderer({
     }, 1500);
   }
 
+  function syncNativeCaptions() {
+    const fullscreen = document.fullscreenElement;
+    const visible = store.canProcess() && overlayHost?.isConnected && overlayEl?.style.display === "flex" &&
+      (!fullscreen || fullscreen.contains(overlayHost));
+    document.body?.classList.toggle("lt-hide-yt-subs", !!visible && store.config.settings.autoHideYtSubs);
+  }
+
+  document.addEventListener("fullscreenchange", syncNativeCaptions);
+
   function hide() {
-    if (overlayEl) overlayEl.style.display = "none";
+    render(null);
   }
 
   function applyAppearance() {
     if (!overlayEl) return;
     const a = store.config.appearance;
+    overlayEl.classList.toggle("theme-classic", store.config.settings.theme === "classic");
+    playerToastEl.classList.toggle("theme-classic", store.config.settings.theme === "classic");
     const opacity = Math.max(0, Math.min(1, (a.bgOpacity ?? 82) / 100));
     const maxW = Math.max(40, Math.min(98, Number(a.maxWidth) || 92));
 
@@ -85,23 +106,18 @@ export function createOverlayRenderer({
     overlayEl.style.setProperty("--lt-max-width", maxW + "%");
     overlayEl.style.maxWidth = maxW + "%";
     overlayEl.style.setProperty("--lt-op", String(opacity));
-    overlayEl.style.setProperty("--lt-bg", `rgba(14, 20, 36, ${opacity})`);
-    overlayEl.style.setProperty(
-      "--lt-border",
-      opacity > 0.08 ? `rgba(216, 180, 103, ${Math.min(0.48, opacity * 0.55)})` : "transparent"
-    );
     overlayEl.style.boxShadow = opacity > 0.08 ? "0 6px 20px rgba(5, 8, 18, 0.5)" : "none";
 
     if (overlayStageEl) {
       overlayStageEl.style.setProperty("--lt-bottom", (a.bottomOffset ?? 58) + "px");
       if (typeof a.posX === "number" && typeof a.posY === "number") {
         overlayStageEl.classList.add("lt-custom-pos");
-        overlayStageEl.style.setProperty("--lt-pos-x", `${Math.max(8, Math.min(92, a.posX))}%`);
-        overlayStageEl.style.setProperty("--lt-pos-y", `${Math.max(8, Math.min(92, a.posY))}%`);
+        overlayStageEl.style.setProperty("--lt-pos-x", `${Math.max(8, Math.min(92, a.posX))}cqw`);
+        overlayStageEl.style.setProperty("--lt-pos-y", `${Math.max(8, Math.min(92, a.posY))}cqh`);
       } else {
         overlayStageEl.classList.remove("lt-custom-pos");
-        overlayStageEl.style.setProperty("--lt-pos-x", "50%");
-        overlayStageEl.style.setProperty("--lt-pos-y", "85%");
+        overlayStageEl.style.setProperty("--lt-pos-x", "50cqw");
+        overlayStageEl.style.setProperty("--lt-pos-y", "85cqh");
       }
     }
 
@@ -130,8 +146,9 @@ export function createOverlayRenderer({
       store.config.appearance.posX = null;
       store.config.appearance.posY = null;
       applyAppearance();
-      patchAppearance({ posX: null, posY: null }).catch(() => {});
-      showToast(t("toast_pos_reset"));
+      patchAppearance({ posX: null, posY: null })
+        .then(() => showToast(t("toast_pos_reset")))
+        .catch((err) => showToast(t(saveErrorKey(err))));
     });
 
     handle.addEventListener("pointerdown", (e) => {
@@ -161,14 +178,16 @@ export function createOverlayRenderer({
         overlayEl.classList.remove("lt-dragging");
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
         patchAppearance({
           posX: store.config.appearance.posX,
           posY: store.config.appearance.posY
-        }).catch(() => {});
+        }).catch((err) => showToast(t(saveErrorKey(err))));
       };
 
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     });
   }
 
@@ -189,10 +208,11 @@ export function createOverlayRenderer({
 
       overlayEl = document.createElement("div");
       overlayEl.id = "lt-overlay";
-      overlayEl.className = "dt-fx-surface";
+      overlayEl.className = "dt-fx-surface ps-theme";
       overlayEl.style.display = "none";
 
-      overlayEl.addEventListener("mouseup", () => {
+      overlayEl.addEventListener("mouseup", event => {
+        if (event.target.closest(".lt-study-tools")) return;
         setTimeout(() => {
           const sel =
             (typeof overlayShadow.getSelection === "function" ? overlayShadow.getSelection() : null) ||
@@ -218,6 +238,8 @@ export function createOverlayRenderer({
 
       playerToastEl = document.createElement("div");
       playerToastEl.id = "lt-player-toast";
+      playerToastEl.className = "ps-theme";
+      playerToastEl.setAttribute("role", "status");
 
       overlayShadow.append(overlayStageEl, playerToastEl);
     }
@@ -227,6 +249,7 @@ export function createOverlayRenderer({
     if (playerContainer && !playerContainer.contains(overlayHost)) {
       playerContainer.appendChild(overlayHost);
     }
+    syncNativeCaptions();
   }
 
   function updateWordListGlow(wordEls, prevIdx, targetMs, gm, nowMs) {
@@ -247,11 +270,11 @@ export function createOverlayRenderer({
       cur.el.style.setProperty("--lt-p", `${pct.toFixed(1)}%`);
     }
 
-    if (getGlowEffect(gm).usesRafMath && !document.hidden) {
+    if (nowMs != null && getGlowEffect(gm).usesRafMath) {
       let floatPos = activeWordIdx;
       if (activeWordIdx >= 0) {
         const cur = wordEls[activeWordIdx];
-        const dur = Math.max(120, (cur.endMs || cur.startMs + 350) - cur.startMs);
+        const dur = Math.max(1, cur.endMs - cur.startMs);
         floatPos = activeWordIdx + Math.max(0, Math.min(1, (targetMs - cur.startMs) / dur));
       }
       applyRafWaveTransforms(
@@ -268,14 +291,17 @@ export function createOverlayRenderer({
 
   function updateWordGlow(currentMs) {
     const gm = store.config.appearance.glowMode || "none";
+    if (store.asr.preview && store.playback.activeIndex === -1) return;
     if (gm === "none" || (activeWordEls.length === 0 && activePhoneticWordEls.length === 0)) return;
 
-    const leadMs = activeUsesRealTiming && !store.track.isLrclibActive ? 40 : 20;
-    const targetMs = currentMs + leadMs;
-    const nowMs = performance.now();
+    // Sample decorative movement independently of word boundaries and karaoke.
+    const now = performance.now();
+    const wave = getGlowEffect(gm).usesRafMath && !document.hidden && !motion?.matches;
+    const nowMs = wave && (now - lastWaveAt >= 40 || lastGlowWordIdx === -2) ? now : null;
+    if (nowMs != null) lastWaveAt = nowMs;
 
-    lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, targetMs, gm, nowMs);
-    lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, targetMs, gm, nowMs);
+    lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, currentMs, gm, nowMs);
+    lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, currentMs, gm, nowMs);
   }
 
   function populatePhoneticLine(phonLine, sub) {
@@ -286,7 +312,7 @@ export function createOverlayRenderer({
     const rawText = String(sub?.phonetic || "");
     if (!rawText) return;
 
-    const useGlow = (store.config.appearance.glowMode || "none") !== "none";
+    const useGlow = sub.lag == null && (store.config.appearance.glowMode || "none") !== "none";
     const isSlashedIpa = rawText.length >= 2 && rawText.startsWith("/") && rawText.endsWith("/");
     const inner = isSlashedIpa ? rawText.slice(1, -1) : rawText;
 
@@ -297,16 +323,20 @@ export function createOverlayRenderer({
       return;
     }
 
-    const startMs = Number(sub?.startMs) || 0;
-    const endMs = Math.max(startMs + 250, Number(sub?.endMs) || startMs + 2000);
-    const spanMs = Math.max(220, activeSubSpanMs || (endMs - startMs) * 0.92);
-    const refTimeline = activeWordEls;
+    // IPA and romanization follow the original timeline even when its row is hidden.
+    const refTimeline = activeTimeline;
+    const phoneticStart = (i) => {
+      if (!refTimeline.length) return 0;
+      if (i === wordParts.length) return refTimeline[refTimeline.length - 1].endMs;
+      const pos = i * refTimeline.length / wordParts.length;
+      const ref = refTimeline[Math.floor(pos)];
+      if (wordParts.length <= refTimeline.length) return ref.startMs;
+      return ref.startMs + Math.round((pos % 1) * (ref.endMs - ref.startMs));
+    };
 
     const frag = document.createDocumentFragment();
     if (isSlashedIpa) frag.appendChild(document.createTextNode("/"));
 
-    const totalPhonChars = wordParts.reduce((acc, w) => acc + Math.max(1, w.length), 0) || 1;
-    let accChars = 0;
     let pIdx = 0;
 
     for (const part of parts) {
@@ -315,63 +345,30 @@ export function createOverlayRenderer({
         continue;
       }
 
-      let wStart;
-      let wEnd;
-      if (refTimeline.length > 0 && refTimeline.length === wordParts.length) {
-        wStart = refTimeline[pIdx].startMs;
-        wEnd = refTimeline[pIdx].endMs;
-      } else if (refTimeline.length > 0) {
-        const refIdx = Math.min(refTimeline.length - 1, Math.floor((pIdx * refTimeline.length) / wordParts.length));
-        wStart = refTimeline[refIdx].startMs;
-        wEnd = refTimeline[refIdx].endMs;
-      } else {
-        wStart = startMs + Math.round((accChars / totalPhonChars) * spanMs);
-        wEnd = endMs;
-      }
-      accChars += Math.max(1, part.length);
-
       const sp = document.createElement("span");
       sp.className = useGlow ? "lt-word lt-phonetic-word lt-dim" : "lt-word lt-phonetic-word";
       sp.textContent = part;
       sp.dataset.text = part;
       sp.style.setProperty("--lt-i", String(pIdx));
       frag.appendChild(sp);
-      activePhoneticWordEls.push({ el: sp, startMs: wStart, endMs: wEnd });
+      activePhoneticWordEls.push({ el: sp, startMs: phoneticStart(pIdx), endMs: phoneticStart(pIdx + 1) });
       pIdx++;
     }
 
     if (isSlashedIpa) frag.appendChild(document.createTextNode("/"));
 
-    // Ensure monotonic start/end boundaries when phonetic count != original count or Original is hidden
-    if (refTimeline.length !== wordParts.length) {
-      for (let i = 0; i < activePhoneticWordEls.length; i++) {
-        if (i > 0 && activePhoneticWordEls[i].startMs < activePhoneticWordEls[i - 1].startMs) {
-          activePhoneticWordEls[i].startMs = activePhoneticWordEls[i - 1].startMs;
-        }
-      }
-      for (let i = 0; i < activePhoneticWordEls.length; i++) {
-        const nextStart =
-          i + 1 < activePhoneticWordEls.length
-            ? activePhoneticWordEls[i + 1].startMs
-            : activeUsesRealTiming
-              ? endMs
-              : Math.min(endMs, startMs + spanMs);
-        activePhoneticWordEls[i].endMs = Math.max(activePhoneticWordEls[i].startMs + 120, nextStart);
-      }
-    }
-
     phonLine.appendChild(frag);
   }
 
   function updateTranslationOnly(sub) {
-    if (!overlayEl || !sub || !store.config.enabled) return;
+    if (!overlayEl || !sub || !store.canProcess()) return;
     const a = store.config.appearance;
     const wantOrig = a.showOrig !== false;
     const wantPhonetic = !!a.showPhonetic;
     const wantTrans = a.showTrans !== false;
 
     if (!wantPhonetic && !wantTrans) return;
-    if (!wantOrig || overlayEl.style.display === "none") {
+    if (!wantOrig || !linesEl || overlayEl.style.display === "none") {
       render(sub);
       return;
     }
@@ -382,8 +379,8 @@ export function createOverlayRenderer({
         phonLine = document.createElement("div");
         phonLine.className = "lt-overlay-phonetic lt-no-anim";
         const origLine = overlayEl.querySelector(".lt-overlay-orig");
-        if (origLine && origLine.nextSibling) overlayEl.insertBefore(phonLine, origLine.nextSibling);
-        else overlayEl.appendChild(phonLine);
+        if (origLine && origLine.nextSibling) linesEl.insertBefore(phonLine, origLine.nextSibling);
+        else linesEl.appendChild(phonLine);
       }
       if (phonLine.textContent !== sub.phonetic || activePhoneticWordEls.length === 0) {
         populatePhoneticLine(phonLine, sub);
@@ -400,7 +397,7 @@ export function createOverlayRenderer({
       if (!transLine) {
         transLine = document.createElement("div");
         transLine.className = "lt-overlay-trans lt-no-anim";
-        overlayEl.appendChild(transLine);
+        linesEl.appendChild(transLine);
       }
       transLine.textContent = sub.trans;
     } else if (transLine) {
@@ -408,127 +405,149 @@ export function createOverlayRenderer({
     }
   }
 
+  function useNativeFallback(sub) {
+    // Check the player's own visibility after undoing our CSS for the previous cue.
+    document.body?.classList.remove("lt-hide-yt-subs");
+    const native = getNativeCaptionElement();
+    const visible = () => native?.isConnected && native.innerText.trim() &&
+      (native.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? native.getClientRects().length > 0);
+    if (!visible()) return false;
+
+    // Native CC may end earlier than a merged cue or disappear while paused.
+    nativeObserver = new MutationObserver(() => {
+      if (!visible()) render(sub);
+    });
+    nativeObserver.observe(native, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ["class", "style", "hidden"]
+    });
+    nativeObserver.observe(native.parentNode, { childList: true });
+    return true;
+  }
+
   function render(sub) {
-    if (!overlayEl) return;
+    nativeObserver?.disconnect();
+    nativeObserver = null;
+    if (!overlayEl) return syncNativeCaptions();
     overlayEl.textContent = "";
+    linesEl = null;
     activeWordEls = [];
     activePhoneticWordEls = [];
     lastGlowWordIdx = -2;
     lastPhoneticGlowWordIdx = -2;
-    activeUsesRealTiming = false;
+    activeTimeline = [];
 
-    if (!sub || !sub.text || !store.config.enabled) {
+    if (!sub || !sub.text || !store.canProcess()) {
       overlayEl.style.display = "none";
-      return;
+      return syncNativeCaptions();
     }
 
     const a = store.config.appearance;
-    const showOrig = a.showOrig !== false;
     const showPhonetic = !!a.showPhonetic && !!sub.phonetic;
     const showTrans = a.showTrans !== false && !!sub.trans;
+    // Prefer native captions while the requested layer is unavailable.
+    // For a user-supplied source the site's caption may be unrelated.
+    const missingLayer = (a.showPhonetic || a.showTrans) && !showPhonetic && !showTrans;
+    const showOrig = a.showOrig !== false || (missingLayer &&
+      (["file", "lyrics", "asr"].includes(store.track.source) || !useNativeFallback(sub)));
 
     if (!showOrig && !showPhonetic && !showTrans) {
       overlayEl.style.display = "none";
-      return;
+      return syncNativeCaptions();
     }
 
     if (document.hidden) overlayEl.classList.add("lt-no-anim");
     overlayEl.style.display = "flex";
+    syncNativeCaptions();
 
+    const tools = document.createElement("div");
+    tools.className = "lt-study-tools";
     const dragHandle = document.createElement("div");
     dragHandle.className = "lt-drag-handle";
-    dragHandle.textContent = "⋮⋮";
+    dragHandle.append(icon("move"));
     dragHandle.title = t("overlay_drag_hint");
     attachOverlayDrag(dragHandle);
-    overlayEl.appendChild(dragHandle);
+    const lookup = document.createElement("button");
+    lookup.type = "button";
+    lookup.className = "lt-lookup-line";
+    lookup.title = t("lookup_line");
+    lookup.setAttribute("aria-label", lookup.title);
+    lookup.append(icon("translate"));
+    lookup.addEventListener("click", event => {
+      event.stopPropagation();
+      onWordClick(sub.text, overlayEl.getBoundingClientRect(), sub.text);
+    });
+    tools.append(dragHandle, lookup);
+    linesEl = document.createElement("div");
+    linesEl.className = "lt-lines";
+    overlayEl.append(tools, linesEl);
+
+    if (sub.lag != null) {
+      const delay = document.createElement("small");
+      delay.textContent = "Whisper · −" + (sub.lag / 1000).toFixed(1) + " s";
+      linesEl.appendChild(delay);
+    }
+    const useGlow = sub.lag == null && (a.glowMode || "none") !== "none";
+    const tokens = showOrig || (showPhonetic && useGlow) ? tokenizeSubtitleText(sub.text, store.track.currentLang) : [];
+    if (useGlow) activeTimeline = buildWordTimeline(sub, tokens.filter((tk) => !tk.isSpace), a.glowSpeed);
 
     if (showOrig) {
       const origLine = document.createElement("div");
       origLine.className = "lt-overlay-orig";
       const frag = document.createDocumentFragment();
-      const tokens = tokenizeSubtitleText(sub.text, store.track.currentLang);
-      const wordTokens = tokens.filter((tk) => !tk.isSpace);
-      const weights = wordTokens.map((tk) => (tk.isCjk ? tk.text.length * 1.15 : countSyllables(tk.text) + 0.15));
-      const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
-      const cjkCount = wordTokens.filter((tk) => tk.isCjk).reduce((acc, tk) => acc + tk.text.length, 0);
-      const latinSyllables = wordTokens.filter((tk) => !tk.isCjk).reduce((acc, tk) => acc + countSyllables(tk.text), 0);
-      const latinWords = wordTokens.filter((tk) => !tk.isCjk).length;
-      const spd = Math.max(0.5, Math.min(3.0, parseFloat(store.config.appearance.glowSpeed) || 1.0));
-      const mappedRealStarts = mapRealWordStartsToTokens(sub.words, wordTokens);
-      const useRealTiming = Array.isArray(mappedRealStarts);
-      activeUsesRealTiming = useRealTiming;
-
-      const rawDur = Math.max(250, sub.endMs - sub.startMs);
-      const estSpeechMs = Math.max(900, cjkCount * 360 + latinSyllables * 340 + latinWords * 65);
-      const maxAllowedDur = store.track.isLrclibActive
-        ? Math.min(rawDur * 0.92, Math.max(rawDur * 0.8, estSpeechMs * 1.15))
-        : Math.min(rawDur * 0.92, Math.max(rawDur * 0.78, estSpeechMs));
-      const spanMs = Math.max(220, maxAllowedDur / spd);
-      activeSubSpanMs = spanMs;
-
-      let accWeight = 0;
       let wordIdx = 0;
-      const useGlow = (store.config.appearance.glowMode || "none") !== "none";
-
       tokens.forEach((tk) => {
         if (tk.isSpace) {
           frag.appendChild(document.createTextNode(tk.text));
         } else {
-          let wordStartMs;
-          if (useRealTiming) {
-            const offset = Math.max(0, mappedRealStarts[wordIdx] - sub.startMs);
-            wordStartMs = sub.startMs + Math.round(offset / spd);
-          } else {
-            wordStartMs = sub.startMs + Math.round((accWeight / totalWeight) * spanMs);
-          }
-          accWeight += weights[wordIdx] || 1;
-          wordIdx++;
-
           const wordSpan = document.createElement("span");
           let cls = useGlow ? "lt-word lt-dim" : "lt-word";
           if (tk.isCjk) cls += " lt-word-cjk";
           wordSpan.className = cls;
+          wordSpan.tabIndex = wordIdx ? -1 : 0;
+          wordSpan.setAttribute("role", "button");
           wordSpan.textContent = tk.text;
           wordSpan.dataset.text = tk.text;
-          wordSpan.style.setProperty("--lt-i", String(wordIdx - 1));
+          wordSpan.style.setProperty("--lt-i", String(wordIdx));
           wordSpan.addEventListener("click", (e) => {
             e.stopPropagation();
             if (suppressNextWordClick) return;
             onWordClick(tk.text, wordSpan.getBoundingClientRect(), sub.text);
           });
           frag.appendChild(wordSpan);
-          activeWordEls.push({ el: wordSpan, startMs: wordStartMs, endMs: sub.endMs });
+          activeWordEls.push({ el: wordSpan, ...activeTimeline[wordIdx] });
+          wordIdx++;
         }
       });
-      for (let i = 0; i < activeWordEls.length; i++) {
-        const nextStart =
-          i + 1 < activeWordEls.length
-            ? activeWordEls[i + 1].startMs
-            : useRealTiming
-              ? sub.endMs
-              : Math.min(sub.endMs, sub.startMs + spanMs);
-        activeWordEls[i].endMs = Math.max(activeWordEls[i].startMs + 120, nextStart);
-      }
+      origLine.addEventListener("keydown", e => {
+        if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+        const idx = activeWordEls.findIndex(w => w.el === e.target);
+        if (idx < 0 || !["Enter", " ", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Enter" || e.key === " ") return e.target.click();
+        const next = activeWordEls[idx + (e.key === "ArrowRight" ? 1 : -1)]?.el;
+        if (!next) return;
+        e.target.tabIndex = -1;
+        next.tabIndex = 0;
+        next.focus({ preventScroll: true });
+      });
       origLine.appendChild(frag);
-      overlayEl.appendChild(origLine);
-    } else {
-      const spd = Math.max(0.5, Math.min(3.0, parseFloat(store.config.appearance.glowSpeed) || 1.0));
-      const rawDur = Math.max(250, (Number(sub.endMs) || 2000) - (Number(sub.startMs) || 0));
-      activeSubSpanMs = Math.max(220, (rawDur * 0.92) / spd);
+      linesEl.appendChild(origLine);
     }
 
     if (showPhonetic) {
       const phonLine = document.createElement("div");
       phonLine.className = "lt-overlay-phonetic";
       populatePhoneticLine(phonLine, sub);
-      overlayEl.appendChild(phonLine);
+      linesEl.appendChild(phonLine);
     }
 
     if (showTrans) {
       const transLine = document.createElement("div");
       transLine.className = "lt-overlay-trans";
       transLine.textContent = sub.trans;
-      overlayEl.appendChild(transLine);
+      linesEl.appendChild(transLine);
     }
 
     if (store.playback.videoEl && (activeWordEls.length > 0 || activePhoneticWordEls.length > 0)) {
@@ -537,10 +556,13 @@ export function createOverlayRenderer({
   }
 
   return {
+    syncNativeCaptions,
+    isMounted: () => !!overlayHost?.isConnected && overlayHost.parentNode === getPlayerContainer(),
     ensureOverlayHost,
     applyAppearance,
     render,
     updateTranslationOnly,
+    focusFirstWord: () => activeWordEls[0]?.el.focus({ preventScroll: true }),
     updateWordGlow,
     showToast,
     hide

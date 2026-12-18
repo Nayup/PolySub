@@ -59,11 +59,13 @@ export function createPhoneticProviderRegistry(api, options = {}) {
     await Promise.all(
       Array.from(groups.values()).map(async ({ provider, indices, texts: groupTexts }) => {
         try {
+          const details = [];
           const phs = await provider.fetchBatch(groupTexts, sourceLang, {
-            ...batchOptions,
+            ...batchOptions, details,
             targetLang
           });
           indices.forEach((origIdx, k) => {
+            if (batchOptions.details) batchOptions.details[origIdx] = details[k];
             out[origIdx] = phs?.[k] || "";
           });
         } catch {}

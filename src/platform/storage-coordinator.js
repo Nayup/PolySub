@@ -4,6 +4,8 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SHORTCUTS,
   SHARED_STORAGE_KEYS,
+  validateProviderSettings,
+  validatedFields,
   mergeAppearance,
   mergeSettings
 } from "../core/constants.js";
@@ -13,12 +15,14 @@ import {
   STORAGE_KEYS,
   STORAGE_OPS
 } from "../core/messages.js";
-import { sanitizeImportedBackup } from "../core/backup.js";
+import { planBackupImport, sanitizeImportedBackup, sanitizeSavedWordEntry } from "../core/backup.js";
 import {
   isAllowedExtensionSender,
   isExtensionPageSender,
   isSupportedContentSender
 } from "./sender-auth.js";
+
+export { sanitizeSavedWordEntry };
 
 export function pickValidatedSettingsPatch(patch, isExtPage) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -54,6 +58,8 @@ export function pickValidatedSettingsPatch(patch, isExtPage) {
       throw new Error(`Invalid value for ${k}`);
     }
   }
+  validatedFields(out, DEFAULT_SETTINGS);
+  validateProviderSettings(out);
   return out;
 }
 
@@ -90,21 +96,6 @@ export function pickValidatedAppearancePatch(patch, isExtPage) {
   return out;
 }
 
-export function sanitizeSavedWordEntry(entry) {
-  if (!entry || typeof entry !== "object" || typeof entry.word !== "string" || !entry.word.trim()) {
-    throw new Error("Invalid saved word entry");
-  }
-  return {
-    word: String(entry.word).trim().slice(0, 200),
-    meaning: String(entry.meaning || "").trim().slice(0, 500),
-    phonetic: String(entry.phonetic || "").trim().slice(0, 200),
-    sentence: String(entry.sentence || "").trim().slice(0, 1000),
-    lang: typeof entry.lang === "string" ? entry.lang.trim().slice(0, 20) : "",
-    videoUrl: typeof entry.videoUrl === "string" && /^https?:\/\//i.test(entry.videoUrl) ? entry.videoUrl.slice(0, 500) : "",
-    timeSec: typeof entry.timeSec === "number" && Number.isFinite(entry.timeSec) ? Math.max(0, Math.floor(entry.timeSec)) : null,
-    savedAt: typeof entry.savedAt === "number" && Number.isFinite(entry.savedAt) ? entry.savedAt : Date.now()
-  };
-}
 
 export function createStorageCoordinator(api = getApi()) {
   const storageKeyQueues = new Map();
@@ -158,20 +149,25 @@ export function createStorageCoordinator(api = getApi()) {
       }
       if (op === STORAGE_OPS.MIGRATE_GLOW_V2) {
         return enqueueStorageKey(STORAGE_KEYS.APPEARANCE, async () => {
-          const res = await api.storage.local.get(STORAGE_KEYS.APPEARANCE);
-          const stored = res?.ltAppearance;
+          const { ltAppearance: stored, ltSettings } = await api.storage.local.get([STORAGE_KEYS.APPEARANCE, STORAGE_KEYS.SETTINGS]);
           const next = mergeAppearance(stored);
-          if (!stored || !stored.glowV2Migrated) {
+          if (typeof stored?.showPhonetic !== "boolean" && typeof ltSettings?.showPhonetic === "boolean") {
+            next.showPhonetic = ltSettings.showPhonetic;
+          }
+          if (stored?.appearanceVersion !== next.appearanceVersion || !stored.glowV2Migrated) {
             await api.storage.local.set({ [STORAGE_KEYS.APPEARANCE]: next });
           }
           return next;
         });
       }
       if (op === STORAGE_OPS.PATCH) {
-        const validated = pickValidatedAppearancePatch(payload, isExtPage);
+        const validated = validatedFields(pickValidatedAppearancePatch(payload, isExtPage), DEFAULT_APPEARANCE);
         return enqueueStorageKey(STORAGE_KEYS.APPEARANCE, async () => {
-          const res = await api.storage.local.get(STORAGE_KEYS.APPEARANCE);
+          const res = await api.storage.local.get([STORAGE_KEYS.APPEARANCE, STORAGE_KEYS.SETTINGS]);
           const current = mergeAppearance(res?.ltAppearance);
+          if (typeof res?.ltAppearance?.showPhonetic !== "boolean" && typeof res?.ltSettings?.showPhonetic === "boolean") {
+            current.showPhonetic = res.ltSettings.showPhonetic;
+          }
           const next = mergeAppearance({ ...current, ...validated });
           await api.storage.local.set({ [STORAGE_KEYS.APPEARANCE]: next });
           return next;
@@ -187,11 +183,18 @@ export function createStorageCoordinator(api = getApi()) {
           const res = await api.storage.local.get(STORAGE_KEYS.SAVED_WORDS);
           const list = Array.isArray(res?.ltSavedWords) ? [...res.ltSavedWords] : [];
           if (!list.some((item) => String(item?.word || "").toLowerCase() === clean.word.toLowerCase())) {
+            if (list.length >= 5000) throw new Error("VOCAB_FULL");
+            const local = api.storage.local;
+            if (local.QUOTA_BYTES && local.getBytesInUse) {
+              const used = await local.getBytesInUse(null);
+              const overhead = !res.ltSavedWords ? STORAGE_KEYS.SAVED_WORDS.length + 2 : Number(list.length > 0);
+              const bytes = new TextEncoder().encode(JSON.stringify(clean)).byteLength;
+              if (used + bytes + overhead > local.QUOTA_BYTES) throw new Error("STORAGE_QUOTA");
+            }
             list.unshift(clean);
-            if (list.length > 5000) list.length = 5000;
             await api.storage.local.set({ [STORAGE_KEYS.SAVED_WORDS]: list });
           }
-          return list;
+          return { saved: true };
         });
       }
       if (op === STORAGE_OPS.DELETE) {
@@ -232,8 +235,9 @@ export function createStorageCoordinator(api = getApi()) {
       return enqueueStorageKey(STORAGE_KEYS.LYRICS_OFFSETS, async () => {
         const res = await api.storage.local.get(STORAGE_KEYS.LYRICS_OFFSETS);
         const map = res?.ltLyricsOffsets && typeof res.ltLyricsOffsets === "object" ? { ...res.ltLyricsOffsets } : {};
-        if (rounded === 0) delete map[videoId];
-        else map[videoId] = rounded;
+        // An explicit zero disables intro compensation for this video on reload.
+        delete map[videoId];
+        if (payload.offsetMs !== null) map[videoId] = rounded;
         const keys = Object.keys(map);
         if (keys.length > 250) delete map[keys[0]];
         await api.storage.local.set({ [STORAGE_KEYS.LYRICS_OFFSETS]: map });
@@ -243,10 +247,17 @@ export function createStorageCoordinator(api = getApi()) {
 
     if (key === STORAGE_KEYS.BACKUP_IMPORT) {
       if (!isExtPage || op !== STORAGE_OPS.IMPORT_BACKUP) throw new Error("Unauthorized backup import");
-      const sanitized = sanitizeImportedBackup(payload);
+      const clean = sanitizeImportedBackup(payload?.backup);
       return enqueueAllStorageKeys(async () => {
-        await api.storage.local.set(sanitized);
-        return sanitized;
+        const keys = Object.keys(clean);
+        const current = await api.storage.local.get(keys);
+        if (!payload.expected || keys.some((key) => JSON.stringify(current[key]) !== JSON.stringify(payload.expected[key]))) {
+          throw new Error("BACKUP_CHANGED");
+        }
+        const { next, recovery } = planBackupImport(clean, current);
+        // One storage write, so quota failure cannot leave a partial restore.
+        await api.storage.local.set({ ...next, [STORAGE_KEYS.BACKUP_RECOVERY]: recovery });
+        return true;
       });
     }
 
@@ -254,6 +265,7 @@ export function createStorageCoordinator(api = getApi()) {
   }
 
   return {
+    publishCacheClear: () => enqueueStorageKey("ltCacheRevision", () => api.storage.local.set({ ltCacheRevision: Date.now() })),
     handleStorageMutate,
     enqueueStorageKey,
     enqueueAllStorageKeys

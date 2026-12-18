@@ -1,46 +1,100 @@
-export function buildEstimatedWords(text, startMs, endMs) {
-  const tokens = String(text || "").split(/\s+/).filter(Boolean);
-  // Add a per-word baseline (+2.5) so short words ("I", "a", "to") don't flash in <70ms
-  const weights = tokens.map((w) => Math.max(1, w.length) + 2.5);
-  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
-  const rawDur = Math.max(250, endMs - startMs);
-  const totalChars = tokens.reduce((acc, w) => acc + w.length, 0) || 1;
-  const speechCap = Math.max(900, totalChars * 115 + tokens.length * 65);
-  const spanMs = Math.min(rawDur * 0.92, Math.max(rawDur * 0.78, speechCap));
-  let acc = 0;
-  return tokens.map((tk, idx) => {
-    const wStart = startMs + Math.round((acc / totalWeight) * spanMs);
-    acc += weights[idx];
-    return { text: tk, startMs: wStart };
+import { countSyllables, tokenizeSubtitleText } from "./tokenizer.js";
+
+function estimateStarts(tokens, startMs, endMs, speed = 1) {
+  const weights = tokens.map((tk) => tk.isCjk ? tk.text.length * 1.15 : countSyllables(tk.text) + 0.15);
+  const total = weights.reduce((a, b) => a + b, 0);
+  let elapsed = 0;
+  return weights.map((weight) => {
+    // Scale the remaining weight so slow settings cannot push words past the cue.
+    const fraction = elapsed / (elapsed + (total - elapsed) * speed);
+    elapsed += weight;
+    return Math.max(startMs, Math.min(endMs - 1, startMs + Math.round((endMs - startMs) * fraction)));
   });
 }
 
-export function clampOverlappingSubs(subs) {
-  for (let i = 0; i < subs.length - 1; i++) {
-    const nextStart = subs[i + 1].startMs;
-    if (subs[i].endMs >= nextStart) {
-      subs[i].endMs = Math.max(subs[i].startMs + 250, nextStart - 10);
+export function buildEstimatedWords(text, startMs, endMs) {
+  const tokens = tokenizeSubtitleText(text).filter((tk) => !tk.isSpace);
+  const starts = estimateStarts(tokens, startMs, endMs);
+  return tokens.map((tk, i) => ({ text: tk.text, startMs: starts[i] }));
+}
+
+export function buildWordTimeline(sub, tokens, glowSpeed = 1) {
+  const startMs = Number(sub.startMs) || 0;
+  const endMs = Math.max(startMs + 1, Number(sub.endMs) || startMs + 2000);
+  const speed = Math.max(0.5, Math.min(3, Number(glowSpeed) || 1));
+  const mapped = mapRealWordStartsToTokens(sub.words, tokens);
+  let starts;
+  if (!mapped || !mapped.some((ms) => Number.isFinite(ms) && ms >= startMs && ms < endMs)) {
+    starts = estimateStarts(tokens, startMs, endMs, speed);
+  } else {
+    // Keep source anchors in media time. Fill only runs sharing a timestamp
+    // (multi-word segments, CJK splits or missing offsets) up to the next anchor.
+    starts = [];
+    let first = 0;
+    let anchor = Math.max(startMs, Number.isFinite(mapped[0]) ? mapped[0] : startMs);
+    if (anchor >= endMs) anchor = startMs;
+    for (let i = 1; i <= tokens.length; i++) {
+      const next = i === tokens.length ? endMs : mapped[i];
+      if (!Number.isFinite(next) || next <= anchor || (i < tokens.length && next >= endMs)) continue;
+      if (i === first + 1) starts.push(anchor);
+      else starts.push(...estimateStarts(tokens.slice(first, i), anchor, next));
+      first = i;
+      anchor = next;
     }
   }
-  return subs;
+  return starts.map((startMs, i) => ({ startMs, endMs: starts[i + 1] ?? endMs }));
+}
+
+// Some sources serialize seconds as decimal strings. Missing or invalid times
+// must never become cues at the start of a video.
+export function parseMediaTime(value, scale = 1) {
+  if (typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim())) value = Number(value);
+  if (!Number.isFinite(value) || value < 0) return NaN;
+  const ms = Math.round(value * scale);
+  return Number.isSafeInteger(ms) ? ms : NaN;
+}
+
+export function clampOverlappingSubs(subs) {
+  const ordered = subs.filter((s) => Number.isFinite(s.startMs) && s.startMs >= 0 &&
+    Number.isFinite(s.endMs) && s.endMs > s.startMs).sort((a, b) => a.startMs - b.startMs);
+  const timeline = [];
+  for (const sub of ordered) {
+    const prev = timeline.at(-1);
+    if (prev && prev.startMs === sub.startMs) {
+      // Simultaneous native lines share a single display interval.
+      prev.endMs = Math.max(prev.endMs, sub.endMs);
+      if (prev.text !== sub.text) {
+        prev.text += " " + sub.text;
+        prev.trans = "";
+        prev.phonetic = "";
+        if (prev.words || sub.words) prev.words = null;
+      } else if (!prev.words && sub.words) prev.words = sub.words;
+      continue;
+    }
+    if (prev && prev.endMs >= sub.startMs) {
+      // Leave the usual 10 ms gap, shortened for very short cues.
+      const gap = Math.min(10, Math.floor((sub.startMs - prev.startMs) / 2));
+      prev.endMs = sub.startMs - gap;
+    }
+    timeline.push(sub);
+  }
+  return timeline;
 }
 
 export function findSubtitleIndex(subs, ms, cur = -1) {
-  const n = subs ? subs.length : 0;
-  if (n === 0) return -1;
-  if (cur >= 0 && cur < n) {
-    if (ms >= subs[cur].startMs && ms <= subs[cur].endMs) return cur;
-    if (cur + 1 < n && ms >= subs[cur + 1].startMs && ms <= subs[cur + 1].endMs) return cur + 1;
-  }
-  let lo = 0;
-  let hi = n - 1;
-  while (lo <= hi) {
+  const n = subs?.length || 0;
+  if (!n || !Number.isFinite(ms)) return -1;
+  // A hint is valid only if no later cue has started. The binary search uses
+  // the same rightmost-start rule, including while seeking backwards.
+  if (cur >= 0 && cur < n && subs[cur].startMs <= ms &&
+      (cur + 1 === n || ms < subs[cur + 1].startMs)) return ms <= subs[cur].endMs ? cur : -1;
+  let lo = 0, hi = n;
+  while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (ms < subs[mid].startMs) hi = mid - 1;
-    else if (ms > subs[mid].endMs) lo = mid + 1;
-    else return mid;
+    if (subs[mid].startMs <= ms) lo = mid + 1;
+    else hi = mid;
   }
-  return -1;
+  return lo > 0 && ms <= subs[lo - 1].endMs ? lo - 1 : -1;
 }
 
 export function findNearestSubtitleIndex(subs, ms, cur = -1) {

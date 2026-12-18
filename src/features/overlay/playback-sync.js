@@ -1,6 +1,6 @@
 import { MSG } from "../../core/messages.js";
 import { findNearestSubtitleIndex, findSubtitleIndex } from "../../core/parsers/timing.js";
-import { computeJumpTargetIndex } from "../../core/parsers/subtitle-nav.js";
+import { computeJumpTargetIndex, needsSubtitleWork } from "../../core/parsers/subtitle-nav.js";
 
 export function createPlaybackSync({
   store,
@@ -12,6 +12,7 @@ export function createPlaybackSync({
   onMaybeTranslateNextWindow,
   onTranslateFromIndex
 }) {
+  const hidden = () => typeof document !== "undefined" && document.hidden;
   let syncRafId = null;
   let boundaryTimer = null;
 
@@ -22,7 +23,7 @@ export function createPlaybackSync({
     }
     const v = store.playback.videoEl;
     const subs = store.track.subtitles;
-    if (!v || v.paused || v.ended || !store.config.enabled || subs.length === 0) {
+    if (!v || v.paused || v.ended || !store.canProcess() || subs.length === 0 || hidden()) {
       return;
     }
     const rate = Math.max(0.25, v.playbackRate || 1);
@@ -55,7 +56,7 @@ export function createPlaybackSync({
 
   function syncLoop() {
     const v = store.playback.videoEl;
-    if (!v || v.paused || v.ended) {
+    if (!store.canProcess() || !v || v.paused || v.ended || hidden() || !store.track.subtitles.length) {
       syncRafId = null;
       return;
     }
@@ -64,8 +65,10 @@ export function createPlaybackSync({
   }
 
   function startSyncTimer() {
+    if (!store.canProcess() || !store.track.subtitles.length) return;
     const useGlow = (store.config.appearance.glowMode || "none") !== "none";
     checkSubtitleTick();
+    if (hidden() || store.playback.videoEl?.paused) return;
     if (useGlow) {
       if (syncRafId !== null) return;
       syncRafId = requestAnimationFrame(syncLoop);
@@ -88,7 +91,7 @@ export function createPlaybackSync({
   function checkSubtitleTick() {
     const v = store.playback.videoEl;
     const subs = store.track.subtitles;
-    if (!v || !store.config.enabled || subs.length === 0) return;
+    if (!v || !store.canProcess() || subs.length === 0) return;
 
     const currentMs = v.currentTime * 1000;
 
@@ -108,7 +111,7 @@ export function createPlaybackSync({
       }
     }
 
-    const currentActive = subs[store.playback.activeIndex];
+    const currentActive = v.seeking ? null : subs[store.playback.activeIndex];
 
     if (store.playback.loopCurrent && currentActive && currentMs >= currentActive.endMs - 90) {
       if (!store.playback.loopResumeAt) {
@@ -151,36 +154,35 @@ export function createPlaybackSync({
           nextSub &&
           currentMs >= prevSub.endMs &&
           nextSub.startMs > currentMs &&
-          nextSub.startMs - currentMs <= 550
+          nextSub.startMs - prevSub.endMs <= 550
         ) {
           onUpdateWordGlow(currentMs);
           return;
         }
       }
       store.playback.activeIndex = idx;
-      if (!store.asr.aiAsrActive || idx !== -1) {
-        onRenderOverlay(idx !== -1 ? subs[idx] : null);
-      }
+      onRenderOverlay(idx !== -1 ? subs[idx] : null);
       onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: idx });
-      if (idx !== -1) onMaybeTranslateNextWindow(idx, 1);
+      if (idx !== -1 && !v.seeking) onMaybeTranslateNextWindow(idx, 1);
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
     }
     onUpdateWordGlow(currentMs);
   }
 
   function onVideoSeeked() {
+    if (!store.canProcess()) return;
     const v = store.playback.videoEl;
     if (v && !v.seeking) {
       store.playback.pendingSeek = null;
     }
     checkSubtitleTick();
     if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
-    if (!v || store.track.subtitles.length === 0 || store.asr.aiAsrActive) return;
+    if (!store.canTranslate() || !v || store.track.subtitles.length === 0 || store.asr.aiAsrActive) return;
     if (Date.now() - store.translation.lastErrorAt < 3000) return;
     const ms = v.currentTime * 1000;
     const idx = findNearestSubtitleIndex(store.track.subtitles, ms, store.playback.activeIndex);
     const sub = store.track.subtitles[idx];
-    if (sub && !sub.trans && !sub.transSkipped) {
+    if (needsSubtitleWork(sub, store.config.appearance)) {
       if (!(store.translation.isTranslating && store.translation.inflightIndices.has(idx))) {
         onTranslateFromIndex(idx, { fullVideo: !store.config.settings.slidingWindowTranslate, direction: 1 });
       }
@@ -189,36 +191,61 @@ export function createPlaybackSync({
     }
   }
 
+  let boundVideo;
+  const removers = [];
+  function unbindVideoEvents() {
+    stopSyncTimer();
+    for (const remove of removers.splice(0)) remove();
+    boundVideo = null;
+  }
   function bindVideoEvents() {
     const v = getVideoElement();
-    if (!v) return;
-    if (store.playback.videoEl !== v) store.playback.videoEl = v;
-    if (v.dataset && v.dataset.ltBound === "1") return;
-    if (v.dataset) v.dataset.ltBound = "1";
+    if (v === store.playback.videoEl && v === boundVideo) return;
+    unbindVideoEvents();
+    store.playback.videoEl = v;
+    if (!v) {
+      store.playback.activeIndex = -1;
+      onRenderOverlay(null);
+      onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: -1 });
+      return;
+    }
+    boundVideo = v;
+    attachVideoEvents(v);
+    if (!v.paused && !hidden()) startSyncTimer();
+    else checkSubtitleTick();
+  }
 
-    v.addEventListener("play", startSyncTimer);
-    v.addEventListener("playing", () => {
+  function attachVideoEvents(v) {
+    const listen = (type, handler) => {
+      const listener = () => {
+        if (store.playback.videoEl === v && store.canProcess()) handler();
+      };
+      v.addEventListener(type, listener);
+      removers.push(() => v.removeEventListener?.(type, listener));
+    };
+
+    listen("play", startSyncTimer);
+    listen("playing", () => {
       if (store.playback.pendingSeek && !v.seeking) store.playback.pendingSeek = null;
       startSyncTimer();
     });
-    v.addEventListener("pause", stopSyncTimer);
-    v.addEventListener("ended", stopSyncTimer);
-    v.addEventListener("waiting", () => {
-      if (boundaryTimer) {
-        clearTimeout(boundaryTimer);
-        boundaryTimer = null;
-      }
-    });
-    v.addEventListener("ratechange", () => {
+    listen("pause", stopSyncTimer);
+    listen("ended", stopSyncTimer);
+    listen("waiting", stopSyncTimer);
+    listen("ratechange", () => {
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
     });
-    v.addEventListener("seeked", onVideoSeeked);
-    v.addEventListener("timeupdate", () => {
-      if (syncRafId !== null && !document.hidden) return;
+    // A paused player may wait for the media buffer before firing seeked.
+    // Preview the destination now and defer translation until the seek settles.
+    listen("seeking", () => {
+      store.clearLoopTimer();
       checkSubtitleTick();
     });
-
-    if (!v.paused && !document.hidden) startSyncTimer();
+    listen("seeked", onVideoSeeked);
+    listen("timeupdate", () => {
+      if (syncRafId !== null || (hidden() && !store.playback.loopCurrent && !store.playback.autoPause)) return;
+      checkSubtitleTick();
+    });
   }
 
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
@@ -251,8 +278,8 @@ export function createPlaybackSync({
     onRenderOverlay(targetSub);
     onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: targetIdx });
 
-    if (!store.asr.aiAsrActive && Date.now() - store.translation.lastErrorAt >= 3000) {
-      if (!targetSub.trans && !targetSub.transSkipped) {
+    if (store.canTranslate() && !store.asr.aiAsrActive && Date.now() - store.translation.lastErrorAt >= 3000) {
+      if (needsSubtitleWork(targetSub, store.config.appearance)) {
         if (!(store.translation.isTranslating && store.translation.inflightIndices.has(targetIdx))) {
           onTranslateFromIndex(targetIdx, {
             fullVideo: !store.config.settings.slidingWindowTranslate,
@@ -331,6 +358,7 @@ export function createPlaybackSync({
 
   return {
     bindVideoEvents,
+    unbindVideoEvents,
     startSyncTimer,
     stopSyncTimer,
     scheduleBoundaryTick,

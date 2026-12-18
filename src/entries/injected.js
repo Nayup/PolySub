@@ -18,13 +18,15 @@ import { resolveMainAdapter } from "../adapters/main-registry.js";
   const origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function () {
     if (this._ltIsSub) {
+      const context = adapter.captureContext();
+      const url = this._ltUrl;
       this.addEventListener("load", function () {
         try {
           if (this.responseText && this.responseText.trim().startsWith("{")) {
-            adapter.handleCapturedJson(this._ltUrl, JSON.parse(this.responseText));
+            adapter.handleCapturedJson(url, JSON.parse(this.responseText), context);
           }
         } catch {}
-      });
+      }, { once: true });
     }
     return origSend.apply(this, arguments);
   };
@@ -35,11 +37,12 @@ import { resolveMainAdapter } from "../adapters/main-registry.js";
     if (!adapter.isSubRequest(url)) {
       return origFetch.apply(this, args);
     }
+    const context = adapter.captureContext();
     return origFetch.apply(this, args).then(async (response) => {
       try {
         const text = await response.clone().text();
         if (text && text.trim().startsWith("{")) {
-          adapter.handleCapturedJson(url, JSON.parse(text));
+          adapter.handleCapturedJson(url, JSON.parse(text), context);
         }
       } catch {}
       return response;

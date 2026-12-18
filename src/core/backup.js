@@ -3,6 +3,8 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SHORTCUTS,
   SECRET_SETTING_KEYS,
+  validatedFields,
+  validateProviderSettings,
   mergeAppearance,
   mergeSettings
 } from "./constants.js";
@@ -15,86 +17,111 @@ export function stripSecretSettings(settings) {
   return out;
 }
 
-export function sanitizeImportedBackup(rawData) {
-  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
-    throw new Error("Backup must be a JSON object");
+export function sanitizeSavedWordEntry(entry) {
+  if (!entry || typeof entry !== "object" || typeof entry.word !== "string" || !entry.word.trim()) {
+    throw new Error("Invalid saved word entry");
   }
+  return {
+    word: String(entry.word).trim().slice(0, 200),
+    meaning: String(entry.meaning || "").trim().slice(0, 500),
+    phonetic: String(entry.phonetic || "").trim().slice(0, 200),
+    sentence: String(entry.sentence || "").trim().slice(0, 1000),
+    lang: typeof entry.lang === "string" ? entry.lang.trim().slice(0, 20) : "",
+    videoUrl: typeof entry.videoUrl === "string" && /^https?:\/\//i.test(entry.videoUrl) ? entry.videoUrl.slice(0, 500) : "",
+    timeSec: typeof entry.timeSec === "number" && Number.isFinite(entry.timeSec) ? Math.max(0, Math.floor(entry.timeSec)) : null,
+    savedAt: typeof entry.savedAt === "number" && Number.isFinite(entry.savedAt) ? entry.savedAt : Date.now()
+  };
+}
+
+function requireRecord(val) {
+  if (!val || typeof val !== "object" || Array.isArray(val)) throw new Error("Expected a backup object");
+}
+
+function matchesFieldType(value, sample) {
+  if (sample === null) return value === null || Number.isFinite(value);
+  if (typeof sample === "number") return Number.isFinite(value);
+  return typeof value === typeof sample;
+}
+
+function readPatch(value, defaults) {
+  requireRecord(value);
+  const patch = {};
+  for (const [key, sample] of Object.entries(defaults)) {
+    if (!Object.hasOwn(value, key)) continue;
+    const val = value[key];
+    if (key === "shortcuts") {
+      const shortcuts = readPatch(val, DEFAULT_SHORTCUTS);
+      for (const k of Object.keys(shortcuts)) {
+        if (shortcuts[k].trim().length !== 1) throw new Error("Invalid shortcut");
+        shortcuts[k] = shortcuts[k].trim().toLowerCase();
+      }
+      if (Object.keys(shortcuts).length) patch.shortcuts = shortcuts;
+    } else if (matchesFieldType(val, sample)) {
+      patch[key] = val;
+    } else {
+      throw new Error(`Invalid backup field: ${key}`);
+    }
+  }
+  return patch;
+}
+
+// Keep patches sparse. Missing fields (including keys) must survive an import.
+export function sanitizeImportedBackup(raw) {
+  requireRecord(raw);
   const clean = {};
-
-  if (rawData.ltSettings && typeof rawData.ltSettings === "object" && !Array.isArray(rawData.ltSettings)) {
-    const next = {};
-    Object.keys(DEFAULT_SETTINGS).forEach((k) => {
-      if (Object.prototype.hasOwnProperty.call(rawData.ltSettings, k)) {
-        const val = rawData.ltSettings[k];
-        if (k === "shortcuts") {
-          if (val && typeof val === "object" && !Array.isArray(val)) {
-            const sc = { ...DEFAULT_SHORTCUTS };
-            Object.keys(DEFAULT_SHORTCUTS).forEach((sk) => {
-              if (typeof val[sk] === "string" && val[sk].trim().length === 1) {
-                sc[sk] = val[sk].trim().toLowerCase();
-              }
-            });
-            next.shortcuts = sc;
-          }
-        } else if (typeof DEFAULT_SETTINGS[k] === "boolean") {
-          if (typeof val === "boolean") next[k] = val;
-        } else if (typeof DEFAULT_SETTINGS[k] === "number") {
-          if (typeof val === "number" && Number.isFinite(val)) next[k] = val;
-        } else if (typeof val === "string") {
-          next[k] = val;
-        }
-      }
-    });
-    clean.ltSettings = mergeSettings(next);
+  for (const [group, defaults] of [["ltSettings", DEFAULT_SETTINGS], ["ltAppearance", DEFAULT_APPEARANCE]]) {
+    if (!Object.hasOwn(raw, group)) continue;
+    const patch = validatedFields(readPatch(raw[group], defaults), defaults);
+    // Restoring an old file must not grant new permission to send data off-device.
+    if (patch.allowCloudForLocal) delete patch.allowCloudForLocal;
+    if (group === "ltSettings") validateProviderSettings(patch);
+    if (Object.keys(patch).length) clean[group] = patch;
   }
-
-  if (rawData.ltAppearance && typeof rawData.ltAppearance === "object" && !Array.isArray(rawData.ltAppearance)) {
-    const nextApp = {};
-    Object.keys(DEFAULT_APPEARANCE).forEach((k) => {
-      if (Object.prototype.hasOwnProperty.call(rawData.ltAppearance, k)) {
-        const val = rawData.ltAppearance[k];
-        if (k === "posX" || k === "posY") {
-          if (val === null || (typeof val === "number" && Number.isFinite(val))) nextApp[k] = val;
-        } else if (typeof DEFAULT_APPEARANCE[k] === "boolean") {
-          if (typeof val === "boolean") nextApp[k] = val;
-        } else if (typeof DEFAULT_APPEARANCE[k] === "number") {
-          if (typeof val === "number" && Number.isFinite(val)) nextApp[k] = val;
-        } else if (typeof val === "string") {
-          nextApp[k] = val;
-        }
-      }
-    });
-    clean.ltAppearance = mergeAppearance(nextApp);
+  if (Object.hasOwn(raw, "ltSavedWords")) {
+    const rows = raw.ltSavedWords;
+    if (!Array.isArray(rows) || rows.length > 5000) throw new Error("Invalid word list");
+    clean.ltSavedWords = rows.filter((row) => typeof row?.word === "string" && row.word.trim())
+      .map(sanitizeSavedWordEntry);
+    if (rows.length && !clean.ltSavedWords.length) throw new Error("No valid words");
   }
-
-  if (Array.isArray(rawData.ltSavedWords)) {
-    clean.ltSavedWords = rawData.ltSavedWords
-      .filter((x) => x && typeof x === "object" && typeof x.word === "string" && x.word.trim())
-      .slice(0, 5000)
-      .map((x) => ({
-        word: String(x.word).trim().slice(0, 200),
-        meaning: String(x.meaning || "").trim().slice(0, 500),
-        phonetic: String(x.phonetic || "").trim().slice(0, 200),
-        sentence: String(x.sentence || "").trim().slice(0, 1000),
-        lang: typeof x.lang === "string" ? x.lang.trim().slice(0, 20) : "",
-        videoUrl: typeof x.videoUrl === "string" && /^https?:\/\//i.test(x.videoUrl) ? x.videoUrl.slice(0, 500) : "",
-        timeSec: typeof x.timeSec === "number" && Number.isFinite(x.timeSec) ? Math.max(0, Math.floor(x.timeSec)) : null,
-        savedAt: typeof x.savedAt === "number" && Number.isFinite(x.savedAt) ? x.savedAt : Date.now()
-      }));
+  if (Object.hasOwn(raw, "ltLyricsOffsets")) {
+    requireRecord(raw.ltLyricsOffsets);
+    const entries = Object.entries(raw.ltLyricsOffsets);
+    if (entries.length > 300 || entries.some(([id, ms]) => !id.trim() || id.length > 200 || !Number.isFinite(ms))) {
+      throw new Error("Invalid offsets");
+    }
+    clean.ltLyricsOffsets = Object.fromEntries(entries.map(([id, ms]) => [id, Math.round(ms)]));
   }
-
-  if (rawData.ltLyricsOffsets && typeof rawData.ltLyricsOffsets === "object" && !Array.isArray(rawData.ltLyricsOffsets)) {
-    const offs = {};
-    Object.entries(rawData.ltLyricsOffsets).slice(0, 300).forEach(([k, v]) => {
-      if (typeof k === "string" && k.length <= 200 && typeof v === "number" && Number.isFinite(v)) {
-        offs[k] = Math.round(v);
-      }
-    });
-    clean.ltLyricsOffsets = offs;
-  }
-
-  if (Object.keys(clean).length === 0) {
-    throw new Error("No valid PolySub backup keys found");
-  }
+  if (!Object.keys(clean).length) throw new Error("No valid PolySub backup keys found");
   return clean;
+}
+
+export function planBackupImport(clean, current) {
+  const next = { ...clean };
+  const recovery = {};
+  if (clean.ltSettings) {
+    const before = mergeSettings(current.ltSettings);
+    const shortcuts = { ...before.shortcuts, ...clean.ltSettings.shortcuts };
+    next.ltSettings = mergeSettings({ ...before, ...clean.ltSettings, shortcuts });
+    recovery.ltSettings = Object.fromEntries(Object.keys(clean.ltSettings).map((k) => [k, before[k]]));
+    if (clean.ltSettings.shortcuts) {
+      recovery.ltSettings.shortcuts = Object.fromEntries(
+        Object.keys(clean.ltSettings.shortcuts).map((k) => [k, before.shortcuts[k]])
+      );
+    }
+  }
+  if (clean.ltAppearance) {
+    const before = mergeAppearance(current.ltAppearance);
+    const patch = { ...clean.ltAppearance };
+    if (patch.displayMode !== undefined) {
+      const legacy = mergeAppearance(patch);
+      patch.showOrig = legacy.showOrig;
+      patch.showTrans = legacy.showTrans;
+    }
+    next.ltAppearance = mergeAppearance({ ...before, ...patch });
+    recovery.ltAppearance = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k]]));
+  }
+  if (clean.ltSavedWords) recovery.ltSavedWords = current.ltSavedWords || [];
+  if (clean.ltLyricsOffsets) recovery.ltLyricsOffsets = current.ltLyricsOffsets || {};
+  return { next, recovery };
 }

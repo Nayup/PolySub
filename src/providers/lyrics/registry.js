@@ -11,6 +11,7 @@ export function createLyricsService({ cacheStore }) {
     { videoId = "", title = "", channel = "", duration = 0, customQuery = "", forceRefresh = false },
     settings = {}
   ) {
+    const { signal } = settings;
     const rawInput = (customQuery || "").trim() || title;
     const cleaned = cleanMusicTitle(rawInput);
     if (!cleaned && !videoId) throw new Error("Không xác định được tên bài hát.");
@@ -19,6 +20,7 @@ export function createLyricsService({ cacheStore }) {
     if (!forceRefresh) {
       if (cacheStore.l1LyricsCache.has(cacheKey)) return cacheStore.l1LyricsCache.get(cacheKey);
       const hits = await cacheStore.idbGetMany("lyrics", [cacheKey], LYRICS_CACHE_TTL_MS);
+      signal?.throwIfAborted();
       const rec = hits.get(cacheKey);
       if (rec?.data) {
         cacheStore.l1Set(cacheStore.l1LyricsCache, cacheKey, rec.data);
@@ -38,14 +40,14 @@ export function createLyricsService({ cacheStore }) {
 
     const introOffsetMs =
       settings.enableSponsorBlock && !customQuery && videoId
-        ? await fetchSponsorBlockIntroMs(videoId)
+        ? await fetchSponsorBlockIntroMs(videoId, signal)
         : 0;
     const musicDuration = duration > 0 ? Math.max(10, duration - Math.round(introOffsetMs / 1000)) : 0;
 
     const [simpRes, plusRes, lrcRes] = await Promise.all([
-      !customQuery && videoId ? fetchSimpMusicByVideoId(videoId) : Promise.resolve(null),
-      fetchLyricsPlusWordSync(track, artist, musicDuration),
-      fetchFromLrclib(track, artist, cleaned, customQuery, musicDuration)
+      !customQuery && videoId ? fetchSimpMusicByVideoId(videoId, signal) : Promise.resolve(null),
+      fetchLyricsPlusWordSync(track, artist, musicDuration, signal),
+      fetchFromLrclib(track, artist, cleaned, customQuery, musicDuration, signal)
     ]);
 
     let chosen = null;
@@ -59,10 +61,11 @@ export function createLyricsService({ cacheStore }) {
       chosen = { ...lrcRes, autoOffsetMs: introOffsetMs };
     } else {
       const kgQuery = artist && track ? `${artist} ${track}` : cleaned;
-      const kgRes = await fetchKugouLyrics(kgQuery, musicDuration);
+      const kgRes = await fetchKugouLyrics(kgQuery, musicDuration, signal);
       if (kgRes) chosen = { ...kgRes, autoOffsetMs: introOffsetMs };
     }
 
+    signal?.throwIfAborted();
     if (!chosen) {
       throw new Error(`Không tìm thấy lời đồng bộ trên tất cả nguồn cho "${cleaned}". Hãy thử gõ gọn "Tên bài - Ca sĩ" rồi bấm Tìm.`);
     }

@@ -11,6 +11,7 @@ function createBgContractHarness(storedSettings, fetchImpl) {
   const sessionData = {};
   const sandbox = {
     chrome: {
+      permissions: { contains: async () => true },
       runtime: {
         id: "test-ext-id",
         getURL: (p = "") => `chrome-extension://test-ext-id/${p}`,
@@ -30,6 +31,7 @@ function createBgContractHarness(storedSettings, fetchImpl) {
     URLSearchParams,
     AbortController,
     TextDecoder,
+    TextEncoder,
     Blob,
     FormData,
     Uint8Array,

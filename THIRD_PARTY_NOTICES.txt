@@ -1,0 +1,31 @@
+PolySub 2.1.0 · Internal evaluation only · 2026-12-18
+
+The project's MIT license applies to its own code. The packaged pronunciation data has separate upstream notices. Reproducing a file does not establish permission to redistribute it. Both dictionary assets remain on hold for external distribution.
+
+Shared inputs
+
+Open Dict Data, ipa-dict, Copyright (c) 2016 dohliam. See licenses/ipa-dict-MIT.txt. Its credits describe separate upstream terms.
+https://github.com/open-dict-data/ipa-dict/tree/972cd67dd5f96bc5660e28070cde26e3928abcd7#credits
+
+Hermit Dave, FrequencyWords, content/2018/en/en_50k.txt, sourced from OpenSubtitles 2018. The project declares CC BY-SA 4.0 for content. PolySub selected matching words and discarded counts and original ranking. See licenses/CC-BY-SA-4.0.txt.
+https://github.com/hermitdave/FrequencyWords/tree/525f9b560de45753a5ea01069454e72e9aa541c6#license
+https://creativecommons.org/licenses/by-sa/4.0/
+https://opus.nlpl.eu/OpenSubtitles2018.php
+
+data/ipa-en.tsv.gz
+US input data/en_US.txt. The ipa-dict credits identify a modified version of lingz/cmudict-ipa, with stress marks using Kyle Gorman's syllabify. See licenses/cmudict.txt for the CMUdict notice.
+https://github.com/lingz/cmudict-ipa
+https://github.com/cmusphinx/cmudict/blob/master/LICENSE
+https://github.com/kylebgorman/syllabify
+Changes include variant scoring, stress and glyph normalization, vocabulary filtering, sorting and compression. The exact historical conversion chain and redistribution conditions for the modified dataset still require confirmation.
+SHA-256 0171e4be07217119c05daba0045dbe5b8a7e477ed4d5995ee4b15ebdd7758f76
+
+data/ipa-en-gb.tsv.gz
+UK input data/en_UK.txt. The ipa-dict credits identify ipacards by Melissa Boiko, GPL 3.0. See licenses/GPL-3.0.txt.
+https://github.com/melissaboiko/ipacards
+Changes include selection of the first variant, stress placement, glyph normalization, vocabulary filtering, additional pronunciations, sorting and compression. Verify the underlying data sources, corresponding source and applicable terms for the combined dataset before release.
+SHA-256 f48935f3afabd093f6304dcdffc8b3fad5b83d8b8ed14c1b28508084b626c057
+
+Reproduction
+
+The PolySub source includes scripts/build-ipa-dict.mjs with all three input URLs, pinned revisions, SHA-256 digests and transformations. Run node scripts/build-ipa-dict.mjs --verify to compare uncompressed TSV content without replacing the assets. Source matches were verified for these revisions. No original build manifest from the historical commit is available.

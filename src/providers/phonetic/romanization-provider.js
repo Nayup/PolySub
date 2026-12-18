@@ -12,7 +12,7 @@ export function createRomanizationProvider() {
     },
 
     async fetchBatch(texts, sourceLang = "auto", options = {}) {
-      return await fetchGoogleRomanizationBatch(texts, sourceLang, options.targetLang || "en");
+      return await fetchGoogleRomanizationBatch(texts, sourceLang, options.targetLang || "en", options.signal);
     }
   };
 }

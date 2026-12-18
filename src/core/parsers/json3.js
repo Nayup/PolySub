@@ -1,47 +1,52 @@
-import { buildEstimatedWords, clampOverlappingSubs } from "./timing.js";
+import { buildEstimatedWords, clampOverlappingSubs, parseMediaTime } from "./timing.js";
+import { maskSpeakerMarkers } from "./speaker-markers.js";
+
+function maskCaptionNoise(segs) {
+  const text = segs.map(seg => typeof seg?.utf8 === "string" ? seg.utf8 : "").join("");
+  return maskSpeakerMarkers(text.replace(
+    /\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]|[♪♫]+/gi,
+    match => " ".repeat(match.length)
+  ));
+}
+
+export function getJson3CaptionText(event) {
+  if (!Array.isArray(event?.segs)) return "";
+  return maskCaptionNoise(event.segs).replace(/\s+/g, " ").trim();
+}
 
 export function parseJson3Events(json3Data, mergeShortSubs = true) {
-  const rawEvents = (json3Data?.events || []).filter(
-    (ev) => ev.segs && ev.segs.some((s) => s.utf8 && s.utf8.replace(/\n/g, "").trim() !== "")
-  );
+  const events = Array.isArray(json3Data?.events) ? json3Data.events : [];
+  // Discard marker-only cues before calculating the next real cue boundary.
+  const rawEvents = events.filter((ev) => Array.isArray(ev?.segs))
+    .map((ev) => ({ segs: ev.segs, masked: maskCaptionNoise(ev.segs), startMs: parseMediaTime(ev.tStartMs),
+      duration: ev.dDurationMs == null ? 4000 : parseMediaTime(ev.dDurationMs) }))
+    .filter((ev) => Number.isFinite(ev.startMs) && ev.duration > 0 && ev.masked.trim())
+    .sort((a, b) => a.startMs - b.startMs);
 
   const cleaned = [];
   for (let i = 0; i < rawEvents.length; i++) {
     const ev = rawEvents[i];
-    const startMs = ev.tStartMs || 0;
-    const nextStart = rawEvents[i + 1]?.tStartMs ?? startMs + 5000;
-    const endMs = Math.max(startMs + 300, Math.min(startMs + (ev.dDurationMs || 4000), nextStart));
+    const startMs = ev.startMs;
+    const nextStart = rawEvents[i + 1]?.startMs ?? Infinity;
+    const endMs = Math.min(startMs + ev.duration, nextStart > startMs ? nextStart : Infinity);
 
     let hasTiming = false;
+    let segAbsMs = startMs;
     const rawWords = [];
-    let fullText = "";
+    const text = ev.masked.replace(/\s+/g, " ").trim();
 
+    let offset = 0;
     for (const s of ev.segs) {
-      const piece = (s.utf8 || "").replace(/\s+/g, " ");
-      if (!piece) continue;
-      if (typeof s.tOffsetMs === "number" && s.tOffsetMs > 0) hasTiming = true;
-      const segAbsMs = startMs + (typeof s.tOffsetMs === "number" ? s.tOffsetMs : 0);
-      fullText += piece;
-
-      const cleanPiece = piece
-        .replace(/\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]/gi, " ")
-        .replace(/[♪♫]+/g, " ");
-      const parts = cleanPiece.trim().split(/\s+/).filter(Boolean);
-      if (parts.length === 1) {
-        rawWords.push({ text: parts[0], startMs: segAbsMs });
-      } else if (parts.length > 1) {
-        parts.forEach((p, pIdx) => {
-          rawWords.push({ text: p, startMs: segAbsMs + pIdx * 110 });
-        });
+      if (typeof s?.utf8 !== "string" || !s.utf8) continue;
+      const piece = ev.masked.slice(offset, offset + s.utf8.length);
+      offset += s.utf8.length;
+      if (Number.isFinite(s.tOffsetMs) && s.tOffsetMs > 0) {
+        hasTiming = true;
+        segAbsMs = startMs + s.tOffsetMs;
       }
+      const parts = piece.match(/\S+/g) || [];
+      for (const part of parts) rawWords.push({ text: part, startMs: segAbsMs });
     }
-
-    const text = fullText
-      .replace(/\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]/gi, " ")
-      .replace(/[♪♫]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!text) continue;
 
     const words = hasTiming && rawWords.length > 0 ? rawWords : null;
 
@@ -89,7 +94,7 @@ export function parseJson3Events(json3Data, mergeShortSubs = true) {
         const isRepeatedLine = prev.text.toLowerCase() === item.text.toLowerCase();
 
         if (
-          !isRepeatedLine &&
+          item.startMs > prev.startMs && !isRepeatedLine &&
           !prevEndsSentence &&
           gap < 750 &&
           combinedLen <= 80 &&

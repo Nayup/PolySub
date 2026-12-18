@@ -55,7 +55,7 @@ export function createSrtTab({ api, t }) {
     btnApplySrt.addEventListener("click", async () => {
       const rawText = srtRawText.value.trim();
       if (!rawText) {
-        srtStatus.style.color = "#ff8fa3";
+        srtStatus.style.color = "var(--danger)";
         srtStatus.textContent = t("status_srt_invalid");
         return;
       }
@@ -65,7 +65,7 @@ export function createSrtTab({ api, t }) {
         targetTabId = Number(srtTargetTab?.value || 0);
       }
       if (!targetTabId) {
-        srtStatus.style.color = "#ff8fa3";
+        srtStatus.style.color = "var(--danger)";
         srtStatus.textContent = t("srt_no_tabs");
         return;
       }
@@ -81,13 +81,13 @@ export function createSrtTab({ api, t }) {
         );
         if (res?.success) {
           srtStatus.style.color = "var(--accent)";
-          srtStatus.textContent = `✔ Loaded ${res.count} lines!`;
+          srtStatus.textContent = t("srt_done").replace("{n}", res.count);
         } else {
-          srtStatus.style.color = "#ff8fa3";
-          srtStatus.textContent = res?.error || "Error";
+          srtStatus.style.color = "var(--danger)";
+          srtStatus.textContent = res?.error || t("status_srt_invalid");
         }
       } catch {
-        srtStatus.style.color = "#ff8fa3";
+        srtStatus.style.color = "var(--danger)";
         srtStatus.textContent = t("status_conn_err");
       }
     });

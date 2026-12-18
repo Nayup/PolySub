@@ -47,7 +47,7 @@ export function applyWordStateClasses(wordEls, activeWordIdx, glowMode) {
 }
 
 export function computeKaraokeProgress(targetMs, startMs, endMs) {
-  const dur = Math.max(120, (endMs || startMs + 350) - startMs);
+  const dur = Math.max(1, (endMs ?? startMs + 350) - startMs);
   return Math.max(0, Math.min(100, ((targetMs - startMs) / dur) * 100));
 }
 
@@ -58,7 +58,10 @@ export function applyRafWaveTransforms(wordEls, activeWordIdx, floatPos, glowMod
   const tSec = nowMs * 0.001 * spd;
   for (let i = 0; i < wordEls.length; i++) {
     const el = wordEls[i].el || wordEls[i];
-    el.style.transform = computeWordTransform(glowMode, i, floatPos, activeWordIdx, tSec);
+    // Keep movement local to the sung phrase on very long lines.
+    const near = wordEls.length <= 18 || Math.abs(i - activeWordIdx) <= 6;
+    const value = near ? computeWordTransform(glowMode, i, floatPos, activeWordIdx, tSec) : "";
+    if (el.style.transform !== value) el.style.transform = value;
   }
 }
 

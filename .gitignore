@@ -16,4 +16,5 @@ node_modules/
 *.log
 *.zip
 dist/
+dist-firefox/
 coverage/

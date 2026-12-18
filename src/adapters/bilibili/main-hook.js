@@ -7,12 +7,17 @@ function isBiliPlayerInfoUrl(url) {
 
 export function createBilibiliMainHook() {
   const capturedBiliUrls = new Set();
+  const getVideoId = () => location.pathname + location.search;
+  let captureId = 0;
+  const lastDelivered = { tracks: 0, subtitles: 0 };
+  let scanFrom = 0;
 
   function scanBiliResources() {
     if (!isBiliWatchLocation()) return;
     try {
       const entries = performance.getEntriesByType("resource");
       for (const entry of entries) {
+        if (entry.startTime < scanFrom) continue;
         const name = entry.name || "";
         if (
           name.toLowerCase().includes("subtitle") &&
@@ -21,7 +26,7 @@ export function createBilibiliMainHook() {
           !capturedBiliUrls.has(name)
         ) {
           capturedBiliUrls.add(name);
-          postToPage({ type: "DT_BILI_RESOURCE_URL", url: name });
+          postToPage({ type: "DT_BILI_RESOURCE_URL", url: name, videoId: getVideoId() });
         }
       }
     } catch {}
@@ -47,10 +52,13 @@ export function createBilibiliMainHook() {
         (u.includes("subtitle") && !/\.(png|svg|jpg|jpeg|webp|css|js|mp4|m4s|woff2?)(\?|$)/.test(u))
       );
     },
-    handleCapturedJson(url, data) {
+    captureContext: () => ({ videoId: getVideoId(), id: ++captureId }),
+    handleCapturedJson(url, data, { videoId, id }) {
+      if (videoId !== getVideoId()) return;
       if (isBiliPlayerInfoUrl(url)) {
         const rawSubs = data?.data?.subtitle?.subtitles;
-        if (Array.isArray(rawSubs)) {
+        if (Array.isArray(rawSubs) && id > lastDelivered.tracks) {
+          lastDelivered.tracks = id;
           const tracks = rawSubs
             .filter((s) => s && s.subtitle_url)
             .map((s) => ({
@@ -60,7 +68,7 @@ export function createBilibiliMainHook() {
               isAuto: Boolean(s.ai_status) || String(s.lan || "").startsWith("ai-")
             }));
           postToPage({
-            type: "DT_BILI_TRACKS",
+            type: "DT_BILI_TRACKS", videoId,
             bvid: data?.data?.bvid || "",
             cid: data?.data?.cid || "",
             tracks
@@ -68,10 +76,11 @@ export function createBilibiliMainHook() {
         }
         return;
       }
-      if (data && Array.isArray(data.body) && data.body.length > 0) {
+      if (data && Array.isArray(data.body) && data.body.length > 0 && id > lastDelivered.subtitles) {
+        lastDelivered.subtitles = id;
         const normalizedUrl = url.startsWith("//") ? "https:" + url : url;
         capturedBiliUrls.add(normalizedUrl);
-        postToPage({ type: "DT_BILI_JSON", url: normalizedUrl, data });
+        postToPage({ type: "DT_BILI_JSON", videoId, url: normalizedUrl, data });
       }
     },
     init() {
@@ -85,7 +94,10 @@ export function createBilibiliMainHook() {
       window.addEventListener("message", (event) => {
         if (event.source !== window || event.origin !== TARGET_ORIGIN) return;
         if (event.data?.type === "DT_BILI_RESCAN") {
-          if (event.data.clearCache) capturedBiliUrls.clear();
+          if (event.data.clearCache) {
+            capturedBiliUrls.clear();
+            scanFrom = performance.now();
+          }
           runBiliBurstScan();
         }
       });

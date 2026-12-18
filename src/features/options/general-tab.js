@@ -1,6 +1,10 @@
 import { LANG_LABELS, OPTIONAL_PROVIDER_ORIGINS, PROVIDER_LABELS } from "../../core/constants.js";
 
 export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNeeded, onAfterGeneralSave }) {
+  const allowCloud = document.getElementById("allow-cloud");
+  allowCloud.addEventListener("change", async () => {
+    if (!await saveSettingsPatch({ allowCloudForLocal: allowCloud.checked })) fill();
+  });
   const optUiLang = document.getElementById("opt-ui-lang");
   const optTargetLang = document.getElementById("opt-target-lang");
   const optTheme = document.getElementById("opt-theme");
@@ -37,12 +41,13 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     const prov = document.getElementById("ov-provider-name");
     const lang = document.getElementById("ov-lang-name");
     if (prov) prov.textContent = PROVIDER_LABELS[store.settings.provider] || store.settings.provider;
-    if (lang) lang.textContent = `AutoDetect → ${LANG_LABELS[store.settings.targetLang] || store.settings.targetLang}`;
+    if (lang) lang.textContent = LANG_LABELS[store.settings.targetLang] || store.settings.targetLang;
     updateShortcutCard();
   }
 
   function fill() {
     const s = store.settings;
+    allowCloud.checked = !!s.allowCloudForLocal;
     optUiLang.value = s.uiLang || "vi";
     optTargetLang.value = s.targetLang;
     optTheme.value = s.theme;
@@ -60,44 +65,35 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     optLoopDelay.value = String(s.loopDelayMs ?? 1000);
   }
 
-  function onGeneralSettingChange() {
-    const prevSb = store.settings.enableSponsorBlock;
-    const nextSb = optSponsorBlock.value === "true";
-    const nextFb = optFallbackProvider.value;
-
-    const originsToRequest = [];
-    if (!prevSb && nextSb) originsToRequest.push(...(OPTIONAL_PROVIDER_ORIGINS.sponsorblock || []));
-    if (nextFb === "microsoft") originsToRequest.push(...(OPTIONAL_PROVIDER_ORIGINS.microsoft || []));
-
-    const commit = () => {
-      const patch = {
-        uiLang: optUiLang.value,
-        targetLang: optTargetLang.value,
-        theme: optTheme.value,
-        autoHideYtSubs: optHideYt.value === "true",
-        mergeShortSubs: optMergeShort.value === "true",
-        slidingWindowTranslate: optSlidingWindow.value === "true",
-        fallbackProvider: nextFb,
-        enableSponsorBlock: nextSb,
-        enableShortcuts: optEnableShortcuts.value === "true",
-        shortcuts: {
-          prev: (scKeyPrev.value.trim() || "a").toLowerCase(),
-          replay: (scKeyReplay.value.trim() || "s").toLowerCase(),
-          next: (scKeyNext.value.trim() || "d").toLowerCase(),
-          loop: (scKeyLoop.value.trim() || "r").toLowerCase()
-        },
-        defaultAutoPause: optAutoPause.value === "true",
-        loopDelayMs: Number(optLoopDelay.value)
-      };
-      saveSettingsPatch(patch);
-      if (typeof onAfterGeneralSave === "function") onAfterGeneralSave();
-    };
-
-    if (originsToRequest.length > 0) {
-      requestOriginsIfNeeded(originsToRequest).then(commit);
-    } else {
-      commit();
+  async function onGeneralSettingChange(event) {
+    const field = event?.target;
+    const values = [
+      [optUiLang, "uiLang", optUiLang.value],
+      [optTargetLang, "targetLang", optTargetLang.value],
+      [optTheme, "theme", optTheme.value],
+      [optHideYt, "autoHideYtSubs", optHideYt.value === "true"],
+      [optMergeShort, "mergeShortSubs", optMergeShort.value === "true"],
+      [optSlidingWindow, "slidingWindowTranslate", optSlidingWindow.value === "true"],
+      [optFallbackProvider, "fallbackProvider", optFallbackProvider.value],
+      [optSponsorBlock, "enableSponsorBlock", optSponsorBlock.value === "true"],
+      [optEnableShortcuts, "enableShortcuts", optEnableShortcuts.value === "true"],
+      [optAutoPause, "defaultAutoPause", optAutoPause.value === "true"],
+      [optLoopDelay, "loopDelayMs", Number(optLoopDelay.value)]
+    ];
+    const entry = values.find(([el]) => el === field);
+    const patch = entry ? { [entry[1]]: entry[2] } : { shortcuts: {
+      prev: (scKeyPrev.value.trim() || "a").toLowerCase(),
+      replay: (scKeyReplay.value.trim() || "s").toLowerCase(),
+      next: (scKeyNext.value.trim() || "d").toLowerCase(),
+      loop: (scKeyLoop.value.trim() || "r").toLowerCase()
+    } };
+    const origins = patch.enableSponsorBlock ? OPTIONAL_PROVIDER_ORIGINS.sponsorblock :
+      patch.fallbackProvider === "microsoft" ? OPTIONAL_PROVIDER_ORIGINS.microsoft : [];
+    if (origins.length && !await requestOriginsIfNeeded(origins)) {
+      field.value = String(store.settings[entry[1]]);
+      return;
     }
+    if (await saveSettingsPatch(patch)) onAfterGeneralSave?.();
   }
 
   [

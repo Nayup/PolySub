@@ -1,3 +1,4 @@
+import { clampOverlappingSubs } from "./timing.js";
 import { tokenizeSubtitleText } from "./tokenizer.js";
 
 export function parseLrc(lrcText, videoDurationMs = 0) {
@@ -63,7 +64,9 @@ export function parseLrc(lrcText, videoDurationMs = 0) {
       .trim();
 
     for (const startMs of times) {
-      rawEntries.push({ startMs, text, words });
+      const delta = startMs - times[0];
+      const shifted = words && delta ? words.map((w) => ({ ...w, startMs: w.startMs + delta })) : words;
+      rawEntries.push({ startMs, text, words: shifted });
     }
   }
 
@@ -77,7 +80,7 @@ export function parseLrc(lrcText, videoDurationMs = 0) {
     let endMs;
     if (next) {
       const gap = next.startMs - cur.startMs;
-      endMs = gap > 8500 ? cur.startMs + 6000 : Math.max(cur.startMs + 350, next.startMs - 20);
+      endMs = gap > 8500 ? cur.startMs + 6000 : Math.max(cur.startMs + 1, next.startMs - 20);
     } else {
       endMs = videoDurationMs > cur.startMs + 500
         ? Math.min(videoDurationMs, cur.startMs + 6000)
@@ -87,13 +90,11 @@ export function parseLrc(lrcText, videoDurationMs = 0) {
       startMs: cur.startMs,
       endMs,
       origStartMs: cur.startMs,
-      origEndMs: endMs,
       text: cur.text,
       trans: "",
       phonetic: "",
-      words: cur.words ? cur.words.map((w) => ({ ...w })) : null,
-      origWords: cur.words ? cur.words.map((w) => ({ ...w })) : null
+      words: cur.words
     });
   }
-  return subs;
+  return clampOverlappingSubs(subs).map((line) => ({ ...line, origEndMs: line.endMs, origWords: line.words }));
 }

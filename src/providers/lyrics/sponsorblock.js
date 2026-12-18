@@ -1,12 +1,12 @@
 import { safeFetchJson } from "../http.js";
 
-export async function fetchSponsorBlockIntroMs(videoId) {
+export async function fetchSponsorBlockIntroMs(videoId, signal) {
   if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return 0;
   try {
     const cats = encodeURIComponent(JSON.stringify(["music_offtopic", "intro"]));
     const segments = await safeFetchJson(
       `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=${cats}`,
-      { headers: { Accept: "application/json" } },
+      { signal, headers: { Accept: "application/json" } },
       2500,
       "SponsorBlock"
     );

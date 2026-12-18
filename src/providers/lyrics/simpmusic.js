@@ -1,11 +1,11 @@
 import { safeFetchJson } from "../http.js";
 
-export async function fetchSimpMusicByVideoId(videoId) {
+export async function fetchSimpMusicByVideoId(videoId, signal) {
   if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
   try {
     const json = await safeFetchJson(
       `https://api-lyrics.simpmusic.org/v1/${encodeURIComponent(videoId)}`,
-      { headers: { Accept: "application/json" } },
+      { signal, headers: { Accept: "application/json" } },
       3500,
       "SimpMusic"
     );

@@ -2,29 +2,37 @@ import { getApi } from "./api.js";
 import { getRequiredOriginsForProvider } from "../core/constants.js";
 
 export async function hasOriginsPermission(origins, api = getApi()) {
-  if (!Array.isArray(origins) || origins.length === 0) return true;
+  if (!origins.length) return true;
   try {
-    if (typeof api?.permissions?.contains !== "function") return true;
-    return !!(await api.permissions.contains({ origins }));
-  } catch {
-    return true;
-  }
-}
-
-export async function ensureOriginsPermission(origins, api = getApi()) {
-  if (!Array.isArray(origins) || origins.length === 0) return true;
-  try {
-    if (typeof api?.permissions?.contains !== "function") return true;
-    const already = await api.permissions.contains({ origins });
-    if (already) return true;
-    if (typeof api?.permissions?.request !== "function") return false;
-    return !!(await api.permissions.request({ origins }));
+    return (await api?.permissions?.contains?.({ origins })) === true;
   } catch {
     return false;
   }
 }
 
-export async function ensureProviderPermission(provider, settings = {}, api = getApi()) {
+export async function ensureOriginsPermission(origins, api = getApi(), onError = () => {}) {
+  if (!origins.length) return true;
+  try {
+    // Request directly in the click handler. An asynchronous preflight can lose user activation.
+    const permissions = api.permissions;
+    if (!await permissions.request({ origins }) || !await permissions.contains({ origins })) {
+      onError("perm_denied_hint");
+      return false;
+    }
+    return true;
+  } catch {
+    onError("perm_check_error");
+    return false;
+  }
+}
+
+export async function requireProviderPermission(provider, settings, api = getApi()) {
   const origins = getRequiredOriginsForProvider(provider, settings);
-  return ensureOriginsPermission(origins, api);
+  if (!await hasOriginsPermission(origins, api)) {
+    throw Object.assign(new Error("Host permission required: " + provider), { code: "PERMISSION_REQUIRED" });
+  }
+}
+
+export function ensureProviderPermission(provider, settings = {}, api = getApi()) {
+  return ensureOriginsPermission(getRequiredOriginsForProvider(provider, settings), api);
 }

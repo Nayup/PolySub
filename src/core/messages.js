@@ -4,7 +4,8 @@ export const STORAGE_KEYS = Object.freeze({
   SAVED_WORDS: "ltSavedWords",
   LYRICS_OFFSETS: "ltLyricsOffsets",
   BING_AUTH: "dtBingAuth",
-  BACKUP_IMPORT: "backupImport"
+  BACKUP_IMPORT: "backupImport",
+  BACKUP_RECOVERY: "ltBackupRecovery"
 });
 
 export const STORAGE_OPS = Object.freeze({
@@ -38,7 +39,9 @@ export const MSG = Object.freeze({
 
   // Content Script handlers (Popup / Floating Popup / Options -> Content)
   GET_STATE: "GET_STATE",
+  GET_FRAME_ID: "GET_FRAME_ID",
   TOGGLE_STATE: "TOGGLE_STATE",
+  FOCUS_WORD: "FOCUS_WORD",
   SEEK_TO: "SEEK_TO",
   JUMP_SUB: "JUMP_SUB",
   REPLAY_TOGGLE: "REPLAY_TOGGLE",
@@ -67,6 +70,7 @@ export const WINDOW_MSG = Object.freeze({
   LT_CAPTIONS_DATA: "LT_CAPTIONS_DATA",
   LT_TIMEDTEXT_DATA: "LT_TIMEDTEXT_DATA",
   LT_SELECT_TRACK: "LT_SELECT_TRACK",
+  LT_PLAYER_ENABLED: "LT_PLAYER_ENABLED",
   // MAIN <-> ISOLATED (Bilibili)
   DT_BILI_TRACKS: "DT_BILI_TRACKS",
   DT_BILI_JSON: "DT_BILI_JSON",

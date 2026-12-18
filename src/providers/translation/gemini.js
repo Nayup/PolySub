@@ -1,9 +1,10 @@
+import { getProviderModel } from "../../core/translator-utils.js";
 import { safeFetchJson, withRetry } from "../http.js";
 
 export async function callGemini(prompt, settings, expectJson = false) {
   const key = settings.geminiKey?.trim();
   if (!key) throw new Error("Chưa nhập Gemini API Key");
-  const model = settings.geminiModel?.trim() || "gemini-2.5-flash";
+  const model = getProviderModel("gemini", settings);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2 } };
   if (expectJson) body.generationConfig.responseMimeType = "application/json";
@@ -12,7 +13,7 @@ export async function callGemini(prompt, settings, expectJson = false) {
       safeFetchJson(
         url,
         {
-          method: "POST",
+          method: "POST", signal: settings.signal,
           headers: {
             "Content-Type": "application/json",
             "x-goog-api-key": key

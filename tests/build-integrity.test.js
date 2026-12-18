@@ -222,3 +222,16 @@ test("dist/content.js initializes safely at document_start when document.body is
   assert.ok(docEvents.includes("fullscreenchange"));
   assert.ok(docEvents.includes("visibilitychange"));
 });
+
+test("A12 production includes notices and identified US/UK dictionary assets", () => {
+  const {createHash} = require("node:crypto");
+  const notices = fs.readFileSync(path.join(DIST,"THIRD_PARTY_NOTICES.txt"),"utf8");
+  for (const name of ["ipa-en.tsv.gz","ipa-en-gb.tsv.gz"]) {
+    const sha = createHash("sha256").update(fs.readFileSync(path.join(DIST,"data",name))).digest("hex");
+    assert.ok(notices.includes(sha), name);
+  }
+  for (const file of ["PRIVACY.txt","LICENSE","licenses/ipa-dict-MIT.txt","licenses/cmudict.txt",
+    "licenses/GPL-3.0.txt","licenses/CC-BY-SA-4.0.txt"]) {
+    assert.ok(fs.statSync(path.join(DIST,file)).size > 1000, file);
+  }
+});

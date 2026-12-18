@@ -507,6 +507,10 @@ export function resolveHeteronymIpa(tokens, idx, accent = "en-US") {
     }
     if (prev1 === "well" || prev1 === "widely") return "rɛd";
     if (allLowers.some((w) => STRICT_PAST_TIME_CUES.has(w))) return "rɛd";
+    for (let j = idx + 1; j < tokens.length && !tokens[j - 1].followedByBreak; j++) {
+      if (tokens[j - 1].lower === "in" && /^(?:1[0-9]{3}|20[0-9]{2})$/.test(tokens[j].lower) &&
+          Number(tokens[j].lower) < new Date().getFullYear()) return "rɛd";
+    }
     return baseRead;
   }
 
@@ -927,7 +931,7 @@ function resolveSingleWordRaw(tok, dictMap, oovOut, isSentenceStart = false, acc
   }
 
   const direct = lookupBaseDict(lower, dictMap, accent);
-  if (direct) return { ipa: direct, reliable: true };
+  if (direct) return { ipa: direct, reliable: true, source: dictMap?.has(lower) ? "dictionary" : "rule" };
 
   if (lower.includes("-")) {
     const parts = raw.split("-").filter(Boolean);
@@ -964,7 +968,7 @@ function resolveSingleWordRaw(tok, dictMap, oovOut, isSentenceStart = false, acc
   }
   const gated = g2pEnglishWordGated(raw, { isSentenceStart, dictMap });
   if (gated.allowed) {
-    return { ipa: gated.ipa, reliable: true };
+    return { ipa: gated.ipa, reliable: true, source: "estimate" };
   }
   return { ipa: raw, reliable: false };
 }
@@ -1013,7 +1017,7 @@ function applyConnectedSpeechProsody(wordTokens, wordIpas, accent = "en-US") {
   }
 }
 
-export function transcribeEnglishSentenceSync(sentence, dictMap = null, oovCollector = null, accentOrOpts = "en-US") {
+export function transcribeEnglishSentenceSync(sentence, dictMap = null, oovCollector = null, accentOrOpts = "en-US", sources = []) {
   const accentVal = typeof accentOrOpts === "string" ? accentOrOpts : accentOrOpts?.accent;
   const effectiveAccent = accentVal === "en-GB" ? "en-GB" : "en-US";
   const rawTokens = tokenizeEnglishSentence(String(sentence || ""));
@@ -1060,11 +1064,13 @@ export function transcribeEnglishSentenceSync(sentence, dictMap = null, oovColle
   const wordIpas = wordTokens.map((tok, idx) => {
     const hetero = resolveHeteronymIpa(wordTokens, idx, effectiveAccent);
     if (hetero) {
+      sources.push("context");
       reliableCount++;
       return hetero;
     }
     const isStart = idx === 0 || wordTokens[idx - 1].followedByBreak;
     const res = resolveSingleWordRaw(tok, dictMap, oovCollector, isStart, effectiveAccent);
+    sources.push(res.source || (res.reliable ? "rule" : "unknown"));
     if (res.reliable) reliableCount++;
     return res.ipa;
   });
@@ -1079,8 +1085,12 @@ export function transcribeEnglishSentenceSync(sentence, dictMap = null, oovColle
     if (!ipa) continue;
     const p = wordTokens[i].trailingPunct;
     const pause = p === "," || p === ";" || p === ":" || p === "—" || p === "–" ? "," : "";
-    parts.push(pause ? `${ipa}${pause}` : ipa);
+    const text = ipa + pause;
+    const kind = sources[i];
+    if (kind === "unknown") parts.push("⟨" + text + "⟩");
+    else if (kind === "estimate") parts.push("≈" + text);
+    else parts.push(text);
   }
   if (parts.length === 0) return "";
-  return `/${parts.join(" ")}/`;
+  return "/" + parts.join(" ") + "/";
 }

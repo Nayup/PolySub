@@ -1,4 +1,6 @@
-import { deriveDisplayMode, hexToRgbStr, mergeAppearance } from "../../core/constants.js";
+import { saveErrorKey } from "../../core/save-feedback.js";
+import { appearanceChange } from "../ui-shared/settings-fields.js";
+import { hexToRgbStr, mergeAppearance } from "../../core/constants.js";
 import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
 import { applyEffectClasses, getGlowEffect } from "../../effects/registry.js";
 import { applyRafWaveTransforms, applyWordStateClasses, clearWordTransforms } from "../../effects/animator.js";
@@ -6,16 +8,16 @@ import { createScrollablePicker } from "../ui-shared/scrollable-picker.js";
 
 const PV_LINE_ANIM_CLASSES = ["lt-anim-slide", "lt-anim-fade", "lt-anim-cascade", "lt-anim-expand"];
 const PV_SAMPLE_EN = {
-  orig: "Learning a new language opens up a whole new world of culture, stories, and connections.",
+  orig: "The stars are out tonight.",
   lang: "en",
   phonetic: "",
-  trans: "Học một ngôn ngữ mới sẽ mở ra cả một thế giới mới đầy văn hóa, câu chuyện và kết nối."
+  trans: "Tối nay trời đầy sao."
 };
 const PV_SAMPLE_ZH = {
-  orig: "学习一门新语言能打开全新的文化与故事世界。",
+  orig: "今晚星光灿烂。",
   lang: "zh-CN",
-  phonetic: "Xuéxí yīmén xīn yǔyán néng dǎkāi quánxīn de wénhuà yǔ gùshì shìjiè.",
-  trans: "Học một ngôn ngữ mới sẽ mở ra cả một thế giới văn hóa và câu chuyện mới."
+  phonetic: "Jīnwǎn xīngguāng cànlàn.",
+  trans: "Tối nay sao sáng rực."
 };
 
 export function createAppearancePreview({ store, patchAppearance, resetAppearance, showToast, t }) {
@@ -39,6 +41,8 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
   const apLineAnim = document.getElementById("ap-line-anim");
   const glowSwatches = document.querySelectorAll(".glow-swatch");
 
+  const sampleLanguage = document.getElementById("sample-language");
+  sampleLanguage.addEventListener("change", renderPreview);
   const pvBox = document.getElementById("preview-overlay");
   const pvOrig = document.getElementById("pv-orig");
   const pvPhonetic = document.getElementById("pv-phonetic");
@@ -49,6 +53,8 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
 
   let pvWordSpans = [];
   let pvPhoneticSpans = [];
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  motion.addEventListener("change", () => syncPreviewLoopState());
   let currentPreviewMode = "";
   let pvStep = 0;
   let pvStepStartAt = 0;
@@ -57,11 +63,20 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
   let pvLineDemoTimer = null;
 
   function setPreviewSample(usePhoneticSample) {
-    const nextMode = usePhoneticSample ? "zh" : "en";
-    if (currentPreviewMode === nextMode && pvWordSpans.length > 0) return;
-    currentPreviewMode = nextMode;
-    const sample = usePhoneticSample ? PV_SAMPLE_ZH : PV_SAMPLE_EN;
+    const accent = store.appearance.ipaAccent;
+    const nextMode = sampleLanguage.value === "zh" ? "zh" : usePhoneticSample ? accent : "en";
+    const target = store.settings.targetLang;
+    const sampleKey = nextMode + target;
+    if (currentPreviewMode === sampleKey && pvWordSpans.length > 0) return;
+    currentPreviewMode = sampleKey;
+    const sample = nextMode === "zh" ? PV_SAMPLE_ZH : nextMode === "en" ? PV_SAMPLE_EN : {
+      orig: "Water in the car.", lang: "en",
+      phonetic: accent === "en-GB" ? "/ˈwɔːtə ɪn ðə kɑː/" : "/ˈwɔtər ɪn ðə kɑr/",
+      trans: "Nước trong xe."
+    };
 
+    pvOrig.lang = sample.lang;
+    pvTrans.lang = target;
     pvOrig.textContent = "";
     const tokens = tokenizeSubtitleText(sample.orig, sample.lang);
     const spans = [];
@@ -101,7 +116,14 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
         }
       });
     }
-    if (pvTrans) pvTrans.textContent = sample.trans;
+    const translations = nextMode === "en" || nextMode === "zh" ? {
+      en: PV_SAMPLE_EN.orig, "zh-CN": PV_SAMPLE_ZH.orig, ja: "今夜は星が出ている。", ko: "오늘 밤은 별이 빛나요.",
+      fr: "Les étoiles brillent ce soir.", de: "Heute Nacht leuchten die Sterne."
+    } : {
+      en: sample.orig, "zh-CN": "车里的水。", ja: "車の中の水。", ko: "차 안의 물.",
+      fr: "De l’eau dans la voiture.", de: "Wasser im Auto."
+    };
+    if (pvTrans) pvTrans.textContent = translations[target] || sample.trans;
   }
 
   setPreviewSample(false);
@@ -187,7 +209,7 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
     }
     const gm = store.appearance.glowMode || "none";
     const lineAnim = store.appearance.lineTransition || "none";
-    const tabVisible = store.activeTabId === "appearance" && !document.hidden;
+    const tabVisible = store.activeTabId === "appearance" && !document.hidden && !motion.matches;
     const shouldRun = gm !== "none" && tabVisible;
     if (!shouldRun) {
       if (pvRafId !== null) {
@@ -253,9 +275,7 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
     pvBox.style.setProperty("--lt-orig-color", a.origColor || "#eef3fb");
     pvBox.style.setProperty("--lt-phonetic-color", a.phoneticColor || "#9de8d4");
     pvBox.style.setProperty("--lt-trans-color", a.transColor || "#ecd08b");
-    pvBox.style.background = `rgba(14, 20, 36, ${op})`;
-    pvBox.style.border = op > 0.08 ? `1px solid rgba(216, 180, 103, ${Math.min(0.48, op * 0.55)})` : "none";
-    pvBox.style.bottom = `${Math.min(130, Math.max(10, Math.round(a.bottomOffset * 0.65)))}px`;
+    pvBox.style.setProperty("--offset", Math.round(a.bottomOffset * 0.55) + "px");
 
     pvOrig.style.fontSize = `${a.origSize}px`;
     pvOrig.style.color = a.origColor;
@@ -283,7 +303,11 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
     const gc = a.glowColor || "#7ef7d6";
     pvBox.style.setProperty("--lt-glow-color", gc);
     pvBox.style.setProperty("--lt-glow-rgb", hexToRgbStr(gc));
-    glowSwatches.forEach((sw) => sw.classList.toggle("active", (sw.dataset.color || "").toLowerCase() === gc.toLowerCase()));
+    glowSwatches.forEach(sw => {
+      const selected = sw.dataset.color.toLowerCase() === gc.toLowerCase();
+      sw.classList.toggle("active", selected);
+      sw.setAttribute("aria-pressed", String(selected));
+    });
     syncPreviewLoopState();
   }
 
@@ -326,46 +350,21 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
       ev.target.checked = true;
     }
 
-    const showOrig = apShowOrig ? apShowOrig.checked : true;
-    const showPhonetic = apShowPhonetic ? apShowPhonetic.checked : false;
-    const showTrans = apShowTrans ? apShowTrans.checked : true;
-    const resetPos = ev && ev.target === apBottom;
-    const appearancePatch = {
-      ...(resetPos ? { posX: null, posY: null } : {}),
-      displayMode: deriveDisplayMode(showOrig, showTrans),
-      showOrig,
-      showPhonetic,
-      showTrans,
-      ipaAccent: apIpaAccent ? apIpaAccent.value : "auto",
-      origSize: parseInt(apOrigSize.value, 10),
-      phoneticSize: apPhoneticSize ? parseInt(apPhoneticSize.value, 10) : 15,
-      transSize: parseInt(apTransSize.value, 10),
-      origColor: apOrigColor.value,
-      phoneticColor: apPhoneticColor ? apPhoneticColor.value : "#9de8d4",
-      transColor: apTransColor.value,
-      bgOpacity: parseInt(apOpacity.value, 10),
-      bottomOffset: parseInt(apBottom.value, 10),
-      maxWidth: apMaxWidth ? parseInt(apMaxWidth.value, 10) : 92,
-      glowMode: apGlowMode ? apGlowMode.value : "none",
-      glowSpeed: apGlowSpeed ? parseFloat(apGlowSpeed.value) : 1.0,
-      glowColor: apGlowColor ? apGlowColor.value : "#7ef7d6",
-      boxStyle: apBoxStyle ? apBoxStyle.value : "solid",
-      lineTransition: apLineAnim ? apLineAnim.value : "none",
-      glowV2Migrated: true
-    };
-    store.appearance = { ...store.appearance, ...appearancePatch };
+    if (ev.target === apIpaAccent) sampleLanguage.value = "en";
+    const appearancePatch = appearanceChange(ev.target);
+    store.appearance = mergeAppearance({ ...store.appearance, ...appearancePatch });
     renderPreview();
     if (ev && ev.target === apLineAnim && store.appearance.lineTransition !== "none") {
       replayPreviewLineAnim();
     }
-    patchAppearance(appearancePatch).catch(() => {});
+    patchAppearance(appearancePatch).catch((err) => showToast(t(saveErrorKey(err))));
   }
 
   glowSwatches.forEach((sw) =>
     sw.addEventListener("click", () => {
       if (apGlowColor && sw.dataset.color) {
         apGlowColor.value = sw.dataset.color;
-        onAppearanceChange();
+        onAppearanceChange({ target: apGlowColor });
       }
     })
   );
@@ -396,16 +395,16 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
   });
 
   document.getElementById("ap-reset-pos")?.addEventListener("click", () => {
-    store.appearance = { ...store.appearance, posX: null, posY: null };
-    patchAppearance({ posX: null, posY: null }).catch(() => {});
-    showToast(t("toast_pos_reset"));
+    patchAppearance({ posX: null, posY: null }).then(() => showToast(t("toast_pos_reset")))
+      .catch((err) => showToast(t(saveErrorKey(err))));
   });
 
   document.getElementById("ap-reset")?.addEventListener("click", () => {
-    store.appearance = mergeAppearance(null);
-    fill();
-    resetAppearance().catch(() => {});
-    showToast();
+    resetAppearance().then((saved) => {
+      store.appearance = mergeAppearance(saved);
+      fill();
+      showToast();
+    }).catch((err) => showToast(t(saveErrorKey(err))));
   });
 
   document.addEventListener("visibilitychange", () => syncPreviewLoopState(!document.hidden));

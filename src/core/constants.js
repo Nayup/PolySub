@@ -15,16 +15,6 @@ TARGET_LANGS.forEach((l) => {
   LANG_LABELS[l.code] = l.label;
 });
 
-export const PROVIDER_LABELS = {
-  google: "Google Translate",
-  microsoft: "Bing / Microsoft",
-  mymemory: "MyMemory",
-  gemini: "AI Gemini",
-  groq: "AI Groq Llama",
-  ollama: "AI Ollama (Local)",
-  custom: "AI Custom"
-};
-
 export const DEFAULT_SHORTCUTS = {
   prev: "a",
   replay: "s",
@@ -37,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   uiLang: "vi",
   provider: "google",
   fallbackProvider: "auto",
+  allowCloudForLocal: false,
   targetLang: "vi",
   theme: "starlight",
   autoHideYtSubs: true,
@@ -87,6 +78,7 @@ export const DEFAULT_APPEARANCE = {
   lineTransition: "none",
   posX: null,
   posY: null,
+  appearanceVersion: 3,
   glowV2Migrated: true
 };
 
@@ -111,6 +103,42 @@ export const OPTIONAL_PROVIDER_ORIGINS = {
   ]
 };
 
+const providers = new Map();
+export const PROVIDER_LABELS = Object.create(null);
+
+export function defineProvider(id, config) {
+  if (!id || !config?.label || providers.has(id)) throw new Error("Invalid or duplicate provider: " + id);
+  const defaults = config.isAI ? { batchSize: 14, delayMs: 450, parallel: 1 } :
+    { batchSize: 15, delayMs: 140, parallel: 2 };
+  providers.set(id, Object.freeze({
+    ...defaults, supportsAuto: true, origins: OPTIONAL_PROVIDER_ORIGINS[id] || [], ...config, id
+  }));
+  PROVIDER_LABELS[id] = config.label;
+}
+
+defineProvider("google", { label: "Google Translate" });
+defineProvider("microsoft", { label: "Bing / Microsoft" });
+defineProvider("mymemory", { label: "MyMemory", batchSize: 7, delayMs: 320, parallel: 1, supportsAuto: false });
+defineProvider("gemini", { label: "AI Gemini", isAI: true, modelKey: "geminiModel", keyField: "geminiKey" });
+defineProvider("groq", { label: "AI Groq Llama", isAI: true, modelKey: "groqModel", keyField: "groqKey" });
+defineProvider("ollama", { label: "AI Ollama (Local)", isAI: true, modelKey: "ollamaModel", urlKey: "ollamaUrl", baseUrl: true });
+defineProvider("custom", { label: "AI Custom", isAI: true, modelKey: "customModel", emptyModel: "gpt-4o-mini", urlKey: "customUrl" });
+
+export function providerConfig(id) {
+  return providers.get(id) || null;
+}
+
+export function providerChoices() {
+  return Array.from(providers.values());
+}
+
+export function validateProviderSettings(patch) {
+  if (Object.hasOwn(patch, "provider") && !providers.has(patch.provider)) throw new Error("Unknown translation provider");
+  if (Object.hasOwn(patch, "fallbackProvider") && !["auto", "none", "google", "microsoft"].includes(patch.fallbackProvider)) {
+    throw new Error("Unknown fallback provider");
+  }
+}
+
 export function urlToOriginPattern(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") return null;
   try {
@@ -124,14 +152,20 @@ export function urlToOriginPattern(rawUrl) {
 
 export function getRequiredOriginsForProvider(provider, settings = {}) {
   if (!provider || provider === "google") return [];
-  if (provider === "custom") {
-    const p = urlToOriginPattern(settings.customUrl);
-    return p ? [p] : [];
+  if (provider === "lyrics") {
+    if (settings.customQuery) {
+      return OPTIONAL_PROVIDER_ORIGINS.lyrics.filter((origin) => origin !== "https://api-lyrics.simpmusic.org/*");
+    }
+    return settings.enableSponsorBlock
+      ? [...OPTIONAL_PROVIDER_ORIGINS.lyrics, ...OPTIONAL_PROVIDER_ORIGINS.sponsorblock]
+      : OPTIONAL_PROVIDER_ORIGINS.lyrics;
   }
-  if (provider === "ollama") {
-    const p = urlToOriginPattern(settings.ollamaUrl || DEFAULT_SETTINGS.ollamaUrl);
-    return p ? Array.from(new Set([p, ...OPTIONAL_PROVIDER_ORIGINS.ollama])) : OPTIONAL_PROVIDER_ORIGINS.ollama;
+  const def = providerConfig(provider);
+  if (def?.urlKey) {
+    const p = urlToOriginPattern(settings[def.urlKey] || DEFAULT_SETTINGS[def.urlKey]);
+    return p ? [p] : def.origins;
   }
+  if (def) return def.origins;
   if (provider === "whisper") {
     if (settings.whisperMode === "local") {
       const p = urlToOriginPattern(settings.whisperLocalUrl || DEFAULT_SETTINGS.whisperLocalUrl);
@@ -142,12 +176,56 @@ export function getRequiredOriginsForProvider(provider, settings = {}) {
   return OPTIONAL_PROVIDER_ORIGINS[provider] || [];
 }
 
+export function restrictCloud(settings) {
+  if (settings.allowCloudForLocal === true) return false;
+  if (settings.provider === "ollama") return true;
+  if (settings.provider !== "custom") return false;
+  try {
+    const host = new URL(settings.customUrl).hostname;
+    return host === "localhost" || host.endsWith(".localhost") || host.startsWith("127.") || host === "[::1]";
+  } catch { return true; }
+}
+
+const enums = {
+  uiLang: ["vi", "en", "zh"], theme: ["classic", "starlight", "frieren"],
+  whisperMode: ["groq", "local"], ipaAccent: ["auto", "en-US", "en-GB"],
+  displayMode: ["orig", "trans", "both", "none"], boxStyle: ["solid", "glass", "glass-mint", "cinema"],
+  lineTransition: ["none", "slide", "fade", "cascade", "expand"],
+  glowMode: ["none","lyric","spotify","wave","karaoke","pop","pill","underline","spotlight",
+    "aurora","ripple","ribbon","equalizer","jelly","starlight","pulsewave","bass"]
+};
+const bounds = {
+  origSize: [14,72], phoneticSize: [10,60], transSize: [12,64], bgOpacity: [0,95],
+  bottomOffset: [10,200], maxWidth: [40,98], glowSpeed: [0.5,3], loopDelayMs: [0,60000]
+};
+
+export function validatedFields(raw, defaults, strict = true) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.hasOwn(defaults, key)) continue;
+    const sample = defaults[key];
+    const valid = (sample === null ? value === null || Number.isFinite(value) :
+      typeof sample === "number" ? Number.isFinite(value) : typeof value === typeof sample) &&
+      (!enums[key] || enums[key].includes(value)) &&
+      (!bounds[key] || (value >= bounds[key][0] && value <= bounds[key][1]));
+    if (valid) out[key] = value;
+    else if (strict) throw new Error("Invalid field " + key);
+  }
+  return out;
+}
+
 export function mergeSettings(stored) {
-  const merged = { ...DEFAULT_SETTINGS, ...(stored && typeof stored === "object" ? stored : {}) };
+  const merged = { ...DEFAULT_SETTINGS, ...validatedFields(stored, DEFAULT_SETTINGS, false) };
   merged.shortcuts = {
     ...DEFAULT_SHORTCUTS,
-    ...(stored && stored.shortcuts && typeof stored.shortcuts === "object" ? stored.shortcuts : {})
+    ...validatedFields(stored?.shortcuts, DEFAULT_SHORTCUTS, false)
   };
+  for (const [key, value] of Object.entries(merged.shortcuts)) {
+    if (value.trim().length !== 1) merged.shortcuts[key] = DEFAULT_SHORTCUTS[key];
+  }
+  if (!providers.has(merged.provider)) merged.provider = DEFAULT_SETTINGS.provider;
+  if (!["auto", "none", "google", "microsoft"].includes(merged.fallbackProvider)) merged.fallbackProvider = "none";
   if (merged.theme === "frieren") merged.theme = "starlight";
   return merged;
 }
@@ -160,7 +238,7 @@ export function deriveDisplayMode(showOrig, showTrans) {
 }
 
 export function mergeAppearance(stored) {
-  const raw = stored && typeof stored === "object" ? stored : {};
+  const raw = validatedFields(stored, DEFAULT_APPEARANCE, false);
   const app = { ...DEFAULT_APPEARANCE, ...raw };
 
   // Backwards compatibility for profiles saved with legacy displayMode only
@@ -182,6 +260,7 @@ export function mergeAppearance(stored) {
     app.glowMode = "none";
   }
   app.glowV2Migrated = true;
+  app.appearanceVersion = DEFAULT_APPEARANCE.appearanceVersion;
   return app;
 }
 

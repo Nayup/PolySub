@@ -1,5 +1,6 @@
 import { getApi } from "../platform/api.js";
-import { mergeSettings } from "../core/constants.js";
+import { requireProviderPermission } from "../platform/permissions.js";
+import { mergeSettings, restrictCloud } from "../core/constants.js";
 import { MSG } from "../core/messages.js";
 import { isAllowedBiliSubUrl } from "../core/translator-utils.js";
 import { createCacheStore } from "../platform/idb-cache.js";
@@ -37,13 +38,25 @@ function setTtsCache(key, value) {
   }
 }
 
+// Enabled is shared across tabs. Invalidate existing requests even if the
+// user switches back on before a provider's retry delay has elapsed.
+let processing = new AbortController();
+api.storage.onChanged?.addListener((changes, area) => {
+  if (area !== "local" || !changes.ltSettings) return;
+  const {oldValue, newValue} = changes.ltSettings;
+  if (newValue?.enabled !== false && oldValue?.provider === newValue?.provider &&
+      oldValue?.allowCloudForLocal === newValue?.allowCloudForLocal &&
+      oldValue?.customUrl === newValue?.customUrl && oldValue?.whisperMode === newValue?.whisperMode) return;
+  processing.abort();
+  processing = new AbortController();
+});
+
 async function getStoredSettings() {
-  try {
-    const res = await api.storage.local.get("ltSettings");
-    return mergeSettings(res?.ltSettings);
-  } catch {
-    return mergeSettings(null);
-  }
+  const signal = processing.signal;
+  const res = await api.storage.local.get("ltSettings");
+  const settings = mergeSettings(res?.ltSettings);
+  if (!settings.enabled || signal.aborted) throw new Error("PolySub is off");
+  return { ...settings, signal };
 }
 
 async function getStoredAppearanceRaw() {
@@ -63,6 +76,11 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return false;
   }
 
+  if (request.type === MSG.GET_FRAME_ID) {
+    sendResponse({ frameId: sender.frameId });
+    return false;
+  }
+
   if (request.type === MSG.STORAGE_MUTATE) {
     (async () => {
       try {
@@ -79,6 +97,10 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        if (restrictCloud(settings)) throw new Error("Online lyrics disabled in local mode");
+        await requireProviderPermission("lyrics", {
+          enableSponsorBlock: settings.enableSponsorBlock, customQuery: request.customQuery
+        }, api);
         const data = await lyricsService.fetchLyrics(request, settings);
         sendResponse({ success: true, ...data });
       } catch (err) {
@@ -107,6 +129,12 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === MSG.FETCH_TTS_AUDIO) {
     (async () => {
       try {
+        const settings = isExtensionPageSender(sender, api)
+          ? mergeSettings((await api.storage.local.get("ltSettings")).ltSettings) : await getStoredSettings();
+        if (restrictCloud(settings)) {
+          sendResponse({ success: false, localOnly: true });
+          return;
+        }
         const cleanText = String(request.text || "").replace(/\s+/g, " ").trim().slice(0, 200);
         if (!cleanText) throw new Error("Empty TTS text");
         const normLang = normalizeGoogleTtsLang(request.lang);
@@ -117,7 +145,9 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           sendResponse({ success: true, ...cached });
           return;
         }
-        const out = await fetchGoogleTtsAudio(cleanText, normLang);
+        const signal = settings.signal || processing.signal;
+        const out = await fetchGoogleTtsAudio(cleanText, normLang, signal);
+        signal.throwIfAborted();
         setTtsCache(cacheKey, out);
         sendResponse({ success: true, ...out });
       } catch (err) {
@@ -144,7 +174,11 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           request.sourceLang || "auto",
           tl,
           settings,
-          { forceRefresh: !!request.forceRefresh, needPhonetic, ipaAccent }
+          {
+            forceRefresh: !!request.forceRefresh,
+            needTranslation: request.needTranslation !== false,
+            needPhonetic, ipaAccent, allowOnlineOov: request.allowOnlineOov
+          }
         );
         sendResponse({ success: true, ...out });
       } catch (err) {
@@ -158,6 +192,8 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        if (restrictCloud(settings) && settings.whisperMode !== "local") throw new Error("Select Local Whisper in Settings");
+        await requireProviderPermission("whisper", settings, api);
         const payload = request.audioBase64 || request.bytes;
         const segments = await callWhisperASR(payload, request.mimeType, settings);
         sendResponse({ success: true, segments });
@@ -172,6 +208,8 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         const settings = await getStoredSettings();
+        if (restrictCloud(settings) && settings.whisperMode !== "local") throw new Error("Select Local Whisper in Settings");
+        await requireProviderPermission("whisper", settings, api);
         if ((settings.whisperMode || "groq") === "groq" && !settings.groqKey?.trim()) {
           sendResponse({ ready: false, error: "Cần nhập Groq API Key trong ⚙️ Cấu hình trình dịch để tạo sub AI miễn phí." });
           return;
@@ -190,8 +228,9 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (!isBilibiliSender(sender, api) || !isAllowedBiliSubUrl(request.url)) {
           throw new Error("Blocked disallowed subtitle URL");
         }
+        const { signal } = await getStoredSettings();
         const safeUrl = request.url.startsWith("//") ? "https:" + request.url : request.url.trim();
-        const data = await safeFetchJson(safeUrl, { credentials: "omit" }, 10000, "Bilibili Subtitle");
+        const data = await safeFetchJson(safeUrl, { credentials: "omit", signal }, 10000, "Bilibili Subtitle");
         sendResponse({ success: true, data });
       } catch (err) {
         sendResponse({ success: false, error: err.message });
@@ -207,8 +246,15 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           throw new Error("Unauthorized test request");
         }
         const s = mergeSettings(request.settings);
-        const tl = s.targetLang || "vi";
-        const out = await translationService.runBatchTranslate(request.texts || ["I love you so"], "en", tl, s, { forceRefresh: true });
+        await requireProviderPermission(s.provider, s, api);
+        // The test sentence is English. Exercise the selected provider even when the UI target is English.
+        const tl = s.targetLang === "en" ? "vi" : s.targetLang || "vi";
+        const out = await translationService.runBatchTranslate(request.texts || ["I love you so"], "en", tl,
+          { ...s, fallbackProvider: "none", signal: processing.signal },
+          { forceRefresh: true, needPhonetic: false });
+        if (!out.translations.length || out.translationStatus.some((status) => status !== "ready")) {
+          throw new Error(out.translationError || "No translation returned");
+        }
         sendResponse({ success: true, translations: out.translations, fallbackUsed: out.fallbackUsed });
       } catch (err) {
         sendResponse({ success: false, error: err.message });
@@ -221,10 +267,13 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
     (async () => {
       try {
         if (!isExtensionPageSender(sender, api)) throw new Error("Unauthorized");
+        processing.abort();
+        processing = new AbortController();
         ttsCache.clear();
         clearExampleCache();
         phoneticRegistry.clearCache();
         await cacheStore.clearAllCaches();
+        await storageCoordinator.publishCacheClear();
         sendResponse({ success: true });
       } catch (err) {
         sendResponse({ success: false, error: err.message });

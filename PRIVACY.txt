@@ -1,0 +1,34 @@
+PolySub 2.1.0 · Thông tin quyền riêng tư cho bản thử nội bộ
+Cập nhật ngày 18/12/2026
+
+Khi mở YouTube hoặc Bilibili
+
+PolySub đọc mã video, tên kênh, tiêu đề, thời lượng, thời điểm phát và phụ đề để hiển thị, tra từ và điều hướng. Trang phát tiếp tục kết nối với YouTube hoặc Bilibili. PolySub có thể yêu cầu phụ đề hoặc bản chép lời từ YouTube và tệp phụ đề từ Bilibili hoặc hdslb.com. Tệp SRT và VTT được phân tích trên máy. Khi bật dịch hoặc phiên âm, nội dung tệp cũng đi theo các luồng bên dưới.
+
+Khi bật dịch
+
+Mặc định PolySub dịch tự động qua Google. Đoạn văn bản, ngôn ngữ nguồn và đích được gửi theo lô. Tùy chọn dịch dự phòng tự động có thể gửi những dòng lỗi từ Google sang Microsoft và MyMemory, hoặc từ nhà cung cấp khác sang Google. Có thể chọn một dịch vụ dự phòng cụ thể hoặc tắt dự phòng trong Tổng quan. Tắt bản dịch nếu chỉ muốn xem phụ đề gốc. Khi tắt PolySub, các yêu cầu đã đến máy chủ không thể thu hồi.
+
+Dịch vụ dịch gồm Google Translate (translate.googleapis.com và clients5.google.com), Microsoft Bing (www.bing.com, có thể kèm cookie Bing), MyMemory (api.mymemory.translated.net, gồm email nếu đã nhập), Gemini (generativelanguage.googleapis.com), Groq (api.groq.com), Ollama hoặc URL do bạn cấu hình như OpenRouter, DeepSeek hay OpenAI. Với AI, yêu cầu có thể bao gồm lời nhắc, tên mô hình, đoạn văn xung quanh và khóa API tương ứng. Nút kiểm tra trình dịch gửi câu mẫu. Trình duyệt chỉ cấp quyền máy chủ tùy chọn sau yêu cầu cấp quyền. Quyền đã cấp có thể thu hồi ở phần quản lý tiện ích của trình duyệt.
+
+Tra từ, phiên âm và phát âm
+
+Tra từ có thể gửi từ hoặc cụm từ đến Google, Youdao (dict.youdao.com) và Tatoeba (api.tatoeba.org). Google có thể dịch câu ví dụ. Trình dịch AI đã chọn có thể nhận cả câu làm ngữ cảnh. Phiên âm tiếng Anh dùng hai từ điển trong tiện ích và quy tắc suy đoán. Khi bật cả dịch và IPA, tối đa hai từ tiếng Anh Mỹ chưa biết mỗi lô có thể được gửi tới api.dictionaryapi.dev. Phiên âm chữ viết khác dùng Google. Khi bấm nghe, văn bản và ngôn ngữ được gửi đến dịch vụ đọc của Google, có thể chuyển sang giọng hệ thống. Một số giọng hệ thống dùng dịch vụ trực tuyến.
+
+Lời bài hát và nhận diện tiếng nói
+
+Tìm lời có thể gửi tên bài, nghệ sĩ, cụm tìm kiếm, thời lượng hoặc mã video cho LRCLIB (lrclib.net), SimpMusic (api-lyrics.simpmusic.org), LyricsPlus (lyricsplus.prjktla.workers.dev, lyricsplus.atomix.one, lyricsplus-seven.vercel.app) và Kugou (lyrics.kugou.com). Nếu bật bỏ qua phần mở đầu, SponsorBlock (sponsor.ajay.app) nhận mã video.
+
+Khi bạn bật AI Sub, PolySub thu âm thanh của video, không dùng micro. Các đoạn âm thanh, tên mô hình và ngôn ngữ được gửi đến Groq hoặc URL Whisper đã cấu hình. Tiện ích không lưu bản thu xuống đĩa. Tắt AI Sub, đổi nguồn hoặc tắt PolySub để dừng. Bản chép lời áp dụng cùng cài đặt dịch và phiên âm như các phụ đề khác.
+
+Cách hạn chế chia sẻ
+
+Với Ollama hoặc URL dịch tùy chỉnh trên localhost hay địa chỉ loopback, tùy chọn cho phép đám mây mặc định tắt. Khi đó tra từ chỉ dùng trình dịch đã chọn, IPA tiếng Anh dùng dữ liệu có sẵn, phát âm chỉ dùng giọng cục bộ, tìm lời trực tuyến và Groq Whisper bị chặn. Để nhận diện giọng nói, chọn Whisper cục bộ. Kiểm tra cả hai URL dịch và Whisper, vì bạn có thể cấu hình chúng trỏ tới máy khác. Máy chủ tự cấu hình có thể tự chuyển tiếp dữ liệu. Việc chỉ chọn Whisper cục bộ không thay đổi trình dịch. Trang video vẫn cần kết nối mạng.
+
+Lưu và xóa
+
+Cài đặt, khóa API, độ lệch lời theo video, tối đa 5.000 từ đã lưu (gồm nghĩa, câu, URL và thời điểm video), cùng một bản phục hồi trước lần nhập gần nhất được lưu trong hồ sơ trình duyệt. Bản phục hồi có thể chứa khóa cũ. Xóa từ ở Từ vựng hoặc xóa khóa rồi lưu lại cài đặt. Kiểm tra tệp sao lưu trước khi chia sẻ vì URL tùy chỉnh có thể chứa thông tin riêng. Xuất khóa API là lựa chọn riêng. Tệp đã xuất cần xóa trên máy.
+
+Bộ nhớ đệm trên đĩa lưu nội dung nguồn, bản dịch và phiên âm tối đa 12.000 mục, giới hạn tuổi đọc 30 ngày. Lời bài hát tối đa 200 mục, giới hạn 7 ngày. Các mục quá hạn được dọn khi ghi vào kho tương ứng. Dữ liệu đang hiển thị, ví dụ, âm thanh phát lại và từ điển cũng có thể nằm trong bộ nhớ. Bing dùng trạng thái phiên tạm thời. Nút xóa bộ nhớ đệm ở Cấu hình trình dịch xóa kho dịch, lời và bộ đệm liên quan. Phụ đề hiện tại, từ đã lưu, cài đặt, trạng thái Bing và bản phục hồi vẫn còn. Tải lại trang để bỏ dữ liệu đang hiển thị. Gỡ tiện ích và xóa dữ liệu tiện ích để bỏ dữ liệu hồ sơ còn lại.
+
+Điểm nhận bên ngoài có thể thấy địa chỉ IP và thông tin kỹ thuật của kết nối. Thời hạn lưu và cách xóa trên hệ thống của các bên nhận phụ thuộc từng nhà cung cấp. Việc xóa trên máy không xóa bản sao của họ. Bản nội bộ này chưa xác minh các chính sách lưu giữ của từng dịch vụ và chưa công bố trên cửa hàng.

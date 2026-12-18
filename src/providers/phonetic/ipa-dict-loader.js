@@ -104,7 +104,7 @@ export function createIpaDictLoader(api, options = {}) {
     return loaded;
   }
 
-  async function lookupOnlineOovEn(word) {
+  async function lookupOnlineOovEn(word, signal) {
     if (!allowOnlineOov || typeof fetch !== "function") return "";
     if (Date.now() < oovDisabledUntil) return "";
     const clean = String(word || "").toLowerCase().trim();
@@ -114,7 +114,8 @@ export function createIpaDictLoader(api, options = {}) {
 
     try {
       const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`;
-      const res = await fetchWithTimeout(url, { credentials: "omit" }, OOV_TIMEOUT_MS);
+      const { res, data } = await fetchWithTimeout(url, { credentials: "omit", signal }, OOV_TIMEOUT_MS,
+        async res => ({ res, data: res?.ok ? await res.json() : null }));
       if (!res || !res.ok) {
         if (res && (res.status === 429 || res.status >= 500)) {
           oovDisabledUntil = Date.now() + oovCircuitMs;
@@ -123,7 +124,6 @@ export function createIpaDictLoader(api, options = {}) {
         }
         return "";
       }
-      const data = await res.json();
       let found = "";
       if (Array.isArray(data)) {
         for (const entry of data) {
@@ -147,9 +147,11 @@ export function createIpaDictLoader(api, options = {}) {
         .replace(/ɝ/g, "ɜr")
         .replace(/ɚ/g, "ər")
         .trim();
+      if (signal?.aborted) return "";
       setOovCache(key, normalized);
       return normalized;
     } catch {
+      if (signal?.aborted) return "";
       // Network offline or timed out: trip circuit breaker so subsequent batches incur 0ms delay
       oovDisabledUntil = Date.now() + oovCircuitMs;
       return "";

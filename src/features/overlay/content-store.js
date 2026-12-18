@@ -5,22 +5,14 @@ import {
   mergeSettings
 } from "../../core/constants.js";
 import { stripSecretSettings } from "../../core/backup.js";
+import { translationConfigKey } from "../../core/translator-utils.js";
 
 export function needsRetranslate(oldS, newS) {
-  return (
-    oldS.provider !== newS.provider ||
-    oldS.targetLang !== newS.targetLang ||
-    oldS.customPrompt !== newS.customPrompt ||
-    oldS.geminiModel !== newS.geminiModel ||
-    oldS.groqModel !== newS.groqModel ||
-    oldS.ollamaModel !== newS.ollamaModel ||
-    oldS.customModel !== newS.customModel ||
-    oldS.customUrl !== newS.customUrl ||
-    oldS.showPhonetic !== newS.showPhonetic
-  );
+  const key = (s) => translationConfigKey(s.provider || "google", s, "auto", s.targetLang, s.showPhonetic);
+  return key(oldS) !== key(newS);
 }
 
-export function createContentStore({ defaultLang = "auto" } = {}) {
+export function createContentStore({ defaultLang = "auto", ready = true, getVideoId } = {}) {
   const playback = {
     videoEl: null,
     activeIndex: -1,
@@ -33,21 +25,26 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
   };
 
   const track = {
-    currentVideoId: null,
+    currentVideoId: getVideoId?.() || null,
+    source: null,
+    selection: null,
+    pending: null,
     tracks: [],
     currentTrackIndex: 0,
     subtitles: [],
     rawJson3: null,
     currentLang: defaultLang,
     isLrclibActive: false,
-    lrcOffsetMs: 0
+    lrcOffsetMs: 0,
+    autoOffsetMs: 0
   };
 
   const translation = {
     translateRunId: 0,
     isTranslating: false,
     inflightIndices: new Set(),
-    lastErrorAt: 0
+    lastErrorAt: 0,
+    cancelDelay: null
   };
 
   const asr = {
@@ -56,7 +53,8 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
   };
 
   const config = {
-    enabled: true,
+    ready,
+    enabled: ready,
     settings: stripSecretSettings(mergeSettings(DEFAULT_SETTINGS)),
     appearance: mergeAppearance(DEFAULT_APPEARANCE)
   };
@@ -66,7 +64,16 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     statusIsError: false
   };
 
+  function canProcess() {
+    return config.ready && config.enabled;
+  }
+
+  function canTranslate(explicit = false) {
+    return canProcess() && (explicit || config.appearance.showTrans || config.appearance.showPhonetic);
+  }
+
   function cancelActiveTranslation() {
+    translation.cancelDelay?.();
     translation.translateRunId++;
     translation.isTranslating = false;
     translation.inflightIndices.clear();
@@ -96,6 +103,7 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     const next = stripSecretSettings(mergeSettings(rawSettings));
     config.settings = next;
     if (initFlags) {
+      config.ready = true;
       config.enabled = next.enabled !== false;
       playback.autoPause = !!next.defaultAutoPause;
     }
@@ -120,10 +128,41 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     config.settings.enabled = config.enabled;
   }
 
-  function setSubtitles(subs, { lang, isLrclib = false, offsetMs = 0, rawJson3 = undefined } = {}) {
+  let requestId = 0;
+
+  // Pending sources supersede older requests, but leave the current timeline
+  // usable until a valid replacement has been parsed.
+  function beginSelection(source, index = -1, manual = true) {
+    const request = { id: ++requestId, videoId: track.currentVideoId, source, index, manual };
+    track.pending = request;
+    return request;
+  }
+
+  function isCurrentVideo(videoId) {
+    return videoId === track.currentVideoId && (!getVideoId || videoId === getVideoId());
+  }
+
+  function isCurrent(request) {
+    return !!request && request === (track.pending || track.selection) && isCurrentVideo(request.videoId);
+  }
+
+  function hasManualSelection() {
+    return !!(track.pending?.manual || track.selection?.manual);
+  }
+
+  function setSubtitles(subs, { lang, isLrclib = false, offsetMs = 0, autoOffsetMs = 0, rawJson3 = null, selection = null } = {}) {
+    cancelActiveTranslation();
+    clearLoopTimer();
+    translation.lastErrorAt = 0;
+    track.selection = selection;
+    track.pending = null;
+    track.source = selection?.source || null;
+    if (selection) track.currentTrackIndex = selection.index;
     track.isLrclibActive = isLrclib;
     track.lrcOffsetMs = offsetMs;
-    if (rawJson3 !== undefined) track.rawJson3 = rawJson3;
+    track.autoOffsetMs = autoOffsetMs;
+    track.rawJson3 = rawJson3;
+    track.exportReview = null;
     track.subtitles = subs;
     playback.activeIndex = -1;
     playback.pausedAtIndex = -1;
@@ -131,21 +170,23 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
   }
 
   function resetTrackState({ clearVideoEl = false, lang = defaultLang } = {}) {
-    track.isLrclibActive = false;
-    track.lrcOffsetMs = 0;
-    track.subtitles = [];
+    setSubtitles([], { lang });
     track.tracks = [];
     track.currentTrackIndex = 0;
-    track.rawJson3 = null;
-    track.currentLang = lang;
-    playback.activeIndex = -1;
-    playback.pausedAtIndex = -1;
-    playback.pendingSeek = null;
     if (clearVideoEl) playback.videoEl = null;
+  }
+
+  // The track picker follows the user's request even if the popup is closed
+  // and reopened before YouTube supplies the new cues. Keep the committed
+  // timeline and its ID separate until a matching response arrives.
+  function getPopupTrackIndex() {
+    const { pending } = track;
+    return pending?.source === "youtube" && pending.manual ? pending.index : track.currentTrackIndex;
   }
 
   function getPopupSnapshot({ isWatchPage, site, videoTitle }) {
     return {
+      trackId: track.selection?.id || 0,
       isWatchPage: !!isWatchPage,
       site: site || "other",
       enabled: config.enabled,
@@ -156,7 +197,7 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
       lrcOffsetMs: track.lrcOffsetMs,
       videoTitle: videoTitle || "",
       tracks: track.tracks,
-      currentTrackIndex: track.currentTrackIndex,
+      currentTrackIndex: getPopupTrackIndex(),
       subtitles: track.subtitles,
       activeIndex: playback.activeIndex,
       statusMsg: status.statusMsg,
@@ -171,6 +212,12 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     asr,
     config,
     status,
+    canProcess,
+    canTranslate,
+    beginSelection,
+    isCurrent,
+    isCurrentVideo,
+    hasManualSelection,
     cancelActiveTranslation,
     clearLoopTimer,
     setStatus,
@@ -180,6 +227,7 @@ export function createContentStore({ defaultLang = "auto" } = {}) {
     setEnabled,
     setSubtitles,
     resetTrackState,
+    getPopupTrackIndex,
     getPopupSnapshot
   };
 }

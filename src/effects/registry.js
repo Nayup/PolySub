@@ -21,6 +21,7 @@ export const GLOW_EFFECTS = [
 export const BOX_STYLES = [
   { id: "solid", className: null },
   { id: "glass", className: "lt-box-glass" },
+  { id: "glass-mint", className: "lt-box-glass-mint" },
   { id: "cinema", className: "lt-box-cinema" }
 ];
 
@@ -60,8 +61,9 @@ export function applyEffectClasses(el, appearance) {
 
   const boxStyle = appearance.boxStyle || "solid";
   const lineAnim = appearance.lineTransition || "none";
-  el.classList.toggle("lt-box-glass", boxStyle === "glass");
-  el.classList.toggle("lt-box-cinema", boxStyle === "cinema");
+  for (const style of BOX_STYLES) {
+    if (style.className) el.classList.toggle(style.className, boxStyle === style.id);
+  }
   el.classList.toggle("lt-anim-slide", lineAnim === "slide");
   el.classList.toggle("lt-anim-fade", lineAnim === "fade");
   el.classList.toggle("lt-anim-cascade", lineAnim === "cascade");

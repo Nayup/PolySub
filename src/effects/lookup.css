@@ -1,0 +1,38 @@
+:host { position: fixed !important; }
+#lt-dict-popup {
+  position: fixed; width: min(354px,100vw - 20px); max-height: min(520px,100vh - 20px);
+  overflow: auto; overscroll-behavior: contain; pointer-events: auto;
+  color: var(--text); background: var(--surface);
+  border: 1px solid var(--edge); border-radius: 15px; box-shadow: 0 14px 42px #02071466;
+  text-align: left; padding: 0 16px 14px; user-select: text; -webkit-user-select: text;
+}
+.lt-popup-header, .lt-popup-status-row, .lt-popup-actions, .lt-popup-ex-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.lt-popup-header { padding: 12px 0 3px; }
+.lt-popup-header strong { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -.25px; }
+.lt-popup-actions { flex: none; gap: 4px; }
+.lt-popup-actions .lt-save-word { font: 22px/1 var(--font); }
+.lt-save-word:disabled { background: #f2ce8c1a; color: var(--gold); }
+.lt-popup-actions .lt-play-word { color: var(--accent); background: var(--accent-bg); }
+.lt-popup-actions .lt-play-word:hover { border-color: var(--accent-edge); }
+.lt-popup-status-row { padding-top: 14px; }
+.lt-save-status:not(:empty) { color: var(--danger); font-size: 13px; margin: 5px 0; }
+.lt-save-status.saved { color: var(--accent); }
+.lt-close-btn:hover:enabled { color: var(--danger); }
+.lt-popup-phonetic { font: 15px/1.5 var(--ipa); color: var(--phonetic); }
+.lt-popup-meaning { color: var(--accent); font-size: 17px; font-weight: 600; margin-top: 6px; }
+.lt-popup-ai { background: var(--accent-bg); padding: 10px; border-radius: 8px; color: var(--text); margin-top: 10px; }
+.lt-popup-dict { font-size: 14px; color: var(--secondary); margin-top: 8px; }
+.lt-popup-dict > div + div { margin-top: 5px; }
+.lt-popup-dict em { color: var(--muted); }
+.lt-popup-examples { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+.lt-popup-ex-title { font-size: 13px; color: var(--muted); font-weight: 600; }
+.lt-popup-ex-item { margin-top: 8px; position: relative; padding: 10px 44px 10px 12px; background: var(--field); border-radius: 10px; }
+.lt-popup-ex-mark { color: var(--accent); background: var(--accent-bg); border-radius: 3px; }
+.lt-popup-ex-trans { color: var(--secondary); margin-top: 4px; font-size: 13px; }
+.lt-popup-ex-speak { position: absolute; right: 6px; top: 7px; }
+@media (max-width: 310px) {
+  .lt-popup-header { flex-wrap: wrap; }
+  .lt-popup-actions { margin-left: auto; }
+}

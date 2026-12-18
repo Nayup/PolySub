@@ -7,12 +7,12 @@ function decodeBase64Utf8(b64) {
   return new TextDecoder("utf-8").decode(bytes);
 }
 
-export async function fetchKugouLyrics(query, durationSec) {
+export async function fetchKugouLyrics(query, durationSec, signal) {
   if (!query) return null;
   try {
     const durMs = durationSec > 0 ? Math.round(durationSec * 1000) : 210000;
     const searchUrl = `https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${encodeURIComponent(query)}&duration=${durMs}`;
-    const data = await safeFetchJson(searchUrl, {}, 4000, "KuGou");
+    const data = await safeFetchJson(searchUrl, { signal }, 4000, "KuGou");
     const cands = Array.isArray(data?.candidates) ? data.candidates : [];
     if (cands.length === 0) return null;
 
@@ -28,7 +28,7 @@ export async function fetchKugouLyrics(query, durationSec) {
     if (!best?.id || !best?.accesskey) return null;
 
     const dlUrl = `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(best.id)}&accesskey=${encodeURIComponent(best.accesskey)}&fmt=lrc&charset=utf8`;
-    const dlData = await safeFetchJson(dlUrl, {}, 4000, "KuGou");
+    const dlData = await safeFetchJson(dlUrl, { signal }, 4000, "KuGou");
     if (!dlData?.content) return null;
 
     const lrcText = decodeBase64Utf8(dlData.content).trim();

@@ -96,7 +96,7 @@ test("popup.html and options.html expose the exact same glowMode, boxStyle, and 
   const popupHtml = fs.readFileSync(path.join(ROOT, "popup.html"), "utf8");
   const optionsHtml = fs.readFileSync(path.join(ROOT, "options.html"), "utf8");
   const expectedGlow = ["none", "lyric", "wave", "karaoke", "pop", "pill", "underline", "spotlight", "aurora", "ripple", "ribbon", "equalizer", "jelly", "starlight", "pulsewave", "bass"];
-  const expectedBox = ["solid", "glass", "cinema"];
+  const expectedBox = ["solid", "glass", "glass-mint", "cinema"];
   const expectedAnim = ["none", "slide", "fade", "cascade", "expand"];
 
   for (const v of expectedGlow) {

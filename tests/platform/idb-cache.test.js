@@ -90,3 +90,30 @@ test("PR-3 Platform idb-cache handles L1 LRU eviction, IDB TTL filtering, prunin
   assert.equal(cache.l1TransCache.size, 0);
   assert.equal(stores.translations.size, 0);
 });
+
+test("A25 cache survives alternating writes, respects reads and rejects failed clears", async () => {
+  const { createCacheStore } = await import("../../src/platform/idb-cache.js");
+  const { indexedDB, stores } = createFakeIndexedDB();
+  let cache = createCacheStore({indexedDB, l1Max:2});
+  for (const k of ["a","b"]) cache.l1Set(cache.l1TransCache,k,1);
+  cache.l1TransCache.get("a");
+  cache.l1Set(cache.l1TransCache,"c",1);
+  assert.equal(cache.l1TransCache.has("b"),false);
+  for (let pass=0;pass<2;pass++) {
+    cache = createCacheStore({indexedDB});
+    const batch = Array.from({length:199}, (_,i)=>({ k:pass*199+i, ts:Date.now()+i }));
+    await cache.idbPutMany("translations",batch,190);
+    await cache.idbPutMany("lyrics",[{k:pass,ts:Date.now()}],1);
+    await new Promise(r=>setImmediate(r));
+    assert.equal(stores.translations.size,190);
+    assert.equal(stores.lyrics.size,1);
+  }
+  const db = await cache.openCacheDb();
+  db.transaction = () => {
+    const tx={objectStore:()=>({clear(){}})};
+    queueMicrotask(()=>tx.onabort());
+    return tx;
+  };
+  await assert.rejects(cache.clearAllCaches(), /transaction failed/);
+  await assert.rejects(createCacheStore({indexedDB:null}).clearAllCaches(), /Cannot open/);
+});

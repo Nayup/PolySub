@@ -1,7 +1,7 @@
 import { convertLyricsPlusToLines } from "../../core/parsers/lyricsplus.js";
 import { safeFetchJson } from "../http.js";
 
-export async function fetchLyricsPlusWordSync(track, artist, durationSec) {
+export async function fetchLyricsPlusWordSync(track, artist, durationSec, signal) {
   if (!track) return null;
   const mirrors = [
     "https://lyricsplus.prjktla.workers.dev",
@@ -20,7 +20,7 @@ export async function fetchLyricsPlusWordSync(track, artist, durationSec) {
       mirrors.map(async (base) => {
         const data = await safeFetchJson(
           `${base}/v2/lyrics/get?${params.toString()}`,
-          { headers: { Accept: "application/json" } },
+          { signal, headers: { Accept: "application/json" } },
           3600,
           "LyricsPlus"
         );
