@@ -146,7 +146,7 @@ def run(ctx):
     options.goto(extension + "/options.html")
     options.evaluate("""() => chrome.storage.local.set({
         ltSavedWords:[{word:"preserve", savedAt:100}], ltLyricsOffsets:{vid:500},
-        ltSettings:{enabled:false, uiLang:"en", geminiKey:"dummy", mergeShortSubs:false},
+        ltSettings:{enabled:false, uiLang:"en", targetLang:"vi", geminiKey:"dummy", mergeShortSubs:false},
         ltAppearance:{glowV2Migrated:true, showOrig:true, showTrans:true}
     })""")
     options.locator('[data-tab="backup"]').click()
@@ -175,14 +175,20 @@ def run(ctx):
     review.wait_for(state="hidden")
     assert stored()["ltSavedWords"]
     upload('{"ltSavedWords":[],"ltSettings":{"targetLang":"fr"},"ltLyricsOffsets":{"vid":-500}}')
+    # The target language updates after the storage write, for both restore and undo.
+    target = options.locator("#opt-target-lang")
     accept.click()
-    options.wait_for_function("async () => !(await chrome.storage.local.get('ltSavedWords')).ltSavedWords.length")
-    assert not stored()["ltSavedWords"] and stored()["ltSettings"]["geminiKey"] == "dummy", options.locator("#toast").text_content()
+    expect(target).to_have_value("fr")
+    restored = stored()
+    assert not restored["ltSavedWords"] and restored["ltSettings"]["geminiKey"] == "dummy"
+    assert restored["ltLyricsOffsets"] == {"vid": -500}
     options.locator("#btn-undo-import").click()
     accept.click()
-    options.wait_for_timeout(200)
-    assert stored()["ltSavedWords"][0]["word"] == "preserve"
-    assert stored()["ltLyricsOffsets"] == {"vid": 500} and not stored()["ltSettings"]["enabled"]
+    expect(target).to_have_value("vi")
+    undone = stored()
+    assert undone["ltSavedWords"][0]["word"] == "preserve"
+    assert undone["ltLyricsOffsets"] == {"vid": 500} and not undone["ltSettings"]["enabled"]
+    assert undone["ltSettings"]["geminiKey"] == "dummy"
     print("A01 invalid, cancel, replace, undo and export passed")
 
     page = ctx.new_page()

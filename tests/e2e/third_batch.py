@@ -75,8 +75,11 @@ def run(ctx):
     assert change(popup, "#app-trans-size", "30") == [dict(transSize=30)]
     for form in [opt, popup]:
         form.evaluate("pending.pop()[1]()")
-    opt.wait_for_function("""async () => {const a=(await chrome.storage.local.get('ltAppearance')).ltAppearance;
-        return a.origSize===36 && a.transSize===30}""")
+    # Wait until each form reflects the edit made in the other one.
+    expect(opt.locator("#ap-trans-size")).to_have_value("30")
+    expect(popup.locator("#app-orig-size")).to_have_value("36")
+    appearance = opt.evaluate("() => chrome.storage.local.get('ltAppearance')")["ltAppearance"]
+    assert appearance["origSize"] == 36 and appearance["transSize"] == 30
     print("A28 provider lists and simultaneous Options/popup edits passed")
 
     srt = ("bad --> 00:00:05,000\nInvalid\n\n00:00:00,100 --> 00:00:02,000\nWaiting\n\n"
