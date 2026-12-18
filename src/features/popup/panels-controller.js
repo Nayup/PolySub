@@ -88,17 +88,54 @@ export function createPanelsController({
     }
   }
 
-  function closeAllPanelsExcept(keepPanel) {
-    if (els.lyricsPanel && keepPanel !== els.lyricsPanel) els.lyricsPanel.style.display = "none";
-    if (els.appearancePanel && keepPanel !== els.appearancePanel) {
-      els.appearancePanel.style.display = "none";
-      els.btnAppearance.classList.remove("active");
+  const panels = [
+    [els.lyricsPanel, els.btnLyrics],
+    [els.appearancePanel, els.btnAppearance],
+    [els.downloadPanel, els.btnDownload]
+  ];
+
+  function setPanel(next) {
+    glowPicker.close();
+    for (const [panel, trigger] of panels) {
+      panel.hidden = panel !== next;
+      trigger.setAttribute("aria-expanded", String(!panel.hidden));
     }
-    if (els.downloadPanel && keepPanel !== els.downloadPanel) {
-      els.downloadPanel.style.display = "none";
-      els.btnDownload.classList.remove("active");
+    renderToggleButtons();
+    if (!next) return;
+    next.scrollTop = 0;
+    if (next === els.downloadPanel) updateDownloadProgress(true);
+    if (next === els.lyricsPanel) {
+      const ps = store.state.pageState;
+      if (!els.lrcQuery.value && ps.videoTitle) els.lrcQuery.value = ps.videoTitle;
+      updateOffsetDisplay(ps.lrcOffsetMs || 0);
+      if (!ps.isLrclibActive && ps.isWatchPage) triggerLrclibFetch("");
     }
   }
+
+  function dismiss(panel) {
+    if (panel.hidden) return;
+    setPanel(null);
+    panels.find(([p]) => p === panel)[1].focus();
+  }
+
+  for (const [panel, trigger] of panels) {
+    const close = panel.querySelector("[data-close]");
+    trigger.setAttribute("aria-expanded", "false");
+    close.addEventListener("click", () => dismiss(panel));
+    trigger.addEventListener("click", event => {
+      setPanel(panel.hidden ? panel : null);
+      if (!panel.hidden && event.detail === 0) close.focus();
+    });
+  }
+
+  window.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+    const open = panels.find(([panel]) => !panel.hidden);
+    if (open) {
+      e.preventDefault();
+      dismiss(open[0]);
+    }
+  });
 
   async function triggerLrclibFetch(customQuery = "") {
     if (!store.state.pageState.isWatchPage) {
@@ -170,22 +207,6 @@ export function createPanelsController({
     }).catch((err) => showStatus(t(saveErrorKey(err)), true));
   });
 
-  if (els.btnLyrics && els.lyricsPanel) {
-    els.btnLyrics.addEventListener("click", () => {
-      const show = els.lyricsPanel.style.display === "none";
-      closeAllPanelsExcept(show ? els.lyricsPanel : null);
-      els.lyricsPanel.style.display = show ? "block" : "none";
-      if (show) {
-        if (els.lrcQuery && !els.lrcQuery.value && store.state.pageState.videoTitle) {
-          els.lrcQuery.value = store.state.pageState.videoTitle;
-        }
-        updateOffsetDisplay(store.state.pageState.lrcOffsetMs || 0);
-        if (!store.state.pageState.isLrclibActive && store.state.pageState.isWatchPage) triggerLrclibFetch("");
-      }
-      renderToggleButtons();
-    });
-  }
-
   if (els.btnLrcSearch && els.lrcQuery) {
     els.btnLrcSearch.addEventListener("click", () => {
       triggerLrclibFetch(els.lrcQuery.value.trim());
@@ -205,25 +226,6 @@ export function createPanelsController({
   if (els.btnOffP500) els.btnOffP500.addEventListener("click", () => shiftOffset(500));
   if (els.btnOffP1000) els.btnOffP1000.addEventListener("click", () => shiftOffset(1000));
 
-  els.btnAppearance.addEventListener("click", () => {
-    const show = els.appearancePanel.style.display === "none";
-    closeAllPanelsExcept(show ? els.appearancePanel : null);
-    els.appearancePanel.style.display = show ? "block" : "none";
-    els.btnAppearance.classList.toggle("active", show);
-    renderToggleButtons();
-  });
-
-  if (els.btnDownload) {
-    els.btnDownload.addEventListener("click", () => {
-      const show = els.downloadPanel.style.display === "none";
-      closeAllPanelsExcept(show ? els.downloadPanel : null);
-      els.downloadPanel.style.display = show ? "block" : "none";
-      els.btnDownload.classList.toggle("active", show);
-      updateDownloadProgress(true);
-      renderToggleButtons();
-    });
-  }
-
   let reviewId = null;
   function resetReview() {
     reviewId = null;
@@ -233,7 +235,7 @@ export function createPanelsController({
 
   function updateDownloadProgress(reset = false) {
     if (reset) resetReview();
-    if (els.downloadPanel.style.display === "none") return;
+    if (els.downloadPanel.hidden) return;
     const counts = summarizeSubtitles(store.state.pageState.subtitles || []);
     const original = els.dlFormat.value === "srt_orig";
     els.dlProgress.hidden = original;
@@ -251,8 +253,7 @@ export function createPanelsController({
       if (format !== els.dlFormat.value) return;
       resetReview();
       if (res?.success) {
-        els.downloadPanel.style.display = "none";
-        els.btnDownload.classList.remove("active");
+        dismiss(els.downloadPanel);
       } else if (res?.needsConfirmation) {
         reviewId = res.reviewId;
         const key = !reviewId ? "dl_empty" : format === "srt_trans" ? "dl_missing" : "dl_dual_missing";

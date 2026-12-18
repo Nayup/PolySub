@@ -1,86 +1,107 @@
-export function createScrollablePicker(selectEl, { smartOpenUp = false } = {}) {
-  if (!selectEl || !selectEl.parentNode) return { sync: () => {}, close: () => {} };
-  selectEl.classList.add("dt-native-select-hidden");
+import { icon } from "./icons.js";
 
+// The native select remains the source of values and change events for both forms.
+export function createScrollablePicker(selectEl, { smartOpenUp = false } = {}) {
+  if (!selectEl?.parentNode) return { sync() {}, close() {} };
   const wrap = document.createElement("div");
   wrap.className = "dt-picker";
   const trigger = document.createElement("button");
   trigger.type = "button";
   trigger.className = "dt-picker-trigger";
-  const labelSpan = document.createElement("span");
-  labelSpan.className = "dt-picker-label";
-  const caret = document.createElement("span");
-  caret.className = "dt-picker-caret";
-  caret.textContent = "▾";
-  trigger.append(labelSpan, caret);
-
+  trigger.id = selectEl.id + "-trigger";
   const menu = document.createElement("div");
   menu.className = "dt-picker-menu";
+  menu.id = selectEl.id + "-menu";
+  menu.setAttribute("role", "listbox");
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-controls", menu.id);
+  trigger.setAttribute("aria-expanded", "false");
   wrap.append(trigger, menu);
-  selectEl.parentNode.insertBefore(wrap, selectEl.nextSibling);
+  selectEl.after(wrap);
+  selectEl.classList.add("dt-native-select-hidden");
+
+  const label = selectEl.labels[0];
+  if (label) {
+    label.id = selectEl.id + "-label";
+    trigger.setAttribute("aria-labelledby", label.id + " " + trigger.id);
+    menu.setAttribute("aria-labelledby", label.id);
+    label.addEventListener("click", () => trigger.focus());
+  }
 
   function close() {
     wrap.classList.remove("open", "open-up");
+    trigger.setAttribute("aria-expanded", "false");
   }
 
   function sync() {
-    const opts = Array.from(selectEl.options);
-    const curVal = selectEl.value;
-    const curOpt = opts.find((o) => o.value === curVal) || opts[0];
-    labelSpan.textContent = curOpt ? curOpt.textContent : "";
+    trigger.textContent = selectEl.selectedOptions[0]?.textContent || "";
+    trigger.disabled = selectEl.disabled;
+    if (!wrap.classList.contains("open")) return;
     menu.textContent = "";
-    opts.forEach((opt) => {
+    for (const opt of selectEl.options) {
       const item = document.createElement("button");
       item.type = "button";
-      const isActive = opt.value === curVal;
-      item.className = "dt-picker-item" + (isActive ? " active" : "");
-      const txt = document.createElement("span");
-      txt.textContent = opt.textContent;
-      item.appendChild(txt);
-      if (isActive) {
-        const ck = document.createElement("span");
-        ck.className = "dt-picker-check";
-        ck.textContent = "✓";
-        item.appendChild(ck);
-      }
-      item.addEventListener("click", (e) => {
-        e.stopPropagation();
+      item.tabIndex = -1;
+      item.disabled = opt.disabled;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(opt.selected));
+      item.className = "dt-picker-item" + (opt.selected ? " active" : "");
+      item.textContent = opt.textContent;
+      if (opt.selected) item.append(icon("check"));
+      item.addEventListener("click", () => {
         selectEl.value = opt.value;
-        sync();
         close();
+        sync();
+        trigger.focus();
         selectEl.dispatchEvent(new Event("change", { bubbles: true }));
       });
-      menu.appendChild(item);
-    });
+      menu.append(item);
+    }
   }
 
-  trigger.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const willOpen = !wrap.classList.contains("open");
-    if (willOpen) {
-      sync();
-      if (smartOpenUp) {
-        const rect = trigger.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom;
-        wrap.classList.toggle("open-up", spaceBelow < 260 && rect.top > spaceBelow);
+  function open() {
+    if (smartOpenUp) {
+      const rect = trigger.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      wrap.classList.toggle("open-up", below < 260 && rect.top > below);
+    }
+    wrap.classList.add("open");
+    trigger.setAttribute("aria-expanded", "true");
+    sync();
+    menu.querySelector(".active")?.focus();
+  }
+
+  trigger.addEventListener("click", () => wrap.classList.contains("open") ? close() : open());
+  wrap.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (!wrap.classList.contains("open")) {
+      if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault();
+        open();
       }
-      wrap.classList.add("open");
-      requestAnimationFrame(() => {
-        if (!smartOpenUp) menu.scrollIntoView({ block: "nearest" });
-        menu.querySelector(".dt-picker-item.active")?.scrollIntoView({ block: "nearest" });
-      });
-    } else {
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
       close();
+      trigger.focus();
+      return;
+    }
+    const items = [...menu.querySelectorAll("button:enabled")];
+    const index = items.indexOf(document.activeElement);
+    const target = { Home: 0, End: items.length - 1, ArrowDown: index + 1, ArrowUp: index - 1 };
+    if (Object.hasOwn(target, event.key)) {
+      event.preventDefault();
+      items[(items.length + target[event.key]) % items.length]?.focus();
     }
   });
-
-  document.addEventListener("click", (e) => {
+  wrap.addEventListener("focusout", e => {
+    if (!wrap.contains(e.relatedTarget)) close();
+  });
+  document.addEventListener("click", e => {
     if (!wrap.contains(e.target)) close();
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") close();
-  });
-
   sync();
   return { sync, close };
 }

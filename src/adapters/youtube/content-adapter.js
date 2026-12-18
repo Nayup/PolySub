@@ -66,9 +66,10 @@ export function createYoutubeContentAdapter() {
     return { videoId, title, channel, duration };
   }
 
-  function selectTrack(track, { store }) {
+  function selectTrack(track, { store, notifyTrack }) {
     const request = store.beginSelection("youtube", store.track.tracks.indexOf(track));
     postToPage({ type: WINDOW_MSG.LT_SELECT_TRACK, track, requestId: request.id });
+    notifyTrack();
   }
 
   function handlePageMessage(data, ctx) {
@@ -114,9 +115,9 @@ export function createYoutubeContentAdapter() {
     }
     const parsed = parseJson3Events(data.data, store.config.settings.mergeShortSubs);
     if (!parsed.length) {
-      // A missing transcript does not invalidate the player's still-pending manual choice.
-      if (store.track.pending === selection && !(data.fromTranscript && selection.manual)) store.track.pending = null;
-      setStatus(t("status_no_sub_found"));
+      // An empty response must not unlock English or discard a later native response.
+      if (!selection.manual && store.track.pending === selection) store.track.pending = null;
+      setStatus(t("status_no_sub_found"), selection.manual);
       notifyTrack();
       return true;
     }

@@ -2,12 +2,14 @@
 
 Chromium Manifest V3 browser extension for bilingual subtitles, instant contextual word/phrase lookup, synced lyrics, AI translation, and smooth subtitle visual effects on **YouTube** (`/watch`, `/shorts`, `/live`, `/embed`) and **Bilibili**.
 
+[UI walkthrough, design decisions and test coverage (Vietnamese)](docs/audit/UI_REDESIGN.md) · [Subtitle lookup](docs/assets/ui/dict.png) · [Settings](docs/assets/ui/overview.png)
+
 ## Features
 
 - **Dual Subtitles & Smart Translation:** Sliding-window batch translation with IndexedDB persistent cache, multi-provider support (Google, Bing/Microsoft, MyMemory, Gemini, Groq, Ollama Local, OpenAI/OpenRouter Custom), and automatic fallback with exponential backoff.
 - **Word & Phrase Lookup:** Shadow DOM fullscreen-safe dictionary popup, CJK `Intl.Segmenter` tokenization, CJK phonetics (`showPhonetic`), vocabulary bookmarking, and text-to-speech.
 - **Synced Lyrics & AI Subtitles:** Multi-source lyrics lookup (LRCLIB, SimpMusic, LyricsPlus, Kugou), local `.SRT`/`.VTT` import/export, and Whisper speech-to-text.
-- **Subtitle Effects & Customization:** 15+ smooth GPU-flicker-free word effects (*Lyric Glow, Karaoke Sweep, Pop/Float, Pill Highlight, Underline Glow, Spotlight Blur, Aurora Gradient, Ocean Wave, Liquid Ribbon, Soundwave Equalizer, Jelly Bounce, Starlight Drift, Neon Pulse Wave, Bass Impact*), 3 container styles (*Solid, Glassmorphism, Cinema Stroke*), 5 line transitions (*Off, Slide-Up, Fade Silk, Cascade Wave, Letter Expand*), draggable overlay, and pop-out floating control window.
+- **Subtitle Effects & Customization:** 15+ smooth GPU-flicker-free word effects (*Lyric Glow, Karaoke Sweep, Pop/Float, Pill Highlight, Underline Glow, Spotlight Blur, Aurora Gradient, Ocean Wave, Liquid Ribbon, Soundwave Equalizer, Jelly Bounce, Starlight Drift, Neon Pulse Wave, Bass Impact*), 4 container styles (*Solid, Classic frosted glass, Mint frosted glass, Cinema Stroke*), 5 line transitions (*Off, Slide-Up, Fade Silk, Cascade Wave, Letter Expand*), draggable overlay, and pop-out floating control window.
 - **Keyboard Shortcuts (UniKey-safe):** Instant seek between subtitle lines, loop current line, auto-pause shadowing mode, and customizable keybinds with a UniKey-friendly preset.
 
 ## Playback and recovery
@@ -15,6 +17,7 @@ Chromium Manifest V3 browser extension for bilingual subtitles, instant contextu
 - Turning PolySub off stops automatic translation and Whisper recording across tabs. Switching it back on resumes subtitles. Restart Whisper manually to record again.
 - With only the original subtitle layer enabled, you can still request a full translation from the download panel.
 - A selected track, imported subtitle file or synced lyrics stay selected until you change the source or video. If the overlay has no replacement line, native captions remain available.
+- The YouTube track picker remembers a manual choice while captions load, including when you reopen the popup. If YouTube returns empty captions, PolySub can request the public watch-page transcript in the chosen language. On multilingual videos it checks the returned text and skips ambiguous tracks, including automatic captions when a creator track exists in the same language.
 - **Backup & Restore** previews changes before applying them. A supplied vocabulary list or lyrics offset map replaces the corresponding collection. Missing settings, including omitted API keys, keep their current values. Exported backups omit API keys by default.
 - PolySub keeps one local recovery copy of the data replaced by the last successful import. Use **Restore data from before the last import** to review and undo it. Recovery also replaces the previous recovery copy.
 
@@ -45,6 +48,12 @@ Then load the generated `dist/` directory in Chrome / Brave / Edge:
 1. Open `chrome://extensions` or `brave://extensions`.
 2. Enable **Developer mode**.
 3. Click **Load unpacked** and select the `dist/` folder.
+
+### Temporary Firefox build
+
+Run `npm run build:firefox`. In Firefox, go to `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and open `dist-firefox/manifest.json`. This unsigned MV3 build uses an event page and a local test ID. The Chromium build keeps its service worker and manifest.
+
+For the optional offline Firefox UI test, install Python Playwright and Selenium, then run `python -B tests/e2e/firefox_ui.py`. Set `FIREFOX_BINARY` and `GECKODRIVER` for local executables or use Selenium Manager. The test uses a disposable profile and geckodriver's `--allow-system-access` flag to open extension pages.
 
 ## Development & Verification
 

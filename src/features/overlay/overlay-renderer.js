@@ -1,3 +1,4 @@
+import { icon } from "../ui-shared/icons.js";
 import { saveErrorKey } from "../../core/save-feedback.js";
 import { hexToRgbStr } from "../../core/constants.js";
 import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
@@ -24,6 +25,7 @@ export function createOverlayRenderer({
   let overlayShadow = null;
   let overlayStageEl = null;
   let overlayEl = null;
+  let linesEl = null;
   let playerToastEl = null;
   let toastTimer = null;
   let activeWordEls = [];
@@ -90,6 +92,8 @@ export function createOverlayRenderer({
   function applyAppearance() {
     if (!overlayEl) return;
     const a = store.config.appearance;
+    overlayEl.classList.toggle("theme-classic", store.config.settings.theme === "classic");
+    playerToastEl.classList.toggle("theme-classic", store.config.settings.theme === "classic");
     const opacity = Math.max(0, Math.min(1, (a.bgOpacity ?? 82) / 100));
     const maxW = Math.max(40, Math.min(98, Number(a.maxWidth) || 92));
 
@@ -102,23 +106,18 @@ export function createOverlayRenderer({
     overlayEl.style.setProperty("--lt-max-width", maxW + "%");
     overlayEl.style.maxWidth = maxW + "%";
     overlayEl.style.setProperty("--lt-op", String(opacity));
-    overlayEl.style.setProperty("--lt-bg", `rgba(14, 20, 36, ${opacity})`);
-    overlayEl.style.setProperty(
-      "--lt-border",
-      opacity > 0.08 ? `rgba(216, 180, 103, ${Math.min(0.48, opacity * 0.55)})` : "transparent"
-    );
     overlayEl.style.boxShadow = opacity > 0.08 ? "0 6px 20px rgba(5, 8, 18, 0.5)" : "none";
 
     if (overlayStageEl) {
       overlayStageEl.style.setProperty("--lt-bottom", (a.bottomOffset ?? 58) + "px");
       if (typeof a.posX === "number" && typeof a.posY === "number") {
         overlayStageEl.classList.add("lt-custom-pos");
-        overlayStageEl.style.setProperty("--lt-pos-x", `${Math.max(8, Math.min(92, a.posX))}%`);
-        overlayStageEl.style.setProperty("--lt-pos-y", `${Math.max(8, Math.min(92, a.posY))}%`);
+        overlayStageEl.style.setProperty("--lt-pos-x", `${Math.max(8, Math.min(92, a.posX))}cqw`);
+        overlayStageEl.style.setProperty("--lt-pos-y", `${Math.max(8, Math.min(92, a.posY))}cqh`);
       } else {
         overlayStageEl.classList.remove("lt-custom-pos");
-        overlayStageEl.style.setProperty("--lt-pos-x", "50%");
-        overlayStageEl.style.setProperty("--lt-pos-y", "85%");
+        overlayStageEl.style.setProperty("--lt-pos-x", "50cqw");
+        overlayStageEl.style.setProperty("--lt-pos-y", "85cqh");
       }
     }
 
@@ -179,6 +178,7 @@ export function createOverlayRenderer({
         overlayEl.classList.remove("lt-dragging");
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
         patchAppearance({
           posX: store.config.appearance.posX,
           posY: store.config.appearance.posY
@@ -187,6 +187,7 @@ export function createOverlayRenderer({
 
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     });
   }
 
@@ -207,10 +208,11 @@ export function createOverlayRenderer({
 
       overlayEl = document.createElement("div");
       overlayEl.id = "lt-overlay";
-      overlayEl.className = "dt-fx-surface";
+      overlayEl.className = "dt-fx-surface ps-theme";
       overlayEl.style.display = "none";
 
-      overlayEl.addEventListener("mouseup", () => {
+      overlayEl.addEventListener("mouseup", event => {
+        if (event.target.closest(".lt-study-tools")) return;
         setTimeout(() => {
           const sel =
             (typeof overlayShadow.getSelection === "function" ? overlayShadow.getSelection() : null) ||
@@ -236,6 +238,8 @@ export function createOverlayRenderer({
 
       playerToastEl = document.createElement("div");
       playerToastEl.id = "lt-player-toast";
+      playerToastEl.className = "ps-theme";
+      playerToastEl.setAttribute("role", "status");
 
       overlayShadow.append(overlayStageEl, playerToastEl);
     }
@@ -364,7 +368,7 @@ export function createOverlayRenderer({
     const wantTrans = a.showTrans !== false;
 
     if (!wantPhonetic && !wantTrans) return;
-    if (!wantOrig || overlayEl.style.display === "none") {
+    if (!wantOrig || !linesEl || overlayEl.style.display === "none") {
       render(sub);
       return;
     }
@@ -375,8 +379,8 @@ export function createOverlayRenderer({
         phonLine = document.createElement("div");
         phonLine.className = "lt-overlay-phonetic lt-no-anim";
         const origLine = overlayEl.querySelector(".lt-overlay-orig");
-        if (origLine && origLine.nextSibling) overlayEl.insertBefore(phonLine, origLine.nextSibling);
-        else overlayEl.appendChild(phonLine);
+        if (origLine && origLine.nextSibling) linesEl.insertBefore(phonLine, origLine.nextSibling);
+        else linesEl.appendChild(phonLine);
       }
       if (phonLine.textContent !== sub.phonetic || activePhoneticWordEls.length === 0) {
         populatePhoneticLine(phonLine, sub);
@@ -393,7 +397,7 @@ export function createOverlayRenderer({
       if (!transLine) {
         transLine = document.createElement("div");
         transLine.className = "lt-overlay-trans lt-no-anim";
-        overlayEl.appendChild(transLine);
+        linesEl.appendChild(transLine);
       }
       transLine.textContent = sub.trans;
     } else if (transLine) {
@@ -426,6 +430,7 @@ export function createOverlayRenderer({
     nativeObserver = null;
     if (!overlayEl) return syncNativeCaptions();
     overlayEl.textContent = "";
+    linesEl = null;
     activeWordEls = [];
     activePhoneticWordEls = [];
     lastGlowWordIdx = -2;
@@ -455,17 +460,32 @@ export function createOverlayRenderer({
     overlayEl.style.display = "flex";
     syncNativeCaptions();
 
+    const tools = document.createElement("div");
+    tools.className = "lt-study-tools";
     const dragHandle = document.createElement("div");
     dragHandle.className = "lt-drag-handle";
-    dragHandle.textContent = "⋮⋮";
+    dragHandle.append(icon("move"));
     dragHandle.title = t("overlay_drag_hint");
     attachOverlayDrag(dragHandle);
-    overlayEl.appendChild(dragHandle);
+    const lookup = document.createElement("button");
+    lookup.type = "button";
+    lookup.className = "lt-lookup-line";
+    lookup.title = t("lookup_line");
+    lookup.setAttribute("aria-label", lookup.title);
+    lookup.append(icon("translate"));
+    lookup.addEventListener("click", event => {
+      event.stopPropagation();
+      onWordClick(sub.text, overlayEl.getBoundingClientRect(), sub.text);
+    });
+    tools.append(dragHandle, lookup);
+    linesEl = document.createElement("div");
+    linesEl.className = "lt-lines";
+    overlayEl.append(tools, linesEl);
 
     if (sub.lag != null) {
       const delay = document.createElement("small");
       delay.textContent = "Whisper · −" + (sub.lag / 1000).toFixed(1) + " s";
-      overlayEl.appendChild(delay);
+      linesEl.appendChild(delay);
     }
     const useGlow = sub.lag == null && (a.glowMode || "none") !== "none";
     const tokens = showOrig || (showPhonetic && useGlow) ? tokenizeSubtitleText(sub.text, store.track.currentLang) : [];
@@ -513,21 +533,21 @@ export function createOverlayRenderer({
         next.focus({ preventScroll: true });
       });
       origLine.appendChild(frag);
-      overlayEl.appendChild(origLine);
+      linesEl.appendChild(origLine);
     }
 
     if (showPhonetic) {
       const phonLine = document.createElement("div");
       phonLine.className = "lt-overlay-phonetic";
       populatePhoneticLine(phonLine, sub);
-      overlayEl.appendChild(phonLine);
+      linesEl.appendChild(phonLine);
     }
 
     if (showTrans) {
       const transLine = document.createElement("div");
       transLine.className = "lt-overlay-trans";
       transLine.textContent = sub.trans;
-      overlayEl.appendChild(transLine);
+      linesEl.appendChild(transLine);
     }
 
     if (store.playback.videoEl && (activeWordEls.length > 0 || activePhoneticWordEls.length > 0)) {

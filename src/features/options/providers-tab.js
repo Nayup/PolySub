@@ -135,7 +135,7 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
       const fb = res.fallbackUsed ? ` (${t("status_fallback")}: ${res.fallbackUsed})` : "";
       resEl.textContent = `✔ "${res.translations[0]}"${fb}`;
     } else {
-      resEl.style.color = "#ff8fa3";
+      resEl.style.color = "var(--danger)";
       resEl.textContent = `✘ ${res?.error || t("status_conn_err")}`;
     }
   });

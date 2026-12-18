@@ -24,6 +24,9 @@ export function applyDtI18n(lang, root = document) {
   });
   root.querySelectorAll("[data-i18n-title]").forEach((el) => {
     const k = el.getAttribute("data-i18n-title");
-    if (dict[k]) { el.title = dict[k]; el.setAttribute("aria-label", dict[k]); }
+    if (dict[k]) {
+      if (!el.classList.contains("icon-btn")) el.title = dict[k];
+      el.setAttribute("aria-label", dict[k]);
+    }
   });
 }

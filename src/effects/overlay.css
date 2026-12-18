@@ -1,0 +1,80 @@
+:host { position: absolute !important; container-type: size; }
+#lt-overlay-stage {
+  position: absolute; left: 0; right: 0; width: 100%; display: flex;
+  justify-content: center; bottom: 0;
+  /* Keep room for the study tools above wrapped subtitles, even in a small player. */
+  transform: translateY(max(calc(100% + 42px - 100cqh),calc(-1 * var(--lt-bottom,58px))));
+  pointer-events: none;
+}
+#lt-overlay-stage.lt-custom-pos {
+  bottom: auto; top: 0;
+  transform: translateY(clamp(42px, calc(var(--lt-pos-y) - 50%), calc(100cqh - 100% - 4px)));
+}
+.lt-custom-pos #lt-overlay {
+  translate: clamp(calc(50% - 50cqw),calc(var(--lt-pos-x) - 50cqw),calc(50cqw - 50%)) 0;
+}
+#lt-overlay {
+  position: relative; width: fit-content; flex: 0 1 auto; max-width: var(--lt-max-width);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 10px clamp(10px,2cqw,20px); border-radius: 12px; text-align: center;
+  background: rgba(7,14,26,var(--lt-op));
+  border: 1px solid rgba(255,255,255,calc(var(--lt-op) * .18));
+  pointer-events: auto; user-select: text; -webkit-user-select: text;
+  isolation: isolate; transform: translateZ(0);
+  text-shadow: 0 2px 5px #000b;
+}
+#lt-overlay.lt-tab-hidden, #lt-overlay.lt-tab-hidden * { animation-play-state: paused !important; transition: none !important; }
+.lt-no-anim, .lt-no-anim * { animation: none !important; }
+#lt-overlay.lt-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+.lt-study-tools {
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 4px; padding: 3px; color: var(--secondary);
+  background: var(--rail); border: 1px solid var(--edge); border-radius: 11px;
+  box-shadow: var(--shadow); text-shadow: none; opacity: 0;
+  pointer-events: none; transition: opacity var(--fast); user-select: none;
+}
+#lt-overlay:is(:hover,:focus-within,.lt-dragging) .lt-study-tools { opacity: 1; pointer-events: auto; }
+.lt-drag-handle { display: grid; place-items: center; width: 36px; cursor: grab; touch-action: none; }
+.lt-drag-handle:hover { color: var(--accent); }
+.lt-dragging .lt-drag-handle { cursor: grabbing; }
+.lt-study-tools button { color: var(--accent); }
+#lt-overlay small { font-size: 12px; font-weight: 600; color: var(--gold); }
+.lt-lines {
+  display: flex; flex-direction: column; gap: 4px; align-items: center; max-width: calc(100% + 20px);
+  max-height: max(32px, calc(100cqh - 72px)); overflow: auto; overscroll-behavior: contain;
+  padding: 10px; margin: -10px; scrollbar-width: thin;
+}
+.lt-overlay-orig, .lt-overlay-phonetic, .lt-overlay-trans {
+  max-width: 100%; flex-shrink: 0; line-height: 1.36;
+}
+.lt-overlay-orig { font-size: var(--lt-orig-size); font-weight: 600; color: var(--lt-orig-color); }
+.lt-overlay-phonetic {
+  --lt-orig-color: var(--lt-phonetic-color);
+  font-family: var(--ipa); font-size: var(--lt-phonetic-size); color: var(--lt-phonetic-color);
+}
+.lt-overlay-trans { font-size: var(--lt-trans-size); color: var(--lt-trans-color); }
+.lt-word {
+  position: relative; top: 0; left: 0; max-width: 100%; border-radius: 4px;
+  transition: color .1s ease-out, text-shadow .12s ease-out, background-color .12s ease, top .16s ease-out, left .16s ease-out;
+}
+.lt-overlay-orig .lt-word { cursor: pointer; }
+.lt-overlay-orig .lt-word:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lt-overlay-orig .lt-word:is(:hover,:focus-visible) {
+  background-color: var(--accent) !important; color: var(--ink) !important;
+  box-shadow: 0 0 0 2px var(--accent) !important; text-shadow: none !important;
+  filter: none !important;
+}
+.lt-overlay-orig .lt-word:is(:hover,:focus-visible)::before { visibility: hidden !important; }
+#lt-player-toast {
+  position: absolute; top: 16px; right: 16px; max-width: calc(100% - 32px);
+  padding: 9px 14px; background: var(--rail); border-radius: 9px;
+  border-left: 3px solid var(--accent); font-weight: 600; box-shadow: var(--shadow);
+  opacity: 0; transition: opacity .16s ease;
+}
+#lt-player-toast.show { opacity: 1; }
+@container (max-width: 510px) {
+  #lt-overlay { gap: 2px; padding: 6px 10px; }
+}
+@media (hover: none) {
+  .lt-study-tools { opacity: .9; pointer-events: auto; }
+}

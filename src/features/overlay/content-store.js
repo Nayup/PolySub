@@ -176,6 +176,14 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     if (clearVideoEl) playback.videoEl = null;
   }
 
+  // The track picker follows the user's request even if the popup is closed
+  // and reopened before YouTube supplies the new cues. Keep the committed
+  // timeline and its ID separate until a matching response arrives.
+  function getPopupTrackIndex() {
+    const { pending } = track;
+    return pending?.source === "youtube" && pending.manual ? pending.index : track.currentTrackIndex;
+  }
+
   function getPopupSnapshot({ isWatchPage, site, videoTitle }) {
     return {
       trackId: track.selection?.id || 0,
@@ -189,7 +197,7 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
       lrcOffsetMs: track.lrcOffsetMs,
       videoTitle: videoTitle || "",
       tracks: track.tracks,
-      currentTrackIndex: track.currentTrackIndex,
+      currentTrackIndex: getPopupTrackIndex(),
       subtitles: track.subtitles,
       activeIndex: playback.activeIndex,
       statusMsg: status.statusMsg,
@@ -219,6 +227,7 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     setEnabled,
     setSubtitles,
     resetTrackState,
+    getPopupTrackIndex,
     getPopupSnapshot
   };
 }

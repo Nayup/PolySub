@@ -1,3 +1,4 @@
+import { icon } from "../ui-shared/icons.js";
 import { restrictCloud } from "../../core/constants.js";
 import { saveErrorKey } from "../../core/save-feedback.js";
 import { MSG } from "../../core/messages.js";
@@ -42,6 +43,10 @@ export function createDictPopup({
   let popupShadow = null;
   let popupEl = null;
 
+  function applyTheme() {
+    popupEl?.classList.toggle("theme-classic", store.config.settings.theme === "classic");
+  }
+
   function mountPopupHostForFullscreen() {
     if (!popupHost || !document.body) return;
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
@@ -65,6 +70,10 @@ export function createDictPopup({
       pStyle.textContent = SHADOW_POPUP_CSS;
       popupEl = document.createElement("div");
       popupEl.id = "lt-dict-popup";
+      popupEl.className = "ps-theme";
+      window.addEventListener("resize", () => {
+        if (popupEl.style.display !== "none") positionPopupNearRect(lastAnchor);
+      });
       popupEl.setAttribute("role", "dialog");
       popupEl.setAttribute("aria-label", t("sc_click"));
       popupEl.addEventListener("keydown", e => {
@@ -85,7 +94,7 @@ export function createDictPopup({
         const clickedInsidePopup = path.includes(popupEl);
         const clickedWord = path.some((n) => n?.classList?.contains?.("lt-word"));
         if (!clickedInsidePopup && !clickedWord) {
-          popupEl.style.display = "none";
+          hide();
         }
       });
 
@@ -108,8 +117,10 @@ export function createDictPopup({
     if (popupEl) popupEl.style.display = "none";
   }
 
+  let lastAnchor;
   function positionPopupNearRect(rect) {
     if (!popupEl || !rect) return;
+    lastAnchor = rect;
     mountPopupHostForFullscreen();
     popupEl.style.visibility = "hidden";
     popupEl.style.display = "block";
@@ -137,7 +148,8 @@ export function createDictPopup({
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "lt-speak-btn lt-close-btn";
-    closeBtn.textContent = "✕";
+    closeBtn.append(icon("close"));
+    closeBtn.title = t("close_panel");
     closeBtn.setAttribute("aria-label", t("close_panel"));
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -171,8 +183,11 @@ export function createDictPopup({
     ensurePopupHost();
     if (!popupEl) return;
 
+    applyTheme();
+    popupEl.setAttribute("aria-label", cleanWord);
+    popupEl.scrollTop = 0;
     const focus = document.activeElement?.shadowRoot?.activeElement;
-    returnTo = focus?.classList.contains("lt-word") ? focus : null;
+    returnTo = focus?.matches(".lt-word, .lt-lookup-line") ? focus : null;
     renderSimpleStatus("...");
     positionPopupNearRect(targetRect);
     if (returnTo) popupEl.querySelector("button").focus({ preventScroll: true });
@@ -213,11 +228,12 @@ export function createDictPopup({
         );
 
         const saveBtn = document.createElement("button");
-        saveBtn.className = "lt-speak-btn";
+        saveBtn.className = "lt-speak-btn lt-save-word";
         saveBtn.textContent = "☆";
         saveBtn.title = t("save_word");
         saveBtn.setAttribute("aria-label", saveBtn.title);
         const saveStatus = document.createElement("div");
+        saveStatus.className = "lt-save-status";
         saveStatus.setAttribute("role", "status");
         saveBtn.addEventListener("click", async () => {
           if (saveBtn.disabled) return;
@@ -238,7 +254,8 @@ export function createDictPopup({
             saveBtn.setAttribute("aria-label", saveBtn.title);
             saveStatus.textContent = saveBtn.title;
             if (returnTo) actionBtns.querySelector(".lt-close-btn")?.focus();
-            saveBtn.style.color = "#ecd08b";
+            saveStatus.classList.add("saved");
+            if (lookupId === id) positionPopupNearRect(targetRect);
           } catch (err) {
             saveBtn.disabled = false;
             saveStatus.textContent = t(saveErrorKey(err));
@@ -247,9 +264,9 @@ export function createDictPopup({
         });
 
         const speakBtn = document.createElement("button");
-        speakBtn.className = "lt-speak-btn";
-        speakBtn.textContent = "🔊";
-        speakBtn.title = resolvedSpeakLang;
+        speakBtn.className = "lt-speak-btn lt-play-word";
+        speakBtn.append(icon("speaker"));
+        speakBtn.title = t("speak_action") + " (" + resolvedSpeakLang + ")";
         speakBtn.setAttribute("aria-label", t("speak_action"));
         speakBtn.addEventListener("click", () => {
           speakText(cleanWord, resolvedSpeakLang, { sendBgMessage, localOnly: restrictCloud(store.config.settings) });
@@ -274,7 +291,7 @@ export function createDictPopup({
         if (res.aiContextNote) {
           const aiBox = document.createElement("div");
           aiBox.className = "lt-popup-ai";
-          aiBox.textContent = `✦ ${res.aiContextNote}`;
+          aiBox.textContent = res.aiContextNote;
           popupEl.appendChild(aiBox);
         }
 
@@ -313,8 +330,9 @@ export function createDictPopup({
             const exSpeak = document.createElement("button");
             exSpeak.type = "button";
             exSpeak.className = "lt-popup-ex-speak";
-            exSpeak.textContent = "🔊";
-            exSpeak.title = resolvedSpeakLang;
+            exSpeak.append(icon("speaker"));
+            exSpeak.title = speakBtn.title;
+            exSpeak.setAttribute("aria-label", t("speak_action") + " " + ex.orig);
             exSpeak.addEventListener("click", (ev) => {
               ev.stopPropagation();
               speakText(ex.orig, resolvedSpeakLang, { sendBgMessage, localOnly: restrictCloud(store.config.settings) });
@@ -343,6 +361,7 @@ export function createDictPopup({
   }
 
   return {
+    applyTheme,
     ensurePopupHost,
     mountPopupHostForFullscreen,
     handleWordClick,

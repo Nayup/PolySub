@@ -4,20 +4,53 @@ export function createNavigationSearch({ store, onTabSwitched }) {
 
   function switchTab(tabId) {
     store.activeTabId = tabId;
-    navItems.forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
+    navItems.forEach(b => {
+      const active = b.dataset.tab === tabId;
+      b.classList.toggle("active", active);
+      if (active) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
     sections.forEach((s) => s.classList.toggle("active", s.id === `tab-${tabId}`));
     if (typeof onTabSwitched === "function") onTabSwitched(tabId);
   }
 
-  navItems.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
-  document.getElementById("pill-provider")?.addEventListener("click", () => switchTab("providers"));
+  const empty = document.getElementById("nav-empty");
+  const search = document.getElementById("nav-search");
 
-  document.getElementById("nav-search")?.addEventListener("input", (e) => {
+  function reveal(id) {
+    const field = document.getElementById(id);
+    field.scrollIntoView({ block: "center" });
+    field.focus({ preventScroll: true });
+  }
+
+  navItems.forEach(btn => btn.addEventListener("click", () => {
+    switchTab(btn.dataset.tab);
+    const section = document.getElementById("tab-" + btn.dataset.tab);
+    const match = section.querySelector(".search-hit");
+    (match || section).scrollIntoView({ block: match ? "center" : "start" });
+  }));
+  document.getElementById("edit-style").addEventListener("click", () => {
+    switchTab("appearance");
+    reveal("ap-show-orig");
+  });
+  document.getElementById("pill-target").addEventListener("click", () => reveal("opt-target-lang"));
+  document.getElementById("edit-shortcuts").addEventListener("click", () => reveal("sc-key-prev"));
+  document.getElementById("pill-provider").addEventListener("click", () => {
+    switchTab("providers");
+    reveal("pv-provider");
+  });
+
+  search.addEventListener("keydown", e => {
+    if (e.isComposing || e.key !== "Enter") return;
+    document.querySelector('.nav-item.active:not([hidden])')?.click();
+  });
+  search.addEventListener("input", (e) => {
     const q = e.target.value.trim().toLowerCase();
     document.querySelectorAll(".search-hit").forEach((el) => el.classList.remove("search-hit"));
 
     if (!q) {
-      navItems.forEach((btn) => (btn.style.display = "flex"));
+      navItems.forEach(btn => (btn.hidden = false));
+      empty.hidden = true;
       return;
     }
 
@@ -38,9 +71,10 @@ export function createNavigationSearch({ store, onTabSwitched }) {
       const tabId = btn.dataset.tab;
       const labelHit = btn.textContent.toLowerCase().includes(q);
       if (labelHit) matchedTabs.add(tabId);
-      btn.style.display = labelHit || matchedTabs.has(tabId) ? "flex" : "none";
+      btn.hidden = !matchedTabs.has(tabId);
     });
 
+    empty.hidden = matchedTabs.size !== 0;
     if (matchedTabs.size > 0 && !matchedTabs.has(store.activeTabId)) {
       switchTab([...matchedTabs][0]);
     }

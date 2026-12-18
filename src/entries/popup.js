@@ -1,3 +1,5 @@
+import { mountTooltips } from "../features/ui-shared/tooltips.js";
+import { mountIcons } from "../features/ui-shared/icons.js";
 import { saveErrorKey } from "../core/save-feedback.js";
 import { ensureOriginsPermission } from "../platform/permissions.js";
 import { getApi } from "../platform/api.js";
@@ -24,6 +26,8 @@ import { populateProviders } from "../features/ui-shared/settings-fields.js";
 import { createPanelsController } from "../features/popup/panels-controller.js";
 
 (function initPopup() {
+  mountIcons();
+  mountTooltips();
   const api = getApi();
   const urlParams = new URLSearchParams(window.location.search);
   const isFloatingMode = urlParams.get("floating") === "1";
@@ -103,6 +107,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
 
   populateProviders(els.translatorSelect);
   function syncProvider() {
+    document.body.classList.toggle("theme-classic", store.state.settings.theme === "classic");
     els.translatorSelect.value = store.state.settings.provider;
     els.translatorSelect.title = t("tr_" + store.state.settings.provider);
   }
@@ -146,17 +151,23 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
 
   function renderToggleButtons() {
     const ps = store.state.pageState;
+    if (!ps.isWatchPage) ps.enabled = store.state.settings.enabled !== false;
     for (const [button, state] of [[els.btnEnable, ps.enabled], [els.btnLoop, ps.loopCurrent],
       [els.btnAutoPause, ps.autoPause], [els.btnAiAsr, ps.aiAsrActive]]) {
       button?.setAttribute("aria-pressed", String(!!state));
     }
+    for (const control of [els.btnEnable, els.btnLoop, els.btnAutoPause, els.btnPrev, els.btnReplay,
+      els.btnNext, els.btnAiAsr, els.btnRetranslate]) {
+      control.disabled = !ps.isWatchPage;
+    }
+    els.btnEnable.setAttribute("aria-label", t(ps.enabled ? "player_btn_on" : "player_btn_off"));
     els.btnEnable.textContent = ps.enabled ? t("btn_on") : t("btn_off");
     els.btnEnable.classList.toggle("active", ps.enabled);
     els.btnAutoPause.classList.toggle("active", ps.autoPause);
     els.btnLoop.classList.toggle("active", ps.loopCurrent);
     if (els.btnAiAsr) els.btnAiAsr.classList.toggle("active", !!ps.aiAsrActive);
     if (els.btnLyrics) {
-      els.btnLyrics.classList.toggle("active", !!ps.isLrclibActive || els.lyricsPanel?.style.display === "block");
+      els.btnLyrics.classList.toggle("active", !!ps.isLrclibActive || !els.lyricsPanel.hidden);
     }
   }
 
@@ -165,7 +176,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     els.trackSelect.textContent = "";
     if (!ps.tracks || ps.tracks.length === 0) {
       const opt = document.createElement("option");
-      opt.textContent = ps.isWatchPage ? t("opt_no_sub") : t(store.getSiteEmptyKeys().opt);
+      const trackLabel = ps.isLrclibActive ? "lrc_panel_title" : ps.aiAsrActive ? "btn_ai_sub" :
+        ps.subtitles?.length ? "active_track" : "opt_no_sub";
+      opt.textContent = ps.isWatchPage ? t(trackLabel) : t(store.getSiteEmptyKeys().opt);
       els.trackSelect.appendChild(opt);
       els.trackSelect.disabled = true;
       return;
@@ -329,6 +342,11 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     });
   }
 
+  document.getElementById("btn-vocab").addEventListener("click", () => {
+    api.tabs.create({ url: api.runtime.getURL("options.html#vocab") });
+    if (!isFloatingMode) window.close();
+  });
+
   els.btnGear.addEventListener("click", () => {
     api.runtime.openOptionsPage();
     if (!isFloatingMode) window.close();
@@ -345,6 +363,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
         panels.glowPicker.sync();
         renderToggleButtons();
         renderTracks();
+        subListView.redraw();
+      } else if (!store.state.pageState.isWatchPage) {
+        renderToggleButtons();
       }
       syncProvider();
       if (els.targetLangSelect) els.targetLangSelect.value = store.state.settings.targetLang || "vi";
@@ -375,6 +396,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     } else if (msg.type === MSG.LT_ASR_STATE) {
       ps.aiAsrActive = msg.active;
       renderToggleButtons();
+      renderTracks();
     } else if (msg.type === MSG.LT_POPUP_ACTIVE) {
       subListView.highlightActive(msg.activeIndex);
     } else if (msg.type === MSG.LT_POPUP_LOOP) {
@@ -391,6 +413,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
         }
         ps.subtitles.push(...msg.append);
       } else ps.subtitles = msg.subtitles || [];
+      if (!ps.tracks?.length) renderTracks();
       panels.updateDownloadProgress(true);
       ps.activeIndex = msg.activeIndex ?? -1;
       subListView.render(true);
@@ -449,7 +472,12 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       panels.updateOffsetDisplay(remote.lrcOffsetMs || 0);
       showStatus(remote.statusMsg, remote.statusIsError);
     } else {
+      showStatus("");
       store.state.pageState.isWatchPage = false;
+      store.state.pageState.aiAsrActive = false;
+      store.state.pageState.isLrclibActive = false;
+      store.state.pageState.loopCurrent = false;
+      store.state.pageState.autoPause = false;
       store.state.pageState.subtitles = [];
       store.state.pageState.tracks = [];
       store.state.pageState.activeIndex = -1;
@@ -462,15 +490,26 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   }
 
   if (isFloatingMode && api.tabs?.onActivated) {
+    // A tab opened from the welcome screen can be activated before its URL
+    // or video exists. Reuse discovery when navigation finishes or focus returns.
+    const supported = url => /^https?:\/\/(?:[^/]+\.)?(?:youtube|bilibili)\.com\//i.test(url || "");
     api.tabs.onActivated.addListener(async ({ tabId }) => {
-      if (!tabId) return;
       try {
-        const tb = await api.tabs.get(tabId);
-        const u = tb?.url || "";
-        if (u.includes("youtube.com") || u.includes("bilibili.com")) {
-          resolveAndConnectTab(tabId);
-        }
+        const tab = await api.tabs.get(tabId);
+        if (tab.active && supported(tab.url)) resolveAndConnectTab(tabId);
       } catch {}
+    });
+    api.tabs.onUpdated?.addListener((tabId, change, tab) => {
+      if (change.status !== "complete" && !change.url) return;
+      if (tabId === store.state.activeTabId || (tab.active && supported(tab.url))) {
+        resolveAndConnectTab(tabId, true);
+      }
+    });
+    api.tabs.onRemoved?.addListener(tabId => {
+      if (tabId === store.state.activeTabId) resolveAndConnectTab(null, true);
+    });
+    window.addEventListener("focus", () => {
+      if (!store.state.pageState.isWatchPage) resolveAndConnectTab(store.state.activeTabId);
     });
   }
 

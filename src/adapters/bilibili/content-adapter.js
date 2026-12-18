@@ -1,3 +1,4 @@
+import { maskSpeakerMarkers } from "../../core/parsers/speaker-markers.js";
 import { MSG, WINDOW_MSG } from "../../core/messages.js";
 import { needsPhoneticRomanization } from "../../core/language.js";
 import { parseBiliSubtitleJson } from "../../core/parsers/bilibili.js";
@@ -98,7 +99,7 @@ export function createBilibiliContentAdapter() {
         ".bili-subtitle-x-subtitle-panel-text, .bpx-player-subtitle-panel-text, .bilibili-player-video-subtitle-item-text"
       );
     }
-    return Array.from(nodes).map((el) => el.textContent.trim()).filter(Boolean).join(" ");
+    return Array.from(nodes).map((el) => maskSpeakerMarkers(el.textContent).replace(/\s+/g, " ").trim()).filter(Boolean).join(" ");
   }
 
   function handleBiliDomTextChange(forceRefresh = false) {

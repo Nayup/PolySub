@@ -1,0 +1,46 @@
+/* Shared by the extension documents and the isolated player surfaces. */
+:root, .ps-theme {
+  color-scheme: dark;
+  --canvas: #0c111b;
+  --rail: #101723;
+  --surface: #151e2d;
+  --raised: #1c283a;
+  --field: #101824;
+  --border: #2b374a;
+  --edge: #42536b;
+  --text: #f2f6fc;
+  --secondary: #c4d0df;
+  --muted: #9baec6;
+  --accent: #5de3d0;
+  --ink: #082323;
+  --accent-bg: #163b40;
+  --accent-edge: #29726e;
+  --focus: #92caff;
+  --phonetic: #9cbffc;
+  --gold: #f2ce8c;
+  --danger: #ff99a7;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --ipa: "Segoe UI", "Lucida Sans Unicode", "DejaVu Sans", sans-serif;
+  --small: 8px;
+  --radius: 14px;
+  --fast: 140ms ease;
+  --shadow: 0 12px 38px #02061055, 0 3px 8px #02061030;
+}
+.theme-classic {
+  --canvas: #141416;
+  --rail: #19191d;
+  --surface: #202126;
+  --raised: #2b2c34;
+  --field: #18191e;
+  --border: #353740;
+  --edge: #545866;
+  --text: #f8f8fc;
+  --secondary: #d6d8e4;
+  --muted: #acaebf;
+  --accent: #a7baff;
+  --ink: #131d41;
+  --accent-bg: #283353;
+  --accent-edge: #5269ae;
+  --focus: #bddaff;
+  --phonetic: #91dacc;
+}

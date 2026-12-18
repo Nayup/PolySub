@@ -41,7 +41,7 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     const prov = document.getElementById("ov-provider-name");
     const lang = document.getElementById("ov-lang-name");
     if (prov) prov.textContent = PROVIDER_LABELS[store.settings.provider] || store.settings.provider;
-    if (lang) lang.textContent = `AutoDetect → ${LANG_LABELS[store.settings.targetLang] || store.settings.targetLang}`;
+    if (lang) lang.textContent = LANG_LABELS[store.settings.targetLang] || store.settings.targetLang;
     updateShortcutCard();
   }
 

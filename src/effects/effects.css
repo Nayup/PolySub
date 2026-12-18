@@ -149,10 +149,12 @@
   animation: ltAuroraColor 2.2s linear infinite;
 }
 
+/* The animator already moves these words continuously. Interpolating several
+   layers of text-shadow on every word change causes repeated full-line paints. */
 /* 8. Ocean Wave / Ripple */
 .dt-fx-surface.lt-fx-ripple .lt-word {
   display: inline-block;
-  transition: color 0.14s ease, text-shadow 0.16s ease;
+  transition: none;
 }
 .dt-fx-surface.lt-fx-ripple .lt-word.lt-dim {
   color: rgba(238, 243, 251, 0.48);
@@ -174,7 +176,7 @@
 /* 9. Liquid Ribbon */
 .dt-fx-surface.lt-fx-ribbon .lt-word {
   display: inline-block;
-  transition: color 0.14s ease, text-shadow 0.16s ease;
+  transition: none;
 }
 .dt-fx-surface.lt-fx-ribbon .lt-word.lt-dim {
   color: rgba(238, 243, 251, 0.45);
@@ -287,7 +289,7 @@
 }
 .dt-fx-surface.lt-fx-starlight .lt-word {
   display: inline-block;
-  transition: color 0.14s ease, text-shadow 0.16s ease;
+  transition: none;
 }
 .dt-fx-surface.lt-fx-starlight .lt-word.lt-dim {
   color: rgba(238, 243, 251, 0.45);
@@ -372,13 +374,24 @@
   animation: ltTransWave var(--lt-wave-dur, 2.8s) ease-in-out infinite;
 }
 
-/* Container styles: Glassmorphism & Cinema Stroke */
+/* Existing glass preferences retain the original tint, blur and frame. */
 .dt-fx-surface.lt-box-glass {
+  border-radius: 10px !important;
+  padding: 9px 20px !important;
   background: rgba(16, 24, 46, calc(var(--lt-op, 0.82) * 0.62)) !important;
   backdrop-filter: blur(14px) saturate(145%);
   -webkit-backdrop-filter: blur(14px) saturate(145%);
   border: 1px solid rgba(255, 255, 255, 0.22) !important;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+}
+.dt-fx-surface.lt-box-glass-mint {
+  background: linear-gradient(145deg,
+    rgba(13, 60, 65, calc(var(--lt-op, 0.82) * 0.78)),
+    rgba(6, 21, 36, calc(var(--lt-op, 0.82) * 0.86))) !important;
+  backdrop-filter: blur(18px) saturate(125%);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  border: 1px solid rgba(135, 238, 220, 0.4) !important;
+  box-shadow: 0 6px 22px rgba(2, 12, 25, 0.36), inset 0 1px 0 rgba(202, 255, 247, 0.14) !important;
 }
 .dt-fx-surface.lt-box-cinema {
   background: transparent !important;
@@ -389,6 +402,7 @@
 .dt-fx-surface.lt-box-cinema .lt-overlay-orig,
 .dt-fx-surface.lt-box-cinema .lt-overlay-phonetic,
 .dt-fx-surface.lt-box-cinema .lt-overlay-trans,
+.dt-fx-surface.lt-box-cinema .pv-phonetic,
 .dt-fx-surface.lt-box-cinema .pv-orig,
 .dt-fx-surface.lt-box-cinema .pv-trans {
   -webkit-text-stroke: 0.65px rgba(0, 0, 0, 0.92);
@@ -415,6 +429,7 @@
 .dt-fx-surface.lt-anim-slide .lt-overlay-orig,
 .dt-fx-surface.lt-anim-slide .lt-overlay-phonetic,
 .dt-fx-surface.lt-anim-slide .lt-overlay-trans,
+.dt-fx-surface.lt-anim-slide .pv-phonetic,
 .dt-fx-surface.lt-anim-slide .pv-orig,
 .dt-fx-surface.lt-anim-slide .pv-trans {
   position: relative;

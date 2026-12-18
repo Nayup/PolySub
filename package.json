@@ -5,6 +5,7 @@
   "description": "PolySub Chromium MV3 Extension",
   "scripts": {
     "build": "node scripts/build.mjs --prod",
+    "build:firefox": "node scripts/build.mjs --prod --firefox",
     "build:dev": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "test:e2e": "python -B tests/e2e/verify_release.py",

@@ -1,3 +1,4 @@
+import { maskSpeakerMarkers } from "./speaker-markers.js";
 import { clampOverlappingSubs, parseMediaTime } from "./timing.js";
 
 export function parseBiliSubtitleJson(jsonData, cacheMap = null) {
@@ -7,7 +8,7 @@ export function parseBiliSubtitleJson(jsonData, cacheMap = null) {
     .map((item) => {
       const startMs = parseMediaTime(item.from, 1000);
       const endMs = parseMediaTime(item.to, 1000);
-      const text = (item.content || "").replace(/\s+/g, " ").trim();
+      const text = maskSpeakerMarkers(item.content).replace(/\s+/g, " ").trim();
       const cached = cacheMap ? cacheMap.get(text) : null;
       const trans = typeof cached === "string" ? cached : cached?.trans || "";
       const phonetic = typeof cached === "object" && cached ? cached.phonetic || "" : "";

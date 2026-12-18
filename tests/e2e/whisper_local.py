@@ -96,6 +96,9 @@ if __name__=="__main__":
     with sync_playwright() as pw:
         with pw.chromium.launch_persistent_context("",headless=True,channel="chromium",args=[
             f"--disable-extensions-except={DIST}",f"--load-extension={DIST}","--mute-audio",
+            # Isolate the synthetic media clock from the host audio device.
+            # MediaRecorder still captures the video element's real stream.
+            "--disable-audio-output",
             "--autoplay-policy=no-user-gesture-required","--host-resolver-rules=MAP * ~NOTFOUND"
         ]) as ctx:
             run(ctx,model,processor)

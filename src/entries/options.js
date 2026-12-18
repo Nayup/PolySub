@@ -1,3 +1,5 @@
+import { mountTooltips } from "../features/ui-shared/tooltips.js";
+import { mountIcons } from "../features/ui-shared/icons.js";
 import { clearSpeechCache } from "../features/lookup/speech.js";
 import { saveErrorKey } from "../core/save-feedback.js";
 import { ensureOriginsPermission } from "../platform/permissions.js";
@@ -27,6 +29,8 @@ import { createBackupTab } from "../features/options/backup-tab.js";
 import { createSrtTab } from "../features/options/srt-tab.js";
 
 (function initOptions() {
+  mountIcons();
+  mountTooltips();
   const api = getApi();
   const store = createOptionsStore();
   const toastEl = document.getElementById("toast");
@@ -100,9 +104,15 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     t
   });
 
+  const preview = document.querySelector(".preview-stage");
+  const overviewPreview = document.getElementById("overview-preview");
+  const stylePreview = document.getElementById("style-preview");
+  overviewPreview.append(preview);
   const nav = createNavigationSearch({
     store,
     onTabSwitched: (tabId) => {
+      if (tabId === "appearance") stylePreview.append(preview);
+      if (tabId === "overview") overviewPreview.append(preview);
       if (tabId === "vocab") vocabTab.render();
       if (tabId === "srt") srtTab.refreshTargetTabs();
       appearancePreview.syncPreviewLoopState();
@@ -157,6 +167,8 @@ import { createSrtTab } from "../features/options/srt-tab.js";
       applyDtI18n(store.settings.uiLang || "vi");
       generalTab.applyTheme();
       generalTab.updateOverviewBanner();
+      appearancePreview.fill();
+      vocabTab.render();
     }
     if (changes.ltAppearance?.newValue) {
       store.appearance = mergeAppearance(changes.ltAppearance.newValue);
@@ -167,6 +179,11 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     }
   }, api);
 
-  if (window.location.hash === "#srt") nav.switchTab("srt");
+  function openSection() {
+    const section = window.location.hash.slice(1);
+    if (["srt", "vocab"].includes(section)) nav.switchTab(section);
+  }
+  window.addEventListener("hashchange", openSection);
+  openSection();
   loadAll();
 })();

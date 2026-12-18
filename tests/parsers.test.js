@@ -41,6 +41,59 @@ test("parseJson3Events handles contractions, deduplication, merging, and non-ove
   assert.deepEqual(chorusSubs.map((s) => s.text), ["Hold on", "Hold on", "Hold on"]);
 });
 
+test("Speaker markers are removed from YouTube text and timed words, even across segments", () => {
+  const { getJson3CaptionText } = require("../src/core/parsers/json3.js");
+  const events = [
+    { tStartMs: 1000, dDurationMs: 2000, segs: [
+      { utf8: "[Music] >" }, { utf8: ">안녕", tOffsetMs: 150 },
+      { utf8: " 세상", tOffsetMs: 640 }, { utf8: "<< ♪" }
+    ] },
+    { tStartMs: 1900, segs: [{ utf8: ">>" }] },
+    { tStartMs: 3200, segs: [{ utf8: "<<\n>>" }] },
+    { tStartMs: 4000, segs: [{ utf8: "&gt;&gt;Hello\n<< world &lt;&lt;" }] }
+  ];
+  assert.equal(getJson3CaptionText(events[1]), "");
+  const rows = parsers.parseJson3Events({ events }, false);
+  assert.deepEqual(rows.map(row => row.text), ["안녕 세상", "Hello world"]);
+  assert.deepEqual([rows[0].startMs, rows[0].endMs], [1000, 3000]);
+  assert.deepEqual(rows[0].words, [{ text: "안녕", startMs: 1150 }, { text: "세상", startMs: 1640 }]);
+});
+
+test("SRT and VTT strip speaker marks per line without treating dialogue as HTML", () => {
+  for (const header of ["", "WEBVTT\n\n"]) {
+    const rows = parsers.parseSrtOrVtt(header +
+      "1\n00:00:01,000 --> 00:00:02,000\n<< Hello >>\n<i>>> bạn ơi <<</i>\n\n" +
+      "2\n00:00:03,000 --> 00:00:04,000\n>>\n\n" +
+      "3\n00:00:05,000 --> 00:00:06,000\n<<Hello>>\n<<<i>Hi</i>>>\n>>고마워요\n\n" +
+      "4\n00:00:07,000 --> 00:00:08,000\n<v Alice><00:00:07.500>&gt;&gt; Hi!</v>");
+    assert.deepEqual(rows.map(row => row.text), ["Hello bạn ơi", "Hello Hi 고마워요", "Hi!"]);
+    const saved = parsers.formatSubtitlesExport(rows, "srt_orig").content;
+    assert.match(saved, /Hello bạn ơi/);
+    assert.doesNotMatch(saved, /<<|>>|&gt;/);
+  }
+});
+
+test("Inline shifts and comparisons remain intact in subtitles and word timings", () => {
+  const line = "a << 2, b >> 1, 1 < 2, 4 > 3";
+  const segs = [{ utf8: "a " }, { utf8: "<<", tOffsetMs: 80 }, { utf8: " 2, b >> 1, 1 < 2, 4 > 3" }];
+  const [sub] = parsers.parseJson3Events({ events: [{ tStartMs: 0, segs }] });
+  assert.equal(sub.text, line);
+  assert.equal(sub.words[1].text, "<<");
+  assert.equal(parsers.parseSrtOrVtt("00:01.000 --> 00:02.000\n" + line)[0].text, line);
+});
+
+test("Bilibili cache and Whisper segments receive only spoken text", () => {
+  const { mapSegments } = require("../src/features/asr/whisper-capturer.js");
+  const body = [{ from: 0, to: 1, content: ">>" }, { from: 1, to: 2, content: ">> 你好 <<" }];
+  const rows = parsers.parseBiliSubtitleJson({ body }, new Map([["你好", "Xin chào"]]));
+  assert.deepEqual(rows.map(row => [row.text, row.trans]), [["你好", "Xin chào"]]);
+  const segments = body.map(({ from, to, content }) => ({
+    startOffsetMs: from * 1000, endOffsetMs: to * 1000, text: content
+  }));
+  const speech = mapSegments(segments, { start: 5000, end: 7500, rate: 1 });
+  assert.deepEqual(speech.map(row => [row.text, row.startMs, row.endMs]), [["你好", 6000, 7000]]);
+});
+
 test("parseLrc handles multiple timestamps, global offset, and eLRC word-level tags", () => {
   const lrc = [
     "[offset:500]",

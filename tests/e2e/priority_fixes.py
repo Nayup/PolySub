@@ -8,7 +8,7 @@ import json
 import wave
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 DIST = Path(os.environ.get("POLYSUB_TEST_DIST", Path(__file__).resolve().parents[2] / "dist"))
 VID = "dQw4w9WgXcQ"
@@ -30,10 +30,77 @@ def player_html():
         </div></body></html>"""
 
 
-def captions(page, prefix, lang="en"):
+def captions(page, prefix, lang="en", video_id=VID):
     events = [dict(tStartMs=i * 3000, dDurationMs=2600, segs=[dict(utf8=f"{prefix} {i}.")]) for i in range(8)]
     page.evaluate("msg => postMessage(msg, location.origin)", dict(
-        type="LT_TIMEDTEXT_DATA", videoId=VID, lang=lang, data=dict(events=events)))
+        type="LT_TIMEDTEXT_DATA", videoId=video_id, lang=lang, data=dict(events=events)))
+
+
+def check_korean_track(ctx, options, popup_for):
+    # Simulate the watch page at t=11 with both Korean tracks. The player
+    # returns HTTP 200 with no timedtext, but its public transcript is available.
+    video_id = "SEywQdBW8W4"
+    url = f"https://www.youtube.com/watch?v={video_id}&t=11s"
+    page = ctx.new_page()
+    html = player_html() + """
+        <ytd-watch-metadata><ytd-video-description-transcript-section-renderer>
+        <div id="primary-button"><ytd-button-renderer></ytd-button-renderer></div>
+        </ytd-video-description-transcript-section-renderer></ytd-watch-metadata>
+        <script>
+        const player = document.querySelector('#movie_player');
+        const videoId = new URL(location.href).searchParams.get('v');
+        const captionTracks = [{languageCode:'en', vssId:'.en'}, {languageCode:'ko', vssId:'.ko'},
+          {languageCode:'ko', kind:'asr', vssId:'a.ko'}];
+        player.getPlayerResponse = () => ({videoDetails:{videoId},
+          captions:{playerCaptionsTracklistRenderer:{captionTracks}}});
+        player.getOption = (_, key, opts) => opts.includeAsr ? captionTracks.map(t => ({
+          languageCode:t.languageCode, kind:t.kind || '', vss_id:t.vssId, displayName:t.vssId
+        })) : [];
+        player.setOption = (_, key, track) => {
+          player.dataset.track = track.displayName;
+          fetch('/api/timedtext?lang=' + track.languageCode + '&kind=' + track.kind);
+        };
+        window.ytcfg = {get: () => 'test'};
+        document.querySelector('ytd-button-renderer').data = {command:{showEngagementPanelEndpoint:{
+          identifier:{tag:'PAmodern_transcript_view'}, globalConfiguration:{params:'test'}}}};
+        </script>"""
+    locales = []
+
+    def panel(route):
+        locales.append(route.request.post_data_json["context"]["client"].get("hl"))
+        marker = dict(item=dict(timelineItemViewModel=dict(contentItems=[
+            dict(transcriptSegmentViewModel=dict(simpleText=">> 안녕하세요 <<"))])),
+            onTap=dict(innertubeCommand=dict(watchEndpoint=dict(videoId=video_id, startTimeSeconds=10))))
+        section = dict(itemSectionRenderer=dict(contents=[dict(macroMarkersPanelItemViewModel=marker)]))
+        content = dict(sectionListRenderer=dict(contents=[section]))
+        route.fulfill(json=dict(content=dict(engagementPanelSectionListRenderer=dict(content=content)),
+                                frameworkUpdates=dict(entityBatchUpdate=dict(mutations=[]))))
+
+    page.route(url, lambda r: r.fulfill(content_type="text/html", body=html))
+    page.route("**/api/timedtext?*", lambda r: r.fulfill(status=200, body=""))
+    page.route("**/youtubei/v1/get_panel", panel)
+    page.goto(url)
+    page.wait_for_function("document.querySelector('video').readyState >= 2")
+    page.locator("video").evaluate("v => v.currentTime = 11")
+    expect(page.locator("#movie_player")).to_have_attribute("data-track", ".en")
+    tab = options.evaluate("async url => (await chrome.tabs.query({url}))[0].id", url)
+    popup = popup_for(tab, floating=False)
+    popup.locator("#track-select").select_option("1")
+    expect(page.locator("#movie_player")).to_have_attribute("data-track", ".ko")
+    popup.close()
+    page.locator("video").click()
+    captions(page, "Late English", "en", video_id)
+    popup = popup_for(tab, floating=False)
+    expect(popup.locator("#track-select")).to_have_value("1")
+    expect(page.locator("#lt-overlay .lt-overlay-orig")).to_have_text("안녕하세요")
+    expect(popup.locator("#track-select")).to_have_value("1")
+    expect(popup.locator(".lt-sub-orig").first).to_have_text("안녕하세요")
+    assert locales == ["ko"]
+    popup.locator("#track-select").select_option("2")
+    expect(page.locator("#movie_player")).to_have_attribute("data-track", "a.ko")
+    popup.close()
+    page.close()
+    print("YouTube Korean selection survives a player click, popup reopen and empty timedtext")
 
 
 def run(ctx):
@@ -83,14 +150,8 @@ def run(ctx):
         ltAppearance:{glowV2Migrated:true, showOrig:true, showTrans:true}
     })""")
     options.locator('[data-tab="backup"]').click()
-    dialogs = []
-
-    def confirm(dialog):
-        dialogs.append(dialog.message)
-        if len(dialogs) == 1:
-            dialog.dismiss()
-        else:
-            dialog.accept()
+    review = options.locator("#confirm-dialog")
+    accept = options.locator("#confirm-accept")
 
     def upload(data):
         options.locator("#file-import").set_input_files(dict(
@@ -100,19 +161,25 @@ def run(ctx):
     def stored():
         return options.evaluate("() => chrome.storage.local.get(null)")
 
-    options.on("dialog", confirm)
     for bad in ('{', '{"ltSavedWords":[{}]}', '{"ltSavedWords":[],"ltAppearance":false}'):
         upload(bad)
-        assert stored()["ltSavedWords"][0]["word"] == "preserve" and not dialogs
+        assert stored()["ltSavedWords"][0]["word"] == "preserve" and not review.is_visible()
     with options.expect_download() as download:
         options.locator("#btn-export-json").click()
     backup = json.loads(download.value.path().read_text(encoding="utf-8"))
     assert backup["ltLyricsOffsets"] == {"vid": 500} and "geminiKey" not in backup["ltSettings"]
     upload('{"ltSavedWords":[]}')
-    assert len(dialogs) == 1 and stored()["ltSavedWords"]
+    review.wait_for(state="visible")
+    assert review.locator("button[value=cancel]").evaluate("el => el === document.activeElement")
+    options.keyboard.press("Escape")
+    review.wait_for(state="hidden")
+    assert stored()["ltSavedWords"]
     upload('{"ltSavedWords":[],"ltSettings":{"targetLang":"fr"},"ltLyricsOffsets":{"vid":-500}}')
+    accept.click()
+    options.wait_for_function("async () => !(await chrome.storage.local.get('ltSavedWords')).ltSavedWords.length")
     assert not stored()["ltSavedWords"] and stored()["ltSettings"]["geminiKey"] == "dummy", options.locator("#toast").text_content()
     options.locator("#btn-undo-import").click()
+    accept.click()
     options.wait_for_timeout(200)
     assert stored()["ltSavedWords"][0]["word"] == "preserve"
     assert stored()["ltLyricsOffsets"] == {"vid": 500} and not stored()["ltSettings"]["enabled"]
@@ -156,14 +223,16 @@ def run(ctx):
     assert send()["activeIndex"] == 0 and "Disabled 0." in overlay_text()
     popup.locator("#btn-enable").click()
     page.wait_for_timeout(150)
-    captions(page, "While off")
+    captions(page, ">> While off")
     page.wait_for_timeout(250)
     assert not send()["enabled"] and native_visible() and worker.evaluate("batches.length") == 2
     popup.locator("#btn-enable").click()
     page.wait_for_timeout(350)
     assert worker.evaluate("batches.map(xs => xs.length)") == [5, 3, 5, 3], (
         worker.evaluate("batches"), send()["enabled"], send()["statusMsg"], send()["subtitles"][0])
-    print("A02 startup OFF and toggles passed")
+    assert worker.evaluate("batches.flat().includes('While off 0.')")
+    assert not worker.evaluate("batches.flat().some(line => line.includes('>>'))")
+    print("A02 startup OFF, toggles and marker-free translation passed")
 
     popup.locator("#btn-next").click()
     page.wait_for_timeout(150)
@@ -311,7 +380,7 @@ def run(ctx):
         wrap.className = "bpx-player-subtitle-wrap";
         const text = document.createElement("span");
         text.className = "bpx-player-subtitle-panel-text";
-        text.textContent = "DOM line";
+        text.textContent = ">> DOM line <<";
         wrap.appendChild(text);
         document.querySelector("#movie_player").appendChild(wrap);
     }""")
@@ -336,6 +405,8 @@ def run(ctx):
     assert send()["subtitles"][0]["text"] == "en" and send()["currentTrackIndex"] == 1
     assert bili.locator("#lt-overlay .lt-overlay-orig").text_content() == "en"
     print("A03 + A04 + A05 regular popup, Bilibili DOM and reversed JSON responses passed")
+    regular.close()
+    check_korean_track(ctx, options, popup_for)
     assert not errors, errors
 
 

@@ -175,7 +175,8 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   }
 
   function notifyTrack() {
-    const { tracks, currentTrackIndex, subtitles, isLrclibActive, lrcOffsetMs } = store.track;
+    const { tracks, subtitles, isLrclibActive, lrcOffsetMs } = store.track;
+    const currentTrackIndex = store.getPopupTrackIndex();
     notifyPopup({
       type: MSG.LT_POPUP_FULL_REFRESH, tracks, currentTrackIndex, subtitles,
       activeIndex: store.playback.activeIndex, isLrclibActive, lrcOffsetMs
@@ -329,7 +330,8 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
         sub.phoneticAttempts = 0;
       }
     }
-    if (newAppearance) overlay.applyAppearance();
+    if (oldS.theme !== nextS.theme) dictPopup.applyTheme();
+    if (newAppearance || oldS.theme !== nextS.theme) overlay.applyAppearance();
     overlay.syncNativeCaptions();
     playerToggle.update();
     const merged = oldS.mergeShortSubs !== nextS.mergeShortSubs &&

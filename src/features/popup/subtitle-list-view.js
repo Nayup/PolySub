@@ -1,3 +1,4 @@
+import { icon } from "../ui-shared/icons.js";
 import { MSG } from "../../core/messages.js";
 
 function formatTime(sec) {
@@ -7,6 +8,8 @@ function formatTime(sec) {
 }
 
 export function createSubtitleListView({ store, subList, subSearchBar, subSearchInput, sendToTab, t }) {
+  const counter = document.getElementById("sub-count");
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let renderWindowStart = 0;
   let renderWindowEnd = 120;
 
@@ -45,13 +48,30 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
     if (focused != null) focusRow(subList.querySelector('.lt-sub-item[data-index="' + focused + '"]'));
   }
 
-  function createSubRowEl(sub, index) {
+  function fillLine(node, text, query) {
+    if (!query || !text) {
+      node.textContent = text;
+      return;
+    }
+    const lower = text.toLowerCase();
+    let start = 0;
+    for (let i = lower.indexOf(query); i !== -1; i = lower.indexOf(query, start)) {
+      const mark = document.createElement("mark");
+      mark.textContent = text.slice(i, i + query.length);
+      node.append(text.slice(start, i), mark);
+      start = i + query.length;
+    }
+    node.append(text.slice(start));
+  }
+
+  function createSubRowEl(sub, index, query = "") {
     const item = document.createElement("button");
     item.type = "button";
     item.tabIndex = -1;
     item.title = t("keyboard_hint");
     item.className = "lt-sub-item" + (index === store.state.pageState.activeIndex ? " active" : "");
     item.dataset.index = index;
+    if (index === store.state.pageState.activeIndex) item.setAttribute("aria-current", "true");
 
     const timeSpan = document.createElement("span");
     timeSpan.className = "lt-sub-time";
@@ -60,22 +80,25 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
     const contentDiv = document.createElement("span");
     const origP = document.createElement("span");
     origP.className = "lt-sub-orig";
-    origP.textContent = sub.text;
+    fillLine(origP, sub.text, query);
     contentDiv.appendChild(origP);
 
     if (sub.phonetic && store.state.appearance.showPhonetic) {
       const phonP = document.createElement("span");
       phonP.className = "lt-sub-phon";
-      phonP.textContent = sub.phonetic;
+      fillLine(phonP, sub.phonetic, query);
       contentDiv.appendChild(phonP);
     }
 
     const transP = document.createElement("span");
     transP.className = "lt-sub-trans";
-    transP.textContent = stateText(sub);
+    fillLine(transP, stateText(sub), query);
     contentDiv.appendChild(transP);
 
-    item.append(timeSpan, contentDiv);
+    const cue = document.createElement("span");
+    cue.className = "lt-cue";
+    cue.append(timeSpan, icon("pulse"));
+    item.append(cue, contentDiv);
     item.addEventListener("click", () => sendToTab({ type: MSG.SEEK_TO, startMs: sub.startMs }));
     return item;
   }
@@ -96,7 +119,21 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
       if (subSearchBar) subSearchBar.style.display = "none";
       const div = document.createElement("div");
       div.className = "lt-empty";
-      div.textContent = t(store.getSiteEmptyKeys().msg);
+      div.classList.add("lt-welcome");
+      const title = document.createElement("strong");
+      title.textContent = t("watch_title");
+      div.append(title, t(store.getSiteEmptyKeys().msg));
+      const links = document.createElement("div");
+      for (const [name, url] of [["YouTube", "https://www.youtube.com/"], ["Bilibili", "https://www.bilibili.com/"]]) {
+        const link = document.createElement("a");
+        link.className = "pill-btn";
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.append(name, icon("external"));
+        links.append(link);
+      }
+      div.append(links);
       subList.appendChild(div);
       return;
     }
@@ -105,7 +142,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
       if (subSearchBar) subSearchBar.style.display = "none";
       const div = document.createElement("div");
       div.className = "lt-empty";
-      div.textContent = pageState.tracks.length > 0 ? t("msg_loading_sub") : t("msg_no_sub");
+      div.append(icon("captions"), pageState.tracks.length > 0 ? t("msg_loading_sub") : t("msg_no_sub"));
       subList.appendChild(div);
       return;
     }
@@ -123,10 +160,11 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
           (s.trans && s.trans.toLowerCase().includes(q)) ||
           (store.state.appearance.showPhonetic && s.phonetic && s.phonetic.toLowerCase().includes(q))
         ) {
-          frag.appendChild(createSubRowEl(s, i));
+          frag.appendChild(createSubRowEl(s, i, q));
           if (++matched >= 200) break;
         }
       }
+      counter.textContent = (matched === 200 ? "200+" : matched) + " / " + allSubs.length;
       if (matched === 0) {
         const empty = document.createElement("div");
         empty.className = "lt-empty";
@@ -139,6 +177,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
     }
 
     const total = allSubs.length;
+    counter.textContent = total + " " + t("cue_count");
     if (resetWindow || renderWindowEnd > total || renderWindowStart >= total) {
       const center = pageState.activeIndex >= 0 ? pageState.activeIndex : 0;
       renderWindowStart = Math.max(0, center - 40);
@@ -187,12 +226,15 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
       render(true);
       return;
     }
-    subList.querySelector(".lt-sub-item.active")?.classList.remove("active");
+    const prev = subList.querySelector(".lt-sub-item.active");
+    prev?.classList.remove("active");
+    prev?.removeAttribute("aria-current");
     if (idx !== -1) {
       const el = subList.querySelector(`.lt-sub-item[data-index="${idx}"]`);
       if (el) {
         el.classList.add("active");
-        if (!navigating && !store.state.subSearchQuery) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        el.setAttribute("aria-current", "true");
+        if (!navigating && !store.state.subSearchQuery) el.scrollIntoView({ behavior: motion.matches ? "instant" : "smooth", block: "nearest" });
       }
     }
   }

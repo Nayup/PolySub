@@ -189,7 +189,7 @@ export function restrictCloud(settings) {
 const enums = {
   uiLang: ["vi", "en", "zh"], theme: ["classic", "starlight", "frieren"],
   whisperMode: ["groq", "local"], ipaAccent: ["auto", "en-US", "en-GB"],
-  displayMode: ["orig", "trans", "both", "none"], boxStyle: ["solid", "glass", "cinema"],
+  displayMode: ["orig", "trans", "both", "none"], boxStyle: ["solid", "glass", "glass-mint", "cinema"],
   lineTransition: ["none", "slide", "fade", "cascade", "expand"],
   glowMode: ["none","lyric","spotify","wave","karaoke","pop","pill","underline","spotlight",
     "aurora","ripple","ribbon","equalizer","jelly","starlight","pulsewave","bass"]

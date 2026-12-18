@@ -1,3 +1,4 @@
+import { maskSpeakerMarkers } from "../../core/parsers/speaker-markers.js";
 import { applyPhoneticResult } from "../../core/parsers/subtitle-nav.js";
 import { MSG } from "../../core/messages.js";
 
@@ -15,10 +16,11 @@ function blobToBase64(blob) {
 }
 
 export function mapSegments(segments, { start, end, rate }) {
-  return segments.flatMap(({ text, startOffsetMs, endOffsetMs }) => {
+  return segments.flatMap(({ text: raw, startOffsetMs, endOffsetMs }) => {
+    const text = typeof raw === "string" ? maskSpeakerMarkers(raw).replace(/\s+/g, " ").trim() : "";
     const startMs = start + Math.round(startOffsetMs * rate);
     const endMs = Math.min(end, start + Math.round(endOffsetMs * rate));
-    if (!(startOffsetMs >= 0 && startMs < endMs && Number.isFinite(startMs)) || !text?.trim()) return [];
+    if (!(startOffsetMs >= 0 && startMs < endMs && Number.isFinite(startMs)) || !text) return [];
     return [{ startMs, endMs, text, trans: "", phonetic: "" }];
   }).sort((a, b) => a.startMs - b.startMs);
 }

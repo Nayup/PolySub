@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const DIST = path.join(ROOT, "dist");
+const firefox = process.argv.includes("--firefox");
+const DIST = path.join(ROOT, firefox ? "dist-firefox" : "dist");
 
 const isProd = process.argv.includes("--prod");
 const isWatch = process.argv.includes("--watch");
@@ -21,6 +22,12 @@ function transformManifest() {
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
   if (!Array.isArray(raw.content_scripts)) {
     throw new Error("manifest.json missing content_scripts array");
+  }
+
+  if (firefox) {
+    // Use an event page for the local Firefox MV3 build. Never reuse another add-on's ID.
+    raw.background = { scripts: [raw.background.service_worker] };
+    raw.browser_specific_settings = { gecko: { id: "polysub-internal@local.invalid", strict_min_version: "140.0" } };
   }
 
   let mainCount = 0;
@@ -127,7 +134,7 @@ function printSizeReport() {
 const jsOptions = {
   bundle: true,
   format: "iife",
-  target: ["chrome116"],
+  target: firefox ? ["firefox140"] : ["chrome116"],
   platform: "browser",
   splitting: false,
   minify: isProd,
@@ -135,7 +142,7 @@ const jsOptions = {
   sourcemap: isProd ? false : "inline",
   charset: "utf8",
   logLevel: "warning",
-  loader: { ".css": "text" },
+  loader: { ".css": "text", ".png": "dataurl" },
   entryPoints: {
     background: path.join(ROOT, "src/entries/background.js"),
     injected: path.join(ROOT, "src/entries/injected.js"),
@@ -147,6 +154,7 @@ const jsOptions = {
 };
 
 const cssOptions = {
+  loader: { ".svg": "dataurl" },
   bundle: true,
   minify: isProd,
   legalComments: isProd ? "none" : "inline",

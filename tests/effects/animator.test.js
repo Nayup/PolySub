@@ -1,10 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("PR-7 Effects Registry covers all 17 glow entries (16 modes + legacy spotify alias), 3 box styles, and 5 line transitions", async () => {
+test("PR-7 Effects Registry covers all 17 glow entries (16 modes + legacy spotify alias), 4 box styles, and 5 line transitions", async () => {
   const { GLOW_EFFECTS, BOX_STYLES, LINE_TRANSITIONS, getGlowEffect } = await import("../../src/effects/registry.js");
   assert.equal(GLOW_EFFECTS.length, 17);
-  assert.equal(BOX_STYLES.length, 3);
+  assert.deepEqual(BOX_STYLES.map(style => style.id), ["solid", "glass", "glass-mint", "cinema"]);
   assert.equal(LINE_TRANSITIONS.length, 5);
   assert.equal(getGlowEffect("ripple").usesRafMath, true);
   assert.equal(getGlowEffect("ribbon").usesRafMath, true);

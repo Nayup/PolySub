@@ -73,11 +73,15 @@ function setupHook(t, tracks = [track], metadataReady = true) {
   t.mock.timers.tick(100);
   t.mock.timers.tick(2500);
   const captions = () => messages.filter((m) => m.type === "LT_TIMEDTEXT_DATA");
-  const respond = async () => {
-    pending.resolve({ ok: true, json: async () => transcriptPanel() });
+  const select = (index, requestId) => {
+    const track = messages.find(m => m.type === "LT_CAPTIONS_DATA").tracks[index];
+    listeners.message({ source: window, origin, data: { type: "LT_SELECT_TRACK", requestId, track } });
+  };
+  const respond = async (panel = transcriptPanel()) => {
+    pending.resolve({ ok: true, json: async () => panel });
     await new Promise(setImmediate);
   };
-  return { hook, enable, request, captions, respond, showButton: () => { metadataReady = true; } };
+  return { hook, enable, request, captions, respond, select, showButton: () => { metadataReady = true; } };
 }
 
 test("Empty timedtext falls back to the public transcript once without opening the panel", async (t) => {
@@ -135,6 +139,43 @@ test("Disabling PolySub cancels the YouTube transcript request", async (t) => {
 test("The transcript fallback never guesses between multiple caption tracks", (t) => {
   const { request } = setupHook(t, [track, { languageCode: "fr" }]);
   assert.equal(request.mock.calls.length, 0);
+});
+
+const multilingual = [
+  { languageCode: "en", vssId: ".en" },
+  { languageCode: "ko", vssId: ".ko" },
+  { languageCode: "ko", vssId: "a.ko", kind: "asr" }
+];
+
+test("A manual Korean choice requests a localized transcript and rejects an English default", async t => {
+  const { select, request, respond, captions, hook } = setupHook(t, multilingual);
+  select(1, 12);
+  t.mock.timers.tick(2500);
+  assert.equal(request.mock.calls.length, 1);
+  const [, init] = request.mock.calls[0].arguments;
+  assert.equal(JSON.parse(init.body).context.client.hl, "ko");
+  assert.equal(init.credentials, "omit");
+  await respond();
+  assert.deepEqual(captions()[0].data.events, []);
+  hook.handleCapturedJson("/api/timedtext?lang=ko", {
+    events: [{ tStartMs: 11000, segs: [{ utf8: "안녕하세요" }] }]
+  }, hook.captureContext());
+  assert.equal(captions()[1].requestId, 12);
+  assert.equal(captions()[1].lang, "ko");
+});
+
+test("Changing to Korean ASR cancels the creator transcript and never reuses it for ASR", async t => {
+  const { select, request, respond, captions } = setupHook(t, multilingual);
+  select(1, 12);
+  t.mock.timers.tick(2500);
+  select(2, 13);
+  assert.ok(request.mock.calls[0].arguments[1].signal.aborted);
+  await respond();
+  assert.deepEqual(captions(), []);
+  t.mock.timers.tick(2500);
+  assert.equal(request.mock.calls.length, 1);
+  assert.equal(captions()[0].requestId, 13);
+  assert.deepEqual(captions()[0].data.events, []);
 });
 
 test("A paused seek previews the target cue before buffering completes, without translating", () => {

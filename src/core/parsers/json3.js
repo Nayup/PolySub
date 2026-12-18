@@ -1,25 +1,26 @@
 import { buildEstimatedWords, clampOverlappingSubs, parseMediaTime } from "./timing.js";
+import { maskSpeakerMarkers } from "./speaker-markers.js";
 
-function cleanCaptionText(text) {
-  return text
-    .replace(/\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]/gi, " ")
-    .replace(/[♪♫]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+function maskCaptionNoise(segs) {
+  const text = segs.map(seg => typeof seg?.utf8 === "string" ? seg.utf8 : "").join("");
+  return maskSpeakerMarkers(text.replace(
+    /\[\s*(?:music|âm nhạc|nhạc|instrumental|singing|applause|vỗ tay|laughter|cheering)\s*\]|[♪♫]+/gi,
+    match => " ".repeat(match.length)
+  ));
 }
 
 export function getJson3CaptionText(event) {
   if (!Array.isArray(event?.segs)) return "";
-  const text = event.segs.map((seg) => typeof seg?.utf8 === "string" ? seg.utf8 : "").join("");
-  return cleanCaptionText(text);
+  return maskCaptionNoise(event.segs).replace(/\s+/g, " ").trim();
 }
 
 export function parseJson3Events(json3Data, mergeShortSubs = true) {
   const events = Array.isArray(json3Data?.events) ? json3Data.events : [];
-  const rawEvents = events.filter((ev) => Array.isArray(ev?.segs) && ev.segs.some((s) => typeof s?.utf8 === "string" && s.utf8.trim()))
-    .map((ev) => ({ segs: ev.segs, startMs: parseMediaTime(ev.tStartMs),
+  // Discard marker-only cues before calculating the next real cue boundary.
+  const rawEvents = events.filter((ev) => Array.isArray(ev?.segs))
+    .map((ev) => ({ segs: ev.segs, masked: maskCaptionNoise(ev.segs), startMs: parseMediaTime(ev.tStartMs),
       duration: ev.dDurationMs == null ? 4000 : parseMediaTime(ev.dDurationMs) }))
-    .filter((ev) => Number.isFinite(ev.startMs) && ev.duration > 0)
+    .filter((ev) => Number.isFinite(ev.startMs) && ev.duration > 0 && ev.masked.trim())
     .sort((a, b) => a.startMs - b.startMs);
 
   const cleaned = [];
@@ -32,18 +33,18 @@ export function parseJson3Events(json3Data, mergeShortSubs = true) {
     let hasTiming = false;
     let segAbsMs = startMs;
     const rawWords = [];
-    const text = getJson3CaptionText(ev);
-    if (!text) continue;
+    const text = ev.masked.replace(/\s+/g, " ").trim();
 
+    let offset = 0;
     for (const s of ev.segs) {
-      if (typeof s?.utf8 !== "string") continue;
-      const piece = s.utf8.replace(/\s+/g, " ");
-      if (!piece) continue;
+      if (typeof s?.utf8 !== "string" || !s.utf8) continue;
+      const piece = ev.masked.slice(offset, offset + s.utf8.length);
+      offset += s.utf8.length;
       if (Number.isFinite(s.tOffsetMs) && s.tOffsetMs > 0) {
         hasTiming = true;
         segAbsMs = startMs + s.tOffsetMs;
       }
-      const parts = cleanCaptionText(piece).split(/\s+/).filter(Boolean);
+      const parts = piece.match(/\S+/g) || [];
       for (const part of parts) rawWords.push({ text: part, startMs: segAbsMs });
     }
 

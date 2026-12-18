@@ -1,3 +1,4 @@
+import { maskSpeakerMarkers } from "./speaker-markers.js";
 import { clampOverlappingSubs } from "./timing.js";
 
 export function timeStrToMs(str) {
@@ -24,7 +25,11 @@ export function parseSrtOrVtt(rawText) {
     const startMs = timeStrToMs(start);
     const endMs = timeStrToMs(end);
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
-    const text = lines.slice(timeLineIdx + 1).join(" ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+    // Strip formatting and VTT timestamps, never the words inside << ... >>.
+    const body = lines.slice(timeLineIdx + 1).join("\n")
+      .replace(/<\/?[a-z][\w.-]*(?:[ \t][^<>]*)?\/?>|<(?:\d+:)?\d{2}:\d{2}\.\d{3}>/gi,
+        (tag, index, input) => input[index - 1] === "<" && input[index + tag.length] === ">" ? tag : "");
+    const text = maskSpeakerMarkers(body).replace(/\s+/g, " ").trim();
     if (text && endMs > startMs) subs.push({ startMs, endMs, text, trans: "", phonetic: "" });
   }
   return clampOverlappingSubs(subs);

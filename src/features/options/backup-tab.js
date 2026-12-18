@@ -1,3 +1,4 @@
+import { confirmChange } from "./confirm-dialog.js";
 import { sanitizeImportedBackup, stripSecretSettings } from "../../core/backup.js";
 import { ALLOWED_BACKUP_KEYS, SECRET_SETTING_KEYS } from "../../core/constants.js";
 import { STORAGE_KEYS } from "../../core/messages.js";
@@ -57,7 +58,11 @@ export function createBackupTab({ getStorageKeys, importBackup, onAfterImport, s
       }
       const current = await getStorageKeys(Object.keys(clean));
       const rejected = clean.ltSavedWords ? raw.ltSavedWords.length - clean.ltSavedWords.length : 0;
-      if (!window.confirm(backupPreview(clean, current, rejected, t))) return;
+      if (!await confirmChange({
+        title: t("confirm_restore"),
+        message: backupPreview(clean, current, rejected, t),
+        accept: t("confirm_apply")
+      })) return;
       await importBackup(clean, current);
       await onAfterImport();
       showToast(t("bk_done"));

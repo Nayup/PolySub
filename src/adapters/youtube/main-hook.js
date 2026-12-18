@@ -1,6 +1,6 @@
 import { extractYtVideoIdFromLocation, postToPage } from "../base.js";
 import { getJson3CaptionText } from "../../core/parsers/json3.js";
-import { fetchWatchTranscript } from "./transcript.js";
+import { fetchWatchTranscript, transcriptLocale } from "./transcript.js";
 
 export function createYoutubeMainHook() {
   let enabled = false;
@@ -12,7 +12,7 @@ export function createYoutubeMainHook() {
   let ytExtractToken = 0;
   let ytExtractTimer = null;
   let ytCcFallbackTimer = null;
-  let singleTrack = false;
+  let availableTracks = [];
   let transcriptTimer = null;
   let transcriptRequest = null;
 
@@ -25,9 +25,12 @@ export function createYoutubeMainHook() {
 
   function scheduleTranscript(videoId, track) {
     cancelTranscript();
-    // The transcript button has no track selector. Never guess between languages.
-    if (!singleTrack || !track || location.pathname !== "/watch" || capturedForVideo === videoId) return;
+    if (!track || location.pathname !== "/watch" || capturedForVideo === videoId) return;
     const requestId = selection?.id || 0;
+    const multiple = availableTracks.length !== 1;
+    // Never infer a language for an automatic multi-track selection.
+    if (multiple && !requestId) return;
+    const locale = multiple ? transcriptLocale(availableTracks, track) : "";
     const current = () => enabled && videoId === extractYtVideoIdFromLocation() &&
       requestId === (selection?.id || 0) && capturedForVideo !== videoId;
 
@@ -40,7 +43,7 @@ export function createYoutubeMainHook() {
       const timeout = setTimeout(() => controller.abort(), 7000);
       let events = [];
       try {
-        events = await fetchWatchTranscript(videoId, controller.signal);
+        if (!multiple || locale) events = await fetchWatchTranscript(videoId, controller.signal, locale);
       } catch {
         // Report an unavailable transcript only if this request is still active.
       } finally {
@@ -72,6 +75,20 @@ export function createYoutubeMainHook() {
     );
   }
 
+  function setPlayerTrack(player, track) {
+    // Player options use vss_id. Passing just the language can select the
+    // creator track even when the user picked ASR in the same language.
+    let option;
+    try {
+      const list = player.getOption?.("captions", "tracklist", { includeAsr: true });
+      option = list?.find(t => t.languageCode === track.languageCode &&
+        (t.kind === "asr") === !!track.isAuto && (!track.vssId || (t.vss_id || t.vssId) === track.vssId));
+    } catch {}
+    player.setOption("captions", "track", option || {
+      languageCode: track.languageCode, vssId: track.vssId, vss_id: track.vssId, kind: track.isAuto ? "asr" : ""
+    });
+  }
+
   function triggerPlayerCaptions(track) {
     const player = getYtPlayer();
     if (!enabled || !player) return;
@@ -80,7 +97,7 @@ export function createYoutubeMainHook() {
     try {
       if (typeof player.loadModule === "function") player.loadModule("captions");
       if (track && typeof player.setOption === "function") {
-        player.setOption("captions", "track", { languageCode: track.languageCode, vssId: track.vssId });
+        setPlayerTrack(player, track);
       }
     } catch {}
 
@@ -94,7 +111,7 @@ export function createYoutubeMainHook() {
       } else if (ccBtn && capturedForVideo !== expectedVid) {
         try {
           if (track && typeof player.setOption === "function") {
-            player.setOption("captions", "track", { languageCode: track.languageCode, vssId: track.vssId });
+            setPlayerTrack(player, track);
           } else {
             ccBtn.click();
             setTimeout(() => {
@@ -155,7 +172,7 @@ export function createYoutubeMainHook() {
         isDefault: idx === defaultIdx
       }));
 
-      singleTrack = mappedTracks.length === 1;
+      availableTracks = mappedTracks;
       postToPage({ type: "LT_CAPTIONS_DATA", videoId: currentVideoId, tracks: mappedTracks });
       if (mappedTracks.length > 0) {
         const preferred =
@@ -220,7 +237,7 @@ export function createYoutubeMainHook() {
         if (selection?.videoId !== vid) selection = null;
         if (vid === lastVideoId) return;
         cancelTranscript();
-        singleTrack = false;
+        availableTracks = [];
         if (!vid) {
           ytExtractToken++;
           lastVideoId = null;

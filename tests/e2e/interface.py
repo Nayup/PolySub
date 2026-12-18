@@ -86,6 +86,7 @@ def run(ctx):
         assert sizes == [width, width], (width, sizes)
     search = pop.locator("#sub-search-input")
     search.fill("car")
+    expect(row.locator(".lt-sub-orig mark")).to_have_text("car")
     opt.locator('[data-tab="appearance"]').click()
     opt.locator("#ap-show-phonetic").uncheck()
     expect(row.locator(".lt-sub-phon")).to_have_count(0)

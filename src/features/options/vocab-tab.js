@@ -1,3 +1,5 @@
+import { confirmChange } from "./confirm-dialog.js";
+import { icon } from "../ui-shared/icons.js";
 import { restrictCloud } from "../../core/constants.js";
 import { saveErrorKey } from "../../core/save-feedback.js";
 import { inferSpeechLang } from "../../core/language.js";
@@ -20,6 +22,11 @@ function buildTimestampUrl(rawUrl, timeSec) {
 export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSavedWords, sendBgMessage, showToast, t }) {
   const vocabSearchEl = document.getElementById("vocab-search");
 
+  const study = document.getElementById("btn-study");
+  study.addEventListener("click", () => {
+    study.setAttribute("aria-pressed", String(study.getAttribute("aria-pressed") !== "true"));
+    render();
+  });
   const pageSize = 50;
   let page = 0;
   let revision = 0;
@@ -41,11 +48,14 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
 
     if (countEl) countEl.textContent = `${filtered.length} ${t("vb_count_suffix")}`;
     container.textContent = "";
+    study.disabled = !list.length;
+    document.getElementById("btn-clear-vocab").disabled = !list.length;
+    document.getElementById("btn-export-csv").disabled = !list.length;
 
     if (filtered.length === 0) {
       const empty = document.createElement("div");
-      empty.className = "provider-card";
-      empty.textContent = t("vb_empty");
+      empty.className = "vocab-empty";
+      empty.append(icon("book"), t(store.vocabSearchQuery ? "empty_search" : "vb_empty"));
       container.appendChild(empty);
       return;
     }
@@ -78,6 +88,7 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
       const w = document.createElement("span");
       w.className = "vocab-word";
       w.textContent = item.word;
+      top.className = "vocab-title";
       top.appendChild(w);
       if (item.phonetic) {
         const ph = document.createElement("span");
@@ -88,7 +99,21 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
       const mean = document.createElement("div");
       mean.className = "vocab-mean";
       mean.textContent = item.meaning;
-      left.append(top, mean);
+      left.append(top);
+      if (study.getAttribute("aria-pressed") === "true" && item.meaning) {
+        const reveal = document.createElement("button");
+        reveal.className = "vocab-reveal";
+        mean.hidden = true;
+        reveal.setAttribute("aria-expanded", "false");
+        reveal.textContent = t("show_meaning");
+        reveal.addEventListener("click", () => {
+          mean.hidden = !mean.hidden;
+          reveal.setAttribute("aria-expanded", String(!mean.hidden));
+          reveal.textContent = t(mean.hidden ? "show_meaning" : "hide_meaning");
+        });
+        left.append(reveal);
+      }
+      left.append(mean);
       if (item.sentence) {
         const sent = document.createElement("div");
         sent.className = "vocab-sent";
@@ -102,7 +127,9 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
         link.href = jumpHref;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        link.textContent = t("vb_jump_video");
+        const secs = Math.floor(item.timeSec || 0);
+        const stamp = secs > 0 ? " " + Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0") : "";
+        link.append(icon("play"), t("vb_jump_video") + stamp);
         left.appendChild(link);
       }
 
@@ -110,15 +137,15 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
       btns.className = "vocab-btns";
       const speak = document.createElement("button");
       speak.setAttribute("aria-label", t("speak_action") + " " + item.word);
-      speak.className = "pill-btn";
-      speak.textContent = "🔊";
+      speak.className = "icon-btn";
+      speak.append(icon("speaker"));
       speak.addEventListener("click", () => {
         speakText(item.word, inferSpeechLang(item.word, item.lang || ""), { sendBgMessage, localOnly: restrictCloud(store.settings) });
       });
       const del = document.createElement("button");
       del.setAttribute("aria-label", t("delete_action") + " " + item.word);
-      del.className = "pill-btn danger";
-      del.textContent = "✕";
+      del.className = "icon-btn danger";
+      del.append(icon("trash"));
       del.addEventListener("click", async () => {
         try {
           await deleteSavedWord(item.word, item.savedAt);
@@ -142,7 +169,9 @@ export function createVocabTab({ store, getSavedWords, deleteSavedWord, clearSav
   }
 
   document.getElementById("btn-clear-vocab")?.addEventListener("click", async () => {
-    if (!window.confirm(t("vb_confirm_clear"))) return;
+    if (!await confirmChange({
+      title: t("vb_clear"), message: t("vb_confirm_clear"), accept: t("vb_clear"), destructive: true
+    })) return;
     try {
       await clearSavedWords();
       render();
