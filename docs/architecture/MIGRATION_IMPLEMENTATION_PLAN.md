@@ -3,7 +3,7 @@
 > **Loại tài liệu:** Kế hoạch triển khai chuyển đổi kiến trúc (Execution-Ready Specification cho Coding Agents — **Approved Decisions v3.1**)  
 > **Ngày lập & chốt quyết định:** 16/12/2026  
 > **Kiến trúc đích:** **Modular + Feature-based Architecture + Registry Pattern + Thin Chrome Platform Layer + `esbuild`**  
-> **Cơ sở tham chiếu:** [ARCHITECTURE_AUDIT.md](file:///e:/Workspace/DuazTube/Duaztube-chromium/docs/architecture/ARCHITECTURE_AUDIT.md) và mã nguồn thực tế phiên bản `2.1.0`  
+> **Cơ sở tham chiếu:** [ARCHITECTURE_AUDIT.md](ARCHITECTURE_AUDIT.md) và mã nguồn thực tế phiên bản `2.1.0`\
 > **Trạng thái:** Đã chốt 4 quyết định kiến trúc — **CHỈ cập nhật tài liệu, CHƯA bắt đầu PR-1, KHÔNG chỉnh sửa source code**
 
 ---
@@ -89,7 +89,7 @@ Kết quả rà soát trực tiếp toàn bộ 8 file JS (`background.js`, `cont
 ### 3.1. Cấu trúc thư mục đích
 
 ```text
-Duaztube-chromium/
+PolySub-chromium/
 ├── manifest.json                         # Nguồn manifest gốc (template đưa vào dist/manifest.json)
 ├── package.json                          # Thêm esbuild (devDependency duy nhất) & scripts build/watch/test
 ├── scripts/

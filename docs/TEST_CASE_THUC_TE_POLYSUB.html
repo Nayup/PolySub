@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PolySub · Kiểm thử thực tế</title>
+<style>
+:root{--ink:#102939;--muted:#536879;--line:#d7e2e7;--teal:#00685e;--mint:#5de3d0;--ice:#effaf8;--soft:#f4f7f9}
+*{box-sizing:border-box}
+body{margin:0;background:white;color:var(--ink);font:16px/1.52 "Segoe UI",system-ui,sans-serif}
+button,select,textarea,input{font:inherit;color:inherit}
+button,summary,select{cursor:pointer}
+button,input,select,textarea{border:1px solid #b8c9d2;border-radius:7px;background:white;padding:8px 12px;min-width:0}
+button{font-weight:600}
+button:hover,select:hover{border-color:var(--teal);background:var(--ice)}
+:focus-visible{outline:3px solid #2378df;outline-offset:2px}
+aside :focus-visible{outline-color:var(--mint)}
+button:disabled{cursor:default;opacity:.5}
+[hidden]{display:none!important}
+h1,h2,h3,p,ol{margin:0}
+a{color:var(--teal);text-underline-offset:3px}
+svg{flex:none;vertical-align:middle}
+.wrap{display:grid;grid-template-columns:272px minmax(0,1fr);min-height:100vh}
+aside{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;scrollbar-width:thin;background:var(--ink);color:white;padding:24px 15px 16px}
+.brand,.bar,.tools,.score,.head,.filters,.actions,.heading,.foot{display:flex;align-items:center;gap:10px}
+.brand{font-weight:700;font-size:23px;padding-inline:10px;letter-spacing:-.6px}
+.brand small{margin-left:auto;font-weight:500;font-size:12px;letter-spacing:0;color:#bed1dc;white-space:nowrap}
+.tally{padding:23px 10px 20px}
+.bar,.score,.head,.heading,.foot{justify-content:space-between}
+.bar{font-size:14px;font-weight:600}
+#meter{display:flex;gap:1px;margin:10px 0;height:12px;overflow:hidden;border-radius:2px}
+#meter i{flex:1;background:#466174}
+#meter i[data-s="ok"]{background:var(--mint)}
+#meter i[data-s="no"]{background:#ff999f}
+#meter i[data-s="blocked"]{background:#ffcd7e}
+#meter i[data-s="skip"]{background:#bac5ff}
+.score{font-size:13px;color:#dbebf1;gap:8px;flex-wrap:wrap}
+.score b{margin-right:2px;color:var(--mint)}
+.score span:nth-child(2) b{color:#ff999f}
+.score span:nth-child(3) b{color:#ffcd7e}
+.score span:nth-child(4) b{color:#bac5ff}
+#nav button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:5px;text-align:left;background:none;border:0;color:#dbe8ed;font-size:14px;font-weight:500;padding:7px 10px;margin-bottom:2px}
+#nav button:hover{background:#1f4356}
+#nav button[aria-current]{background:#20505a;color:#9af8e8;font-weight:650}
+#nav small{font-variant-numeric:tabular-nums;opacity:.88;font-size:12px}
+#nav hr{border:0;border-top:1px solid #365464;margin:12px 10px}
+#scope{display:none}
+main{max-width:1160px;width:100%;margin:0 auto;padding:clamp(22px,3vw,46px) clamp(22px,4vw,68px) 55px;min-width:0}
+h1{font-size:clamp(28px,3vw,38px);line-height:1.2;letter-spacing:-1.2px}
+h2{font-size:23px;letter-spacing:-.5px}
+.head{align-items:flex-start;flex-wrap:wrap}
+#save{font-size:14px;color:var(--muted);margin-top:5px}
+#save.warn{color:#9e310d;font-weight:600}
+.primary{background:var(--teal);border-color:var(--teal);color:white;display:inline-flex;align-items:center;gap:7px}
+.primary:hover{background:#04534c}
+details{background:var(--soft);border-radius:9px;margin:23px 0 26px;padding:13px 17px}
+summary{font-weight:650;color:var(--teal)}
+details p,details li{font-size:15px;max-width:78ch}
+details ol{margin-top:12px;padding-left:23px}
+li+li{margin-top:6px}
+li::marker{color:var(--teal);font-weight:650}
+details h3{margin:18px 0 5px}
+code{font-size:14px;overflow-wrap:anywhere}
+.meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:15px 0}
+.meta label,.note{font-weight:600;font-size:14px}
+.meta input,textarea{display:block;width:100%;font-weight:400;margin-top:5px;resize:vertical}
+.meta input{font-size:15px}
+.heading{gap:7px;flex-wrap:wrap}
+#count{font-size:14px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.filters{margin:14px 0}
+.filters input{flex:1}
+.filters select,.filters input{font-size:15px;height:42px}
+#list{border-block:1px solid var(--line)}
+article+article{border-top:1px solid var(--line)}
+article{scroll-margin-top:15px}
+.row{display:flex;gap:8px;align-items:center;padding:0 3px}
+.toggle{display:flex;gap:13px;align-items:center;text-align:left;border:0;border-radius:0;background:none;flex:1;padding:16px 0}
+.toggle:hover{background:none;color:var(--teal)}
+.toggle svg{transition:transform .15s;color:var(--muted)}
+.toggle[aria-expanded=true] svg{transform:rotate(90deg);color:var(--teal)}
+.toggle[aria-expanded=true]{color:var(--teal)}
+.id{font-size:14px;color:var(--muted);font-weight:500;min-width:43px;text-align:left}
+.title{flex:1;overflow-wrap:anywhere;font-size:16px;line-height:1.4}
+.has-note .title::after{content:"Có ghi chú";display:inline-block;margin-left:9px;color:var(--muted);font-size:12px;font-weight:500}
+.priority{font-size:12px;color:var(--muted);font-weight:600}
+.row select{font-size:14px;font-weight:600;padding:6px 7px;border-color:transparent;background:var(--soft);color:#455a6a;max-width:120px}
+.row select[data-s=ok]{background:#daf7ee;color:#006149}
+.row select[data-s=no]{background:#ffeaeb;color:#a42436}
+.row select[data-s=blocked]{background:#fff1d7;color:#804505}
+.row select[data-s=skip]{background:#eeedff;color:#51439c}
+.row option{background:#fff;color:var(--ink)}
+.panel{padding:0 3px 20px 31px;font-size:15px}
+.need{color:var(--muted);max-width:80ch}
+.tools{flex-wrap:wrap;margin-top:10px;gap:7px 15px}
+.tools a,.tools button{font-size:14px;font-weight:600;color:var(--teal)}
+.tools button{background:white;border-color:#a9ccc8;padding:5px 10px}
+.tools button:hover{background:var(--ice)}
+.split{display:grid;grid-template-columns:1.13fr 1fr;gap:20px;margin:16px 0;align-items:start}
+.split ol{padding-left:22px;margin-top:5px}
+h3{font-size:15px;font-weight:700}
+.expect{background:var(--ice);padding:12px 16px;border-left:3px solid #3ba99b;border-radius:0 6px 6px 0}
+.expect h3{color:var(--teal);margin-bottom:5px}
+textarea{min-height:62px;font-size:15px}
+.actions{justify-content:flex-end;margin-top:10px}
+.actions button,.foot button{font-size:14px}
+#empty{padding:25px 0}
+.foot{margin-top:20px;color:var(--muted);font-size:14px;flex-wrap:wrap}
+.foot button{border:none;text-decoration:underline;text-underline-offset:3px}
+#reset{color:#913246}
+@media(max-width:1080px){
+  .wrap{grid-template-columns:250px minmax(0,1fr)}
+  main{padding-inline:25px}
+  aside{padding-inline:9px}
+  .split{grid-template-columns:1fr;gap:13px}
+}
+@media(max-width:850px){
+  .wrap{display:block}
+  aside{position:static;height:auto;padding:13px 20px 16px}
+  .brand{padding:0;font-size:20px}
+  .brand svg{width:28px;height:28px}
+  .tally{padding:10px 0 12px}
+  #meter{margin:6px 0;height:8px}
+  #nav{display:none}
+  #scope{display:block;width:100%;background:#204456;color:white;border-color:#466174}
+  main{padding:22px 20px 36px}
+  details{margin:18px 0}
+}
+@media(max-width:580px){
+  .head{align-items:center}
+  .head>div{width:100%}
+  .head>button{flex:1;justify-content:center}
+  .meta{grid-template-columns:1fr}
+  .panel{padding-left:0}
+  .toggle{display:grid;grid-template-columns:15px auto 1fr;gap:5px 7px}
+  .title{grid-column:1/-1;grid-row:2;font-size:15px}
+  .priority{grid-row:1;grid-column:3}
+  .row{align-items:flex-start;position:relative;display:block}
+  .row select{position:absolute;right:0;top:7px;font-size:13px}
+  .toggle{width:100%;padding-top:12px}
+  .toggle .id{min-width:auto}
+  .filters{flex-wrap:wrap;gap:7px}
+  .filters input{flex-basis:100%}
+  .filters select{flex:1;padding-inline:6px;font-size:14px}
+  h2{font-size:20px}
+  .score{justify-content:flex-start;gap:4px 12px}
+}
+@media(prefers-reduced-motion:reduce){.toggle svg{transition:none}}
+</style>
+</head>
+<body>
+<noscript>Hãy bật JavaScript và mở lại tệp trong Chrome, Edge hoặc Brave để dùng bảng kiểm.</noscript>
+<div class="wrap">
+<aside>
+  <div class="brand">
+    <svg viewBox="0 0 64 64" width="35" height="35" aria-hidden="true">
+      <rect width="64" height="64" rx="16" fill="#5de3d0"/>
+      <path fill="#0c2131" d="M11 20a6 6 0 0 1 6-6h30a6 6 0 0 1 6 6v19a6 6 0 0 1-6 6H30l-12 9v-9h-1a6 6 0 0 1-6-6z"/>
+      <path fill="#f4fffc" d="M20 22h24v5H20zM20 32h9v5h-9z"/>
+      <path fill="#5de3d0" d="M33 32h11v5H33z"/>
+    </svg>
+    PolySub <small>v2.1.0</small>
+  </div>
+  <div class="tally">
+    <div class="bar"><span>Toàn bộ đợt thử</span><span id="done"></span></div>
+    <div id="meter" aria-hidden="true"></div>
+    <div id="stats" class="score" aria-live="polite"></div>
+  </div>
+  <nav id="nav" aria-label="Nhóm ca kiểm thử"></nav>
+  <select id="scope" aria-label="Chọn nhóm ca kiểm thử"></select>
+</aside>
+<main>
+  <div class="head">
+    <div>
+      <h1>Kiểm thử thực tế</h1>
+      <p id="save" role="status"></p>
+    </div>
+    <button class="primary" id="export" title="Xuất mọi ca, kể cả những ca đang ẩn">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+      Xuất CSV
+    </button>
+  </div>
+  <details id="guide">
+    <summary>Chuẩn bị, video và tệp mẫu</summary>
+    <ol>
+      <li>Dùng hồ sơ trình duyệt riêng cho lần thử. Nếu đã cài đúng bản PolySub, chuyển sang bước 2. Để thử mã mới, trong <code>PolySub-chromium</code> dùng Node.js 24, chạy <code>npm ci</code> nếu chưa có thư viện, rồi <code>npm run build</code>. Vào <code>chrome://extensions</code>, bật Developer mode, chọn Load unpacked và trỏ tới <code>dist/</code>. Nếu đã nạp thư mục này, bấm tải lại tiện ích. Tải lại các tab video.</li>
+      <li>Mở ca đầu trong <b>Chạy nhanh</b>. Dùng phần này ở một cửa sổ riêng, mở popup PolySub bằng biểu tượng tiện ích trên tab video. Tách popup thành cửa sổ nổi khi cần xem đồng thời. Chờ quảng cáo kết thúc trước khi so mốc.</li>
+      <li>Trừ khi ca yêu cầu khác, dùng tốc độ 1×, Google, đích Tiếng Việt, bật Bản gốc và Bản dịch, tắt Tự dừng, Lặp câu và AI Sub. Sau mỗi ca trả lại thiết lập ban đầu. Dùng video công khai được phép xử lý. Dịch và tra cứu có thể gửi văn bản ra ngoài. AI Sub gửi âm thanh tới máy chủ đã chọn và có thể tốn phí.</li>
+    </ol>
+    <h3>Video gợi ý từ các lần thử trước</h3>
+    <p>A và B là hai video YouTube khác nhau. Có thể thay A bằng video tiếng Anh có CC dài hơn 8 phút 20 giây. Nếu liên kết hay CC thay đổi, dùng video tương đương và ghi lại URL thực tế.</p>
+    <div id="videos" class="tools"></div>
+    <h3>Tệp mẫu tạo ngay trên máy</h3>
+    <p>Gắn SRT hoặc VTT theo TE01. Dùng đồng hồ video để so chữ với tệp, vì lời mẫu không khớp âm thanh thật. Tệp JSON chỉ dùng ở Sao lưu và khôi phục trên hồ sơ thử. <b>Nhập sổ từ sẽ thay toàn bộ danh sách.</b></p>
+    <div id="files" class="tools"></div>
+    <h3>Cách ghi kết quả</h3>
+    <p>P0 là lượt chạy nhanh, P1 là các tình huống thường gặp, P2 cần thêm dữ liệu, quyền hoặc cấu hình. Mỗi ca có thể bao quát nhiều chức năng. Chọn <b>Đạt</b> khi đã đối chiếu đủ, <b>Lỗi</b> khi thấy sai, <b>Bị chặn</b> nếu thiếu điều kiện, <b>Bỏ qua</b> khi ngoài phạm vi. Chỉ Đạt và Lỗi được tính là đã chạy.</p>
+    <p>Với lỗi, ghi bước đầu tiên sai, URL và mốc giây, nội dung nhìn thấy, số lần lặp lại và tên ảnh minh họa. Ví dụ “DB01, A lúc 00:16 vẫn hiện river sau khi tua lùi, 2/3 lần, DB01.png”. Nếu đang lọc theo kết quả, ghi chú trước khi đổi trạng thái để ca không bị ẩn giữa chừng. Che khóa và thông tin riêng tư trước khi chia sẻ.</p>
+    <h3>Thông tin cho báo cáo CSV</h3>
+    <div class="meta">
+      <label>Ngày thử<input type="date" id="date"></label>
+      <label>Phiên bản hoặc mã bản dựng<input id="build" placeholder="Ví dụ 2.1.0 và mã commit"></label>
+      <label>Trình duyệt và hệ điều hành<input id="env" placeholder="Tên, phiên bản, hệ điều hành"></label>
+      <label>Người thử hoặc tên đợt<input id="tester" placeholder="Ví dụ Trước khi phát hành"></label>
+      <label>URL video A thực tế<input id="urlA" placeholder="Dán liên kết nếu đổi video"></label>
+      <label>URL video B thực tế<input id="urlB" placeholder="Dán liên kết nếu đổi video"></label>
+    </div>
+    <p>Mở một bản bảng kiểm tại một thời điểm. Tiến độ lưu theo hồ sơ và đường dẫn tệp nếu trình duyệt cho phép. Xuất CSV trước khi đổi máy, chuyển tệp, xóa dữ liệu trình duyệt hoặc tạo đợt mới. CSV gồm tất cả các ca và ghi chú. Không nhập khóa API vào bảng này.</p>
+    <div class="actions"><button id="closeGuide">Về danh sách</button></div>
+  </details>
+  <div class="heading"><h2 id="heading"></h2><span id="count" role="status"></span></div>
+  <div class="filters">
+    <input type="search" id="search" aria-label="Tìm trong tất cả các ca" placeholder="Tìm mã ca, thao tác hoặc ghi chú…">
+    <select id="priority" aria-label="Mức ưu tiên"><option value="">Mọi mức</option><option value="0">P0 · Chạy nhanh</option><option value="1">P1 · Thường gặp</option><option value="2">P2 · Mở rộng</option></select>
+    <select id="status" aria-label="Lọc kết quả"><option value="">Mọi kết quả</option></select>
+  </div>
+  <div id="list"></div>
+  <p id="empty" hidden>Không có ca phù hợp. <button id="clear">Xem tất cả</button></p>
+  <div class="foot">
+    <span>Chọn tên ca để xem thao tác và ghi kết quả.</span>
+    <button id="reset">Bắt đầu đợt mới</button>
+  </div>
+</main>
+</div>
+<template id="card">
+  <article>
+    <div class="row">
+      <button class="toggle" aria-expanded="false">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+        <span class="id"></span><span class="title"></span><span class="priority"></span>
+      </button>
+      <select></select>
+    </div>
+    <div class="panel" hidden>
+      <p class="need"></p>
+      <div class="tools"></div>
+      <div class="split">
+        <div><h3>Thao tác</h3><ol></ol></div>
+        <div class="expect"><h3>Kết quả mong đợi</h3><p></p></div>
+      </div>
+      <label class="note">Kết quả thực tế và bằng chứng
+        <textarea rows="2" placeholder="Ghi mốc giây, hiện tượng, số lần gặp hoặc lý do bị chặn…"></textarea>
+      </label>
+      <div class="actions">
+        <button class="next">Ca tiếp theo</button>
+      </div>
+    </div>
+  </article>
+</template>
+<script>
+"use strict";
+
+
+// Mã ca được giữ cố định để có thể đọc lại kết quả đã lưu.
+const groups = {
+  VD:"YouTube và Bilibili", DB:"Đồng bộ phụ đề", DK:"Điều khiển và luyện nghe",
+  PA:"IPA và phiên âm", TR:"Tra từ và câu", TV:"Từ vựng và ôn tập",
+  DV:"Dịch và API", TE:"Tệp phụ đề", LN:"Lời bài hát", AI:"AI Sub và Whisper",
+  HT:"Kiểu phụ đề", GD:"Giao diện và cài đặt", SL:"Sao lưu và khôi phục", Q:"Quyền và bộ nhớ đệm"
+};
+const cases = [];
+function add(id, level, title, need, steps, expect, tools = "") {
+  cases.push({ id, group: id.match(/^[A-Z]+/)[0], level, title, need, steps: steps.split("|"), expect, tools });
+}
+const en = "Đã gắn anh.srt với nguồn English vào A (TE01).";
+const long = "Video dài trên 8 phút 20 giây. Chỉ bật Bản gốc trước khi gắn dai.srt để tránh dịch hàng loạt.";
+const demo = "Chỉ dùng hồ sơ thử, đã xuất bản sao riêng. Nhập danh sách sẽ thay toàn bộ sổ từ.";
+const song = "Đã tìm được lời có mốc giờ cho một MV (LN01).";
+const asr = "Đã chạy được AI Sub theo AI02 hoặc AI03. Chọn video được phép xử lý, có tiếng nói rõ.";
+const net = "Dùng hồ sơ thử. Trong trang quản lý tiện ích, mở liên kết service worker của PolySub → Network. Xóa nhật ký trước khi thử.";
+
+// Chạy theo thứ tự này để dùng lại cùng video và dữ liệu trong một lượt ngắn.
+add("GD01",0,"Mở PolySub lần đầu",
+  "Dùng hồ sơ Chrome, Edge hoặc Brave riêng. Mở phần Chuẩn bị nếu chưa cài tiện ích.",
+  "Ghim PolySub lên thanh công cụ. Mở popup khi đang ở trang kiểm thử này.|Thử các nút điều khiển video. Mở Cài đặt và quay lại popup.",
+  "Popup hướng dẫn mở YouTube hoặc Bilibili. Các lệnh cần video bị vô hiệu hóa. Cài đặt mở được, không kẹt ở trạng thái đang kết nối.");
+add("VD01",0,"Xem video YouTube có phụ đề thật",
+  "Video A có CC tiếng Anh. Bật PolySub, Bản gốc và Bản dịch. Chọn Google, đích Tiếng Việt.",
+  "Mở A, chờ hết quảng cáo. Kiểm tra có English trong CC của YouTube.|Mở popup PolySub, ghi nguồn tự chọn rồi chọn English nếu cần. Xem ít nhất ba câu liên tiếp, đối chiếu lời nói và mốc trong danh sách.",
+  "Chỉ có một lớp PolySub. Câu tiếng Anh bám lời nói, bản dịch tiếng Việt thuộc đúng câu. Dòng đang phát trong popup khớp với video. Ghi riêng nếu nguồn có chữ nhưng dịch vụ dịch lỗi.","A");
+add("VD02",0,"Tắt ở trình phát, bật lại từ popup",
+  "A đang có phụ đề. Mở thêm video B ở tab khác.",
+  "Tắt PolySub bằng nút trong trình phát A.|Qua B, tải lại B rồi kiểm tra trạng thái trong popup. Bật lại từ popup B và trở về A.",
+  "Khi tắt, cả hai tab không còn lớp PolySub, kể cả sau khi tải lại. Khi bật, mỗi tab hiện lại phụ đề của chính nó khi đến câu có chữ. CC của trang có thể vẫn hiện.","A B");
+add("VD03",0,"Chuyển video khi phụ đề còn đang tải",
+  "Dùng hai video YouTube có lời khác nhau và có CC. Ghi một câu đặc trưng của từng video.",
+  "Trong A, bấm một video đề xuất ngay lúc PolySub đang nạp hoặc dịch, không mở tab mới.|Sau quảng cáo, xem ba câu rồi bấm Quay lại. Lặp một lần, mở lại popup sau mỗi lần đổi.",
+  "Đổi video sẽ bỏ câu cũ. Sau khi tải xong, tiêu đề, nguồn và câu đều thuộc video hiện tại. Không xuất hiện nút PolySub thứ hai hoặc câu của lần phát trước.","A");
+add("VD04",0,"Mở Shorts từ video thường rồi cuộn sang clip khác",
+  "Mở YouTube bằng A, vào Shorts trong cùng tab. Chọn Short có CC và dài trên 15 giây.",
+  "Mở cửa sổ nổi của PolySub, để Short phát qua vài câu.|Tạm dừng, kéo tới gần cuối rồi lùi về đầu. Cuộn sang Short khác, sau đó cuộn lại.",
+  "Câu trên video và dòng được đánh dấu cùng chạy theo Short đang thấy, không đứng ở giây 0 của video ẩn. Khi tua lúc dừng, video vẫn dừng. Không còn chữ của clip trước. Nếu thiếu CC, chạy VD05 riêng.","A");
+add("TE01",0,"Gắn phụ đề mẫu vào đúng tab đang dừng",
+  "Mở lại A và B ở hai tab video thường. Đưa A về 00:11 rồi tạm dừng. Tải anh.srt bên dưới.",
+  "Trong popup chọn nạp SRT/VTT hoặc mở Cài đặt → Nạp phụ đề.|Chọn anh.srt, nguồn English (en). Bấm Làm mới, chọn đúng tiêu đề A rồi Gắn vào tab đã chọn.|Quay về A và kiểm tra cả B. Giữ mẫu ở A cho các ca sau.",
+  "Báo “Đã nạp 8 câu”. A vẫn dừng ở 00:11 và hiện “The river runs through the city.” ngay cả khi phụ đề mạng đến sau. B giữ nguyên. Chỉ so chữ với tệp mẫu, bỏ qua lời nói thật.","anh A B");
+add("DB01",0,"Tua tiến, tua lùi và đi qua khoảng trống",en+" Tắt Lặp câu và Tự dừng.",
+  "Giữ video tạm dừng, kéo thanh thời gian lần lượt đến 00:01, 00:11, 00:16, 00:19 và 00:06.|Phát từ 00:11 đến 00:20. Đối chiếu dòng đang sáng trong cửa sổ nổi.",
+  "Lần lượt thấy “Good morning…”, “The river…”, trống, “I will read…”, “Pass me…”. Ở 00:16 lớp PolySub không còn câu cũ, không đánh dấu sai dòng. Tại 00:18 câu tiếp theo xuất hiện.","anh");
+add("PA01",0,"Xem ba dòng và đổi giọng IPA",en+" Có bản dịch tiếng Việt.",
+  "Dừng ở 00:06. Vào Kiểu phụ đề, bật Bản gốc, Phiên âm và Bản dịch.|Đổi Giọng IPA từ Anh – Mỹ sang Anh – Anh. Quan sát từ “schedule”, rồi tắt và bật lại riêng dòng Phiên âm.",
+  "Có ba dòng cùng nói về cốc nước và lịch. Phiên âm “schedule” đổi từ /ˈskɛdʒul/ sang /ˈʃɛdjuːl/ theo từ điển đi kèm. Ẩn IPA vẫn giữ nguyên hai dòng còn lại, video không nhảy vị trí.","anh");
+add("DK01",0,"Chuyển đúng một câu bằng chuột và phím",en+" Dùng phím mặc định, tắt Tự dừng và Lặp câu.",
+  "Bấm dòng 0:10 trong popup. Ngay khi phát, bấm Câu sau một lần rồi Câu trước một lần.|Đưa tiêu điểm ra khỏi ô nhập. Thử S hai lần, sau đó D rồi A, mỗi phím một lần khi câu đang hiện.",
+  "Từ “The river…” chuyển đến 0:18 rồi về 0:10. S dừng rồi phát tiếp. D và A cho cùng hai mốc như nút bấm, không nhảy hai câu một lần.","anh");
+add("DK02",0,"Lặp và nghe nhại một câu",en+" Đặt thời gian nghỉ 1 giây. Tắt Tự dừng.",
+  "Bật Lặp câu lúc đang phát câu 0:10. Đợi hai vòng, nhấn R để tắt.|Bật Tự dừng, bấm lại dòng 0:10. Đợi dừng và nhấn S một lần. Tắt Tự dừng sau khi thử.",
+  "Mỗi vòng nghỉ khoảng 1 giây gần 0:14 rồi phát lại từ 0:10. R tắt trạng thái lặp trong popup. Tự dừng giữ ở cuối câu và S phát lại đúng câu đó.","anh");
+add("TR01",0,"Tra và lưu từ ngay trên video",en+" Bật Bản gốc, đích Tiếng Việt, có mạng.",
+  "Cho phát từ 00:10. Bấm từ “river” khoảng giây 11 và ghi lại mốc thực tế.|Đợi có nghĩa, bấm ☆ rồi đóng bằng Esc.",
+  "Video dừng, hộp tra gần từ đã bấm hiển thị “river” với nghĩa phù hợp như “sông”. ☆ đổi thành ★ sau khi lưu thành công. Esc đóng hộp tra.","anh");
+add("TV01",0,"Ôn từ vừa lưu và mở lại đoạn video",
+  "Đã lưu “river” ở TR01. Ghi lại mốc khi lưu.",
+  "Vào Cài đặt → Từ vựng đã lưu, tìm RIVER. Đối chiếu câu chứa từ.|Bật Ôn tập, bấm Xem nghĩa, Ẩn nghĩa rồi Mở đoạn video. Kiểm tra cả địa chỉ liên kết.",
+  "Có một mục “river” với câu “The river runs through the city.”. Nghĩa ẩn rồi hiện đúng mục. Liên kết trỏ về A với t bằng số giây lúc lưu, ví dụ t=11. Tab mới có thể cần gắn lại SRT.");
+add("DV01",0,"Đổi ngôn ngữ khi đang xem",en+" Bật Bản dịch, dùng Google. Dừng ở 00:11.",
+  "Trong popup đổi Tiếng Việt sang Français. Đợi dịch xong rồi đổi về Tiếng Việt.|Đóng và mở lại popup, kiểm tra cả Cài đặt và câu trên video.",
+  "Bản dịch về con sông chuyển sang tiếng Pháp rồi về tiếng Việt. Bản gốc và thời điểm không đổi. Không có kết quả tiếng Pháp ghi đè sau cùng.","anh");
+add("TE02",0,"Tải SRT song ngữ và đọc lại nội dung",en+" Nguồn English, đích Tiếng Việt.",
+  "Mở Tải phụ đề. Nếu chưa đủ, bấm Dịch đủ cả video trước khi tải và đợi kết quả.|Chọn .SRT Song ngữ, Tải xuống ngay. Mở tệp vừa tải bằng trình soạn thảo.",
+  "Khi đủ 8/8, có 8 khối theo thứ tự. Khối 3 có mốc 00:00:10,000 --> 00:00:14,000, dòng gốc về con sông và dòng tiếng Việt. Câu chào đầu và cuối đều còn, dấu tiếng Việt đọc được.","anh");
+add("SL01",0,"Xuất bản sao lưu không kèm khóa",
+  "Hồ sơ thử có từ “river” và ít nhất một cài đặt đã chỉnh. Chỉ xem tệp trên máy.",
+  "Vào Sao lưu và khôi phục. Giữ ô Bao gồm API Key ở trạng thái bỏ chọn. Xuất JSON.|Mở tệp, tìm “river”, ltSettings và các tên trường khóa. Giữ riêng bản này trước khi thử nhập.",
+  "JSON có sổ từ và thiết lập đã lưu. Trong ltSettings không có geminiKey, groqKey, customKey. Không đính kèm bản sao vào báo lỗi vì tệp có thể chứa thông tin riêng.");
+
+
+add("VD05",1,"Đối chiếu đồng hồ Shorts bằng 30 câu đánh số",
+  "Short dài trên 30 giây. Tắt lặp và tự dừng. Nạp short.srt như TE01, chỉ bật Bản gốc.",
+  "Mở cửa sổ nổi, bấm bằng chuột vào dòng 0:02 rồi để chạy tới 0:15.|Dừng và kéo lùi tới giữa giây 4 rồi tiến tới giữa giây 20.",
+  "00:02 hiện Short 03, 00:15 hiện Short 16, sau khi tua là Short 05 rồi Short 21. Danh sách tự cuộn để luôn thấy câu đang phát sau cú bấm chuột.","short");
+add("VD06",1,"Giữ lựa chọn trong khi tải nguồn mới",
+  "A hoặc video có ít nhất hai ngôn ngữ CC do tác giả cung cấp.",
+  "Dừng ở đoạn có lời. Chọn nguồn khác tiếng Anh rồi đóng và mở lại popup ngay.|Bấm trình phát, đợi tải xong. Đổi nhanh qua hai nguồn rồi trở lại nguồn vừa chọn.",
+  "Bộ chọn giữ lựa chọn cuối cùng khi đang chờ. Khi có dữ liệu, cả danh sách và lớp chữ theo đúng nguồn cuối, không tự quay về nguồn mặc định.","A");
+add("VD07",2,"Phân biệt phụ đề tác giả và tự động cùng tiếng",
+  "Video có hai nguồn cùng ngôn ngữ, ví dụ tiếng Hàn thủ công và tự động. Tìm trước chỗ khác chữ hoặc mốc giữa hai nguồn.",
+  "Chọn lần lượt từng nguồn tại chỗ khác nhau. Mở lại popup sau mỗi lần.|Nếu YouTube trả danh sách trống, so với bản chép lời công khai của đúng video và tiếng đã chọn.",
+  "Nhận diện được hai lựa chọn. Dữ liệu hiển thị phải thuộc nguồn yêu cầu. Khi thiếu dữ liệu phân biệt, không gán nhầm bản thủ công cho nguồn tự động. Ghi Bị chặn nếu không có video phù hợp.");
+add("VD08",1,"Từ video có CC sang video không có CC",
+  "Xác nhận video thứ hai không có CC, chưa bật AI Sub hay tìm lời.",
+  "Từ video đang có phụ đề, chuyển đến video thứ hai. Đợi tải xong và mở popup.|Gắn anh.srt ở 00:01, sau đó đổi sang video khác.",
+  "Không còn câu cũ. Popup báo thiếu phụ đề hoặc hướng dẫn nạp tệp. Có thể dùng SRT trên video không CC. Đổi video lần nữa thì SRT không đi theo.","anh");
+add("VD09",1,"Đọc phụ đề Bilibili khi phát và khi dừng",
+  "Chọn video Bilibili có phụ đề bật được từ trang. Nếu cần, dùng tài khoản được phép xem.",
+  "Bật phụ đề của trang, bật PolySub và chọn nguồn có sẵn. Dừng giữa câu, đổi đích Việt sang Pháp.|Phát tiếp rồi tua lùi. Nếu có hai nguồn, đổi qua lại nhanh và dừng ở nguồn thứ hai. Trả đích về Việt.",
+  "Lời khớp với nguồn đang chọn. Bản dịch cập nhật ngay lúc dừng, không lặp lớp chữ. Sau khi đổi nhanh, kết quả đến chậm không lấn nguồn mới.","BL");
+add("VD10",2,"Video nhúng trên trang có hai trình phát",
+  "Trang có hai khung YouTube nhúng, phân biệt được nội dung của từng khung.",
+  "Phát một khung, mở popup và xác định video mà popup đang kết nối.|Bấm dừng, phát và Câu sau mỗi nút một lần. Mở lại popup.",
+  "Mỗi lệnh chỉ chạy một lần trên khung đang kết nối. Khung còn lại không bị điều khiển. Mở lại không phát lại lệnh trước.");
+add("VD11",2,"Thử Live và trang tập phim Bilibili",
+  "Dùng lần lượt YouTube /live/ có thể tua và Bilibili /bangumi/play/ truy cập được. Ghi từng URL và kết quả riêng.",
+  "Trên từng trang, xem popup có nhận đúng video. Với trình phát có mốc 0, gắn anh.srt rồi đưa về 00:11.|Chuyển tập hoặc rời trang và mở video khác.",
+  "Trình phát nhận lệnh và hiện đúng câu ở mốc có thể tua. Phụ đề không tràn sang video kế. Nếu Live không cho về 00:11, ghi rõ giới hạn, không suy ra đã lấy được CC trực tiếp.","anh");
+
+add("DB02",1,"Kiểm tra đủ bảy tổ hợp hiển thị",en+" Tại 00:11 đã có cả IPA và bản dịch.",
+  "Trong popup → Kiểu phụ đề, lần lượt thử chỉ Gốc, chỉ Phiên âm, chỉ Dịch.|Thử Gốc + Phiên âm, Gốc + Dịch, Phiên âm + Dịch và cả ba. Thử bỏ chọn dòng cuối cùng.",
+  "Trên video chỉ có các dòng đã bật, đổi ngay tại cùng vị trí. Không thể tắt hết cả ba bằng bộ chọn. Trả về Gốc + Dịch.","anh");
+add("DB03",1,"CC của trang trong khoảng PolySub thiếu câu",
+  "Bật CC YouTube và Tự động ẩn phụ đề gốc. Tìm một mốc có CC thật.",
+  "Chỉnh thời gian một câu SRT để phủ mốc đó, gắn và dừng tại mốc thử.|Gắn lại tệp với câu này dời khỏi mốc, tạo khoảng trống trong khi CC YouTube vẫn có chữ. Thử tắt PolySub rồi bật lại.",
+  "CC gốc được ẩn khi có câu thay thế. Khi PolySub trống hoặc tắt, CC đã bật của YouTube có thể hiện lại. Nếu YouTube cũng không có chữ tại đó, chọn mốc khác.","anh");
+add("DB04",1,"Tô sáng ở ba tốc độ và khi trở lại tab",en+" Bật Lyric Glow, tắt Tự dừng.",
+  "Xem đoạn 00:05–00:14 ở 0,5×, 1× và 2×.|Trở về 1×. Đổi tab khi đang phát 00:10, trở lại khoảng 00:20 rồi tua lùi.",
+  "Từ được tô lần lượt trong giới hạn mỗi câu, bắt đầu lại theo câu mới. Trở lại tab thấy câu ứng với đồng hồ hiện tại. SRT không có mốc từng từ nên không chấm theo âm thanh video.","anh");
+add("DB05",1,"Tua qua phụ đề thưa và đoạn nhạc dài",
+  "Dùng MV có hai câu cách xa nhau. Ghi hai mốc thật trong danh sách và một điểm giữa không có chữ.",
+  "Tua từ trước câu đầu tới khoảng trống, tới câu sau rồi lùi về câu đầu.|Lặp lại sau khi đổi tùy chọn gộp mảnh câu ngắn, nạp lại nguồn để so sánh.",
+  "Tại hai mốc có đúng lời, khoảng trống dài không giữ chữ. Không gộp xuyên qua đoạn nhạc dài. Dùng các mốc của nguồn hiện tại khi so sánh.","MV");
+add("DK03",1,"Tìm trong bản gốc, dịch và phiên âm",en+" Hiện cả ba dòng, đã có kết quả.",
+  "Tìm “GOOD MORNING”, một từ chỉ có ở bản dịch rồi một đoạn IPA sao chép từ danh sách.|Tìm “zzzz987”, sau đó xóa truy vấn và bấm câu 0:38.",
+  "Lần đầu có hai câu tại 0:00 và 0:38. Từ khớp được tô sáng. Chuỗi lạ cho kết quả trống. Xóa truy vấn trả đủ 8 câu và bấm dòng cuối phát đúng lần chào thứ hai.","anh");
+add("DK04",1,"Cuộn danh sách dài và tìm trên cả 250 câu",long,
+  "Dừng ở 00:00. Gắn dai.srt với nguồn English rồi mở popup. Cuộn xuống cuối và bấm nạp thêm hai lần.|Tìm “Lesson”, sau đó “Lesson 249”. Bấm kết quả và xóa tìm kiếm.",
+  "Danh sách lần lượt đến 120, 200 rồi 250. Tìm “Lesson” báo 200+ / 250, tìm riêng 249 có đúng một dòng. Dòng 249 nhảy tới 08:16.","dai");
+add("DK05",1,"Cửa sổ nổi bám đúng tab sau khi bấm một câu",long+" Mở B ở tab khác.",
+  "Gắn dai.srt vào A và tách cửa sổ nổi từ A. Xóa tìm kiếm và bấm bằng chuột dòng 0:04. Đợi chạy qua hơn một màn hình câu.|Kéo video A tới 06:00 rồi về 00:10. Sang B đang phát, đợi cửa sổ nổi hiện dữ liệu B rồi bấm dừng ở đó.",
+  "Dòng sáng tự cuộn theo A kể cả sau cú bấm và cú tua xa. 06:00 là Lesson 181, 00:10 là Lesson 006. Sau khi đổi tab, cửa sổ nổi theo B và lệnh dừng chỉ tác động đến B.","dai B");
+add("DK06",1,"Gõ tiếng Việt và đổi bộ phím UniKey",en+" Có thể bật bộ gõ Telex nếu đang dùng.",
+  "Gõ “asdr” trong ô tìm của YouTube, ô bình luận và ô tìm phụ đề, không gửi bình luận.|Trong Tổng quan chọn Không dính UniKey. Ra khỏi ô nhập, thử lần lượt các phím [, \\, ] và dấu nháy đơn. Tắt phím tắt rồi thử lại. Khôi phục A, S, D, R.",
+  "Khi đang gõ, PolySub không tua, dừng hoặc bật lặp. Bộ mới lần lượt điều khiển câu trước, phát/dừng, câu sau và lặp. Tắt phím tắt thì PolySub bỏ qua chúng.","anh");
+add("DK07",1,"Đi từ danh sách tới hộp tra bằng bàn phím",en+" Bật Bản gốc.",
+  "Dùng Tab đến một câu trong popup. Dùng ↑ ↓ rồi Enter để tua.|Ở danh sách, dùng → để chọn từ trên video, dùng ← → đổi từ. Nhấn Enter để tra rồi Esc.",
+  "Enter đầu tiên tua đến đúng câu. Có dấu chọn từ, hộp tra đúng từ. Đóng hộp trả tiêu điểm về từ vừa tra, không phát lệnh lần hai.","anh");
+
+add("PA02",1,"Đối chiếu read và live theo ngữ cảnh",en+" Chọn Anh – Mỹ và bật Phiên âm.",
+  "So “read” ở 00:19 và 00:24.|So “live” ở 00:29 và 00:34. Ghi phiên âm thực tế của bốn từ.",
+  "Theo từ điển Anh – Mỹ đi kèm, “will read” là /rid/, “He read…” là /rɛd/. “They live” là /lɪv/, “live concert” là /laɪv/.","anh");
+add("PA03",1,"Xem IPA tiếng Anh khi dịch trực tuyến lỗi",
+  "Hồ sơ thử không có khóa Gemini. Chọn Gemini, tắt dự phòng. Nạp anh.srt, nguồn English.",
+  "Bật Phiên âm và Bản dịch ở 00:06. Ghi hai trạng thái riêng.|Chuyển sang chỉ Phiên âm. Cuối ca trả về Google và dự phòng ban đầu.",
+  "Có IPA tiếng Anh ngay cả khi không có bản dịch. Thông báo lỗi dịch không bị dùng làm lời phụ đề. Chỉ bật Phiên âm vẫn xem được IPA.","anh");
+add("PA04",2,"Pinyin, Romaji và phiên âm tiếng Hàn",
+  "Cho phép dịch vụ phiên âm. Dùng anh.srt làm khung, mỗi lần thay toàn bộ chữ câu đầu bằng một mẫu.",
+  "Lần lượt thử 你好世界。 với Chinese, こんにちは世界。 với Japanese, 안녕하세요. với Korean. Gắn lại sau mỗi lần.|Dừng ở 00:01, chỉ bật Gốc + Phiên âm. Ghi kết quả từng tiếng.",
+  "Dòng gốc giữ đúng chữ mới. Khi có kết quả, dòng phiên âm dùng chữ Latin tương ứng, không lấy IPA tiếng Anh hoặc kết quả của lần trước. Ghi riêng nếu dịch vụ không hỗ trợ.","anh");
+add("TR02",1,"Phân biệt cụm từ và cả câu",en+" Hiện Bản gốc, dừng ở 00:01.",
+  "Bôi đen đúng “Good morning”, xem tiêu đề hộp tra rồi đóng.|Trên thanh công cụ phụ đề, bấm Tra cả câu.",
+  "Lượt đầu chỉ tra hai từ đã chọn. Lượt sau tra “Good morning everyone.”, có cả “everyone”.","anh");
+add("TR03",1,"Tra liên tiếp khi mạng chậm",en+" Chọn đoạn 00:06 chưa tra.",
+  "Bấm “glass” rồi “water” trước khi lần đầu xong. Quan sát đến khi ổn định.|Bấm “schedule” rồi đóng hộp ngay khi đang chờ. Đợi phản hồi.",
+  "Kết quả cuối thuộc “water”. Không hiển thị nghĩa của “glass” dưới tiêu đề mới. Hộp đã đóng không tự mở lại. Nếu cả hai trả tức thì, thử cặp từ mới.","anh");
+add("TR04",1,"Nghe phát âm và đọc ví dụ ở toàn màn hình",en+" Có thiết bị phát âm thanh và nguồn đọc khả dụng.",
+  "Vào toàn màn hình, tra “river” và bấm loa. Nếu có ví dụ, thử loa ví dụ.|Thoát toàn màn hình, thu nhỏ trình phát. Mở hộp tra sát mép rồi đóng.",
+  "Nghe đúng nội dung đã chọn. Tối đa hai ví dụ nếu có, hộp tra nằm trong vùng nhìn thấy và đóng được ở cả hai kích thước. Ghi riêng nếu thiếu giọng đọc.","anh");
+
+add("TV02",1,"Lưu trùng, lọc theo nghĩa và ngữ cảnh",
+  "Đã lưu river. Dùng bản sao anh.srt với River viết hoa ở câu 3.",
+  "Tra và lưu “River”, sau đó lưu thêm “water”.|Tìm theo river, một từ trong nghĩa đã lưu và cụm “through the city”. Tải lại trang Từ vựng.",
+  "Chỉ có một river bất kể hoa thường. Tìm theo ba cách đều ra đúng mục. Water là mục riêng và cả hai còn sau khi tải lại.","anh");
+add("TV03",1,"Xuất CSV khi đang lọc",
+  "Sổ thử đã có ít nhất hai mục. Ghi số mục khi không lọc.",
+  "Lọc còn một mục. Bấm Xuất CSV rồi mở tệp dạng UTF-8, dấu phẩy phân cột.|So số dòng dữ liệu, chữ tiếng Việt, nội dung câu và URL với sổ gốc.",
+  "Xuất toàn bộ sổ, mỗi mục có 6 cột Word, Phonetic, Meaning, Sentence, Language, VideoURL. Dấu phẩy và ngoặc kép trong câu không làm lệch cột.");
+add("TV04",2,"Lọc ở trang hai, xóa một mục và hủy xóa hết",demo,
+  "Nhập 51-tu.json qua Sao lưu và khôi phục, chỉ áp dụng khi đang ở hồ sơ thử. Sang trang 2, tìm “sample 001”.|Xóa riêng kết quả đó. Xóa bộ lọc, bấm Xóa toàn bộ rồi Esc. Sau khi kiểm tra, dùng khôi phục lần nhập gần nhất.",
+  "Ban đầu có 50 + 1 mục. Lọc cho đúng một mục trên trang đầu. Sau khi xóa còn 50, Esc giữ nguyên cả 50. Khôi phục đưa sổ về trước lần nhập.","tu");
+
+
+add("DV02",1,"Dịch thử khi cấu hình chưa lưu",
+  "Đang dùng Google. Chọn một dịch vụ khác có thể dùng, ví dụ Bing. Tắt dự phòng để biết chính xác dịch vụ đang thử.",
+  "Vào Trình dịch và API. Đổi dịch vụ, cấp đúng quyền nếu đồng ý, bấm Dịch thử câu mẫu trước khi lưu.|Kiểm tra lựa chọn ở popup. Sau đó bấm Lưu cấu hình dịch vụ, mở lại trang và so với popup.",
+  "Có dấu hiệu bản nháp và phản hồi cho lần dịch thử. Popup chỉ chuyển sang cấu hình mới sau khi lưu thành công. Tải lại vẫn giữ lựa chọn. Trả về Google sau ca.");
+add("DV03",1,"Không dịch thừa khi cùng ngôn ngữ",en+" Tắt Phiên âm. Đặt đích English, nguồn English (en).",
+  "Bật Bản dịch và mở Tải phụ đề ở chế độ song ngữ. Đợi bộ đếm ổn định.|Đổi đích về Tiếng Việt và theo dõi bộ đếm lần nữa.",
+  "Các câu cùng tiếng được tính là bỏ qua, không báo lỗi dịch. Đổi đích sang Việt thì 8 câu chuyển sang bản dịch khi dịch vụ hoạt động.","anh");
+add("DV04",1,"Ưu tiên dịch quanh vị trí vừa tua",long+" Chọn Google, đích Việt, bật Chỉ dịch theo đoạn đang xem. Dùng mẫu lần đầu.",
+  "Gắn dai.srt với nguồn English vào video đang dừng ở 00:00 rồi bật Bản dịch. Kiểm tra tiến độ trong Tải phụ đề trước khi dịch hết.|Tua sang 06:00 và quan sát Lesson 181, sau đó lùi về 00:20.",
+  "Ban đầu chỉ một phần có kết quả. Nhóm quanh 06:00 được dịch khi tua tới. Trở về 00:20 hiện đúng Lesson 011 và bản dịch của nó. Không cần dịch hết 250 câu mới xem được.","dai");
+add("DV05",1,"Lỗi dịch, thử lại và chuyển dự phòng",
+  "Hồ sơ thử, nguồn English. Chọn Gemini khi chưa có khóa và tắt dự phòng. Chỉ thử với nội dung công khai.",
+  "Bật dịch cho anh.srt. Khi báo lỗi, mở Tải phụ đề và thử dịch tiếp.|Đặt Chỉ dự phòng sang Google rồi bấm Dịch lại. Kiểm tra dịch vụ đã dùng. Trả về Google và thiết lập dự phòng ban đầu.",
+  "Khi không có khóa và đã tắt dự phòng, có lỗi rõ ràng, bản gốc còn đọc được. Nếu Google khả dụng, lần sau có kết quả và báo dùng dự phòng, không chèn thông báo lỗi vào phụ đề.","anh");
+add("DV06",2,"Thử từng dịch vụ có tài khoản hoặc máy chủ",
+  "Chỉ dùng dịch vụ được phép. Chuẩn bị khóa thử hoặc máy chủ tương thích, tắt dự phòng. Mỗi lần dùng một nhà cung cấp.",
+  "Lặp với Google, Bing, MyMemory, Gemini, Groq Llama, Ollama và Custom nào bạn có. Chọn nguồn English rõ ràng cho MyMemory.|Dịch thử, lưu, nạp anh.srt rồi bấm Dịch lại. Ghi tên từng dịch vụ, mô hình, thời gian chờ và kết quả. Không ghi khóa.",
+  "Mỗi dịch vụ được thử trả đúng đích, đúng thứ tự câu và giữ thiết lập sau khi mở lại. Ghi riêng dịch vụ thiếu điều kiện. Không đánh dấu đã thử cho dịch vụ không có quyền truy cập.","anh");
+add("DV07",2,"Lời nhắc AI và cấu hình ở hai cửa sổ",
+  "Có mô hình AI dùng được. Ghi lại lời nhắc thử cũ nếu cần giữ.",
+  "Trong Lời nhắc AI, nhập “Dịch sang {{targetLang}}. Dùng cách nói thân mật.” và lưu. Tải lại để so.|Đổi đích ở popup rồi dịch lại. Trong Cài đặt, bấm Xóa về mặc định rồi tải lại.",
+  "Lời nhắc lưu nguyên mẫu. Bản dịch theo đích mới, không để lộ chuỗi {{targetLang}} trong phụ đề. Đặt lại bỏ nội dung tùy chỉnh, vẫn giữ đích vừa chọn.");
+
+add("TE03",1,"Đọc VTT có thẻ, dòng trùng mốc và mốc sai",
+  "Mở A ở đầu video. Tải bien.vtt bên dưới và gắn với nguồn English.",
+  "Xem số câu đã nạp. Dừng lần lượt ở 00:01, 00:04, 00:06 và 00:09.|Đối chiếu chữ trong popup và trên video với nội dung tệp.",
+  "Còn 3 câu. 00:01 là “First line.” không còn thẻ hoặc dấu người nói. 00:04 có “Blue sky. Clear water.” cùng dòng. 00:06 là “Last line.”, 00:09 trống. Dòng có mốc ngược bị bỏ.","bien A");
+add("TE04",1,"Từ chối dữ liệu sai và cho sửa lại",en+" Dừng ở 00:11.",
+  "Trong Nạp phụ đề, thử gắn ô trống rồi thử văn bản “không có mốc giờ”.|Chọn lại tệp mẫu hoặc dán nội dung hợp lệ, đổi “river” thành “train” rồi gắn lại.",
+  "Cả hai lần đầu báo tệp rỗng hoặc không hợp lệ và giữ nguyên nguồn cũ. Lần cuối nạp đủ 8 câu, vị trí 00:11 đổi thành “train”. Gắn lại bản chuẩn sau ca.","anh");
+add("TE05",1,"Chọn lại tab đích sau khi đóng video",
+  "Hồ sơ thử chỉ mở hai tab video A và B. Chuẩn bị anh.srt.",
+  "Làm mới danh sách tab, chọn B rồi đóng B trước khi gắn. Bấm Gắn vào tab đã chọn.|Làm mới, chọn A rồi gắn lại. Đóng cả A và B, làm mới thêm lần nữa.",
+  "Khi B đã đóng thì có lỗi kết nối, không tự gắn nhầm sang A. Chọn A rõ ràng thì thành công. Khi không còn tab, danh sách báo không tìm thấy video.","anh A B");
+add("TE06",1,"Xuất bốn định dạng còn lại từ chế độ chỉ gốc",
+  "Chỉ bật Bản gốc trước khi nạp anh.srt mới, chọn English → Tiếng Việt.",
+  "Xuất .SRT Chỉ ngoại ngữ. Chuyển sang .SRT Chỉ bản dịch và bấm Dịch đủ cả video trước khi tải.|Khi đủ 8/8, tải SRT dịch, VTT song ngữ và TXT. Mở lại từng tệp.",
+  "SRT gốc có 8 câu tiếng Anh. SRT dịch chỉ có bản dịch. VTT bắt đầu bằng WEBVTT, dùng dấu chấm ở phần giây và có hai dòng chữ mỗi mốc. TXT có cả hai tiếng và không chứa mốc giờ.","anh");
+add("TE07",1,"Tải bản dịch thiếu và ngăn dùng xác nhận cũ",
+  "Dùng DV04 để có một phần trong 250 câu đã dịch. Cần đồng thời có câu đã dịch và câu chờ. Mở cửa sổ nổi.",
+  "Chọn SRT Chỉ bản dịch → Tải xuống ngay. Đọc cảnh báo, chọn Tải bản chưa đầy đủ và kiểm tra tệp.|Lặp đến bước cảnh báo. Trước khi xác nhận, gắn anh.srt vào cùng tab hoặc đổi đích. Thử dùng xác nhận cũ nếu còn.",
+  "Lần đầu phải xác nhận, tệp chỉ chứa các câu đã dịch theo đúng mốc. Lần sau nút xác nhận cũ mất hiệu lực hoặc yêu cầu xem lại. Không tải nhầm tệp của nguồn mới.","dai anh");
+
+add("LN01",1,"Tìm lời theo MV và theo tên bài hát",
+  "MV công khai có lời đồng bộ, cho phép truy cập nguồn lời nếu đồng ý. Có thể thay MV gợi ý.",
+  "Mở Lời bài hát để tìm tự động. Ghi tên bài, nguồn và mốc câu đầu.|Nhập chính xác tên bài và nghệ sĩ, nhấn Enter rồi thử nút Tìm. Bấm một câu giữa bài để nghe đối chiếu.",
+  "Khi có kết quả, lời thuộc đúng bài và nhảy theo mốc. Nếu kho lời không có bài, ghi Bị chặn và thử MV khác. Không coi một kết quả trống là bằng chứng đồng bộ đúng.","MV");
+add("LN02",1,"Đẩy lời sớm, trễ và nhớ theo từng video",song,
+  "Bấm 0s, ghi mốc một câu sau giây 5. Bấm +0.5s hai lần rồi -1s. Đặt lại +1s.|Tải lại MV và tìm lại lời. Mở MV khác chưa chỉnh, sau đó quay về MV đầu.",
+  "Hai lần cộng làm câu xuất hiện trễ thêm 1 giây. Trừ 1 giây trả lại mốc ban đầu. Chỉ MV đầu nhớ mức +1 giây đã lưu.");
+add("LN03",2,"Phân biệt lưu 0 giây với Tự động",song+" Có thể so hai bản sao JSON trên máy.",
+  "Bấm 0s rồi xuất JSON không kèm khóa. Xem ltLyricsOffsets theo mã MV.|Bấm Tự động, xuất lần nữa và so hai tệp. Nếu đã bật SponsorBlock và có dữ liệu mở đầu, đối chiếu độ lệch tự động.",
+  "Lần đầu có giá trị 0 cho MV. Lần sau không còn mục thủ công đó. Hai lần vẫn có thể hiện cùng mốc khi không có độ lệch tự động.");
+add("LN04",1,"Chuyển video giữa lúc đang tìm lời",
+  "Mở MV mới chưa tìm trước đó và một video đề xuất có lời khác.",
+  "Trong cửa sổ nổi, tìm lời MV. Khi đang tìm, bấm video đề xuất trong cùng tab.|Chờ kết quả cũ về, kiểm tra tiêu đề và câu đang hiện. Thử tìm với chuỗi “zzzz-no-song-98765”.",
+  "Không gắn lời MV cũ sang video mới. Truy vấn không khớp có phản hồi khi không tìm thấy hoặc lỗi kết nối, không hiện trạng thái tìm mãi.","MV");
+
+add("AI01",1,"Chặn khởi động Whisper khi thiếu khóa",
+  "Hồ sơ thử chưa nhập khóa Groq. Chọn Groq Whisper, trình dịch Google, có quyền kết nối dịch vụ.",
+  "Mở video công khai có tiếng nói và bấm AI Sub. Theo dõi thông báo.|Mở lại popup và kiểm tra trạng thái AI Sub.",
+  "Có thông báo thiếu khóa Groq, AI Sub không giữ trạng thái đang nghe, nguồn cũ không bị thay bằng danh sách trống. Nếu từ chối quyền trước bước kiểm tra khóa, ghi Bị chặn.");
+add("AI02",2,"Nhận dạng giọng nói qua Whisper cục bộ",
+  "Có máy chủ Whisper tương thích trả về segments có mốc giờ. Chỉ bật Bản gốc, chọn video được phép xử lý.",
+  "Chọn Local Whisper, nhập URL của máy chủ thử, chọn đúng ngôn ngữ lời nói rồi lưu.|Mở tiếng, phát đoạn hội thoại 30 giây ở 1× và bật AI Sub. Đợi kết quả, kiểm tra danh sách rồi tắt AI Sub.",
+  "Máy chủ đã chọn nhận các đoạn âm thanh. Câu trả về có thứ tự theo thời gian phát, có thể tua lại để đối chiếu. Sau khi tắt không gửi thêm đoạn mới. Ghi riêng độ trễ và từ nhận sai.");
+add("AI03",2,"Nhận dạng giọng nói qua Groq",
+  "Chỉ khi có khóa thử, hạn mức và đồng ý gửi âm thanh công khai tới Groq. Chọn Google, tắt dự phòng.",
+  "Chọn Groq Whisper và đúng ngôn ngữ âm thanh. Lưu cấu hình, phát video rồi bật AI Sub.|Theo dõi ít nhất hai đoạn trong danh sách. Bật Bản dịch nếu đồng ý gửi văn bản đi dịch, sau đó tắt AI Sub.",
+  "Câu nhận dạng đi vào đúng khoảng thời gian. Nếu bật dịch, đích theo cấu hình dịch riêng. Ghi lỗi nhận dạng và lỗi dịch tách biệt.");
+add("AI04",2,"Tua xa khi đang thu và đổi tốc độ",asr,
+  "Phát mỗi đoạn khoảng 20 giây ở 0,5×, 1× rồi 2×. Khi đang thu, tua từ đầu tới đoạn khác hẳn sau phút thứ hai.|Chờ ít nhất hai lần nhận kết quả. Đối chiếu bằng cách phát lại đúng mốc, sau đó tắt AI Sub.",
+  "Không gắn câu dở trước khi tua vào mốc mới. Các câu đã ghi theo thời gian video. Nếu máy chủ quá chậm, ghi độ trễ và khoảng bị bỏ qua được thông báo.");
+add("AI05",2,"Tắt PolySub trong lúc AI Sub khởi động hoặc đang thu",asr,
+  "Bấm AI Sub rồi tắt PolySub ngay. Đợi qua thời gian khởi động thông thường, bật lại PolySub.|Thử tiếp khi đã nhận được câu đầu tiên. Kiểm tra trạng thái và nhật ký máy chủ hoặc Network trước và sau khi tắt.",
+  "Cả hai lần đều ngừng tạo yêu cầu thu mới. Bật lại PolySub không tự bật AI Sub. Kết quả đến muộn không được ghi vào nguồn khác.");
+
+
+add("HT01",1,"Chỉnh kiểu khi video đang dừng",en+" Bật cả ba dòng, dừng ở 00:11.",
+  "Ở popup, đổi cỡ gốc thành 34 px, màu IPA thành xanh và màu dịch thành vàng.|Vào Cài đặt → Kiểu phụ đề. So phần xem trước, chỉnh độ mờ nền, khoảng cách đáy và độ rộng tối đa. Mở lại popup.",
+  "Thay đổi tác động đúng dòng và đúng thuộc tính trên video. Các giá trị ở hai nơi khớp nhau, vẫn còn sau khi mở lại.","anh");
+add("HT02",1,"Kéo khung, toàn màn hình và trả lại vị trí",en+" Dừng tại câu dài ở 00:06.",
+  "Thu hẹp trình phát, kéo tay nắm đến sát mép trên và hai bên. Vào rồi thoát toàn màn hình.|Bấm Đặt lại vị trí kéo thả. Sau đó mới bấm Khôi phục mặc định cho kiểu phụ đề trên hồ sơ thử.",
+  "Khung không mất khỏi vùng video, không nhân đôi sau khi đổi kích thước. Đặt lại vị trí vẫn giữ kiểu chữ. Khôi phục kiểu trả về cỡ gốc 22 px, IPA 15 px, dịch 16 px.","anh");
+add("HT03",1,"Đổi khung, hiệu ứng từ và chuyển câu",en+" Xem qua ít nhất hai câu mỗi lần.",
+  "Đổi lần lượt Nền tối, Kính mờ cổ điển, Kính mờ xanh ngọc và Chữ viền điện ảnh.|Thử Lyric Glow, Karaoke Sweep, Bass Impact rồi Tắt. Thử chuyển câu Slide-Up, Fade Silk, Cascade Wave, Letter Expand rồi Tắt. Ghi tên kiểu lỗi.",
+  "Bốn kiểu phân biệt được, kiểu điện ảnh không có hộp nền. Mỗi lần đổi chỉ còn hiệu ứng vừa chọn. Khi cả hai đều tắt, chữ tĩnh và câu thay ngay, lựa chọn giữ khi mở lại.","anh");
+add("HT04",2,"Hai cửa sổ cùng đổi kiểu và giảm chuyển động",
+  "Mở đồng thời Cài đặt, video và cửa sổ nổi. Ghi thiết lập giảm chuyển động ban đầu của máy.",
+  "Đổi màu chữ gốc ở cửa sổ nổi và chỉnh cỡ chữ dịch ở Cài đặt ngay sau đó. Tải lại để so.|Bật giảm chuyển động của hệ thống hoặc mô phỏng prefers-reduced-motion trong DevTools của trang thử. Kiểm tra cuộn danh sách rồi hoàn nguyên.",
+  "Hai thay đổi khác trường đều còn. Khi giảm chuyển động, danh sách đến câu đang phát không cần cuộn mượt. Câu vẫn đổi đúng thời điểm.");
+add("GD02",1,"Đổi giao diện, ngôn ngữ và tìm cài đặt",
+  "Mở Tổng quan với giao diện tiếng Việt.",
+  "Chọn Classic rồi Starlight. Đổi ngôn ngữ giao diện qua Anh, Trung rồi về Việt. Mở lại popup và Cài đặt.|Tìm “Gemini”, sau đó “xyz987zzz”. Xóa truy vấn và thử lối tắt tới Trình dịch, ngôn ngữ đích và phím tắt.",
+  "Chủ đề và ngôn ngữ vừa chọn được giữ, không làm đổi ngôn ngữ dịch. Gemini dẫn tới cấu hình tương ứng. Chuỗi lạ báo trống, xóa tìm kiếm phục hồi danh mục và các lối tắt đi đúng mục.");
+add("GD03",1,"Dùng bàn phím trên cửa sổ hẹp",
+  "Mở Cài đặt ở chiều rộng khoảng 410 px, sau đó thử lại ở 1280 px.",
+  "Đi qua 7 trang cài đặt bằng Tab và Enter, thử cuộn tới nút cuối. Mở bộ chọn hiệu ứng từ.|Dùng Home, End, phím mũi tên và Enter. Mở lại, nhấn Esc. Trong popup thử Esc khi bảng Kiểu phụ đề đang mở.",
+  "Đọc được nhãn và bấm được nút chính ở cả hai kích thước. Lựa chọn đi đúng theo phím. Esc đóng từng lớp và tiêu điểm quay về nút mở.");
+
+add("SL02",1,"Từ chối tệp sai và hủy trước khi ghi",demo+" Sổ có ít nhất một mục.",
+  "Vào Sao lưu và khôi phục → Nhập từ file. Chọn loi.json, sau đó chọn rong.json.|Kiểm tra cảnh báo và vị trí tiêu điểm. Nhấn Esc, mở lại và bấm Hủy. Tải lại sổ từ.",
+  "Tệp lỗi bị từ chối. Danh sách rỗng phải cảnh báo sẽ xóa các mục, tiêu điểm bắt đầu tại Hủy. Esc và Hủy giữ nguyên số lượng và nội dung cũ.","loi rong");
+add("SL03",1,"Nhập một phần rồi hoàn tác ngay",demo+" Đặt đích Việt và ghi tên, số từ trước thử.",
+  "Nhập 51-tu.json. Đọc số thêm, thay, xóa rồi Áp dụng. Kiểm tra đích, chủ đề và sổ từ.|Bấm Khôi phục dữ liệu trước lần nhập gần nhất, xem lại rồi Áp dụng. Đóng và mở lại Cài đặt.",
+  "Sau nhập có đúng 51 mục mẫu, không cộng dồn sổ cũ. Đích và chủ đề không có trong tệp được giữ. Hoàn tác khôi phục đúng sổ ban đầu. PolySub chỉ giữ một bản phục hồi gần nhất.","tu");
+add("SL04",2,"Không ghi đè từ vừa lưu ở tab khác",demo+" Đã mở tab video để tra một từ chưa có trong sổ.",
+  "Chọn nhập 51-tu.json và dừng ở hộp xác nhận. Sang tab video, lưu từ mới, chờ hiện ★.|Quay lại hộp xác nhận cũ rồi bấm Áp dụng. Mở lại sổ từ.",
+  "Báo dữ liệu đã thay đổi và yêu cầu xem lại. Từ vừa thêm vẫn còn, sổ không bị thay bằng 51 mục mẫu.","tu");
+add("SL05",2,"Nhập cài đặt không cấp quyền đám mây",
+  "Hồ sơ thử dùng Ollama, tắt Cho phép dịch vụ đám mây khi dịch cục bộ. Đặt đích Việt. Trước khi thử, sao lưu riêng và không mở video cá nhân.",
+  "Nhập dich-phap.json có targetLang và yêu cầu bật đám mây. Xác nhận trên hồ sơ thử.|Mở lại Trình dịch và API, kiểm tra đích và tùy chọn đám mây. Hoàn tác ngay sau đó.",
+  "Đích chuyển sang tiếng Pháp. Tùy chọn đám mây vẫn tắt. Các trường vắng mặt được giữ nguyên. Hoàn tác trả đích về Việt.","phap");
+
+add("Q01",1,"Từ chối rồi cho phép một kết nối",
+  "Dùng hồ sơ mới, đang chọn Google, chưa cấp quyền cho Bing.",
+  "Trong popup đổi sang Bing và từ chối khi trình duyệt hỏi. Mở lại để kiểm tra.|Chọn lại Bing và chỉ cấp quyền nếu đồng ý. Dịch thử rồi trở lại Google.",
+  "Khi từ chối, có thông báo quyền và không báo lưu thành công, vẫn chọn Google. Sau khi cấp quyền có thể chọn và dùng Bing, không tự yêu cầu thêm quyền Whisper.");
+add("Q02",1,"Xóa bộ nhớ đệm mà giữ lại sổ từ",
+  "Hồ sơ thử có từ đã lưu. Đã dịch anh.srt một lần. Ghi số từ và ngôn ngữ đích.",
+  "Trong Trình dịch và API bấm Xóa bộ nhớ đệm dịch, chờ thông báo.|Kiểm tra sổ từ và cài đặt. Nạp lại tệp, bật dịch. Có thể quan sát yêu cầu mới ở Network của service worker.",
+  "Thông báo xóa đệm bản dịch và lời nhạc. Số từ, nội dung và thiết lập không đổi. Khi dịch lại, có thể lấy kết quả mới. Không yêu cầu chữ trên video đang mở biến mất ngay.","anh");
+add("Q03",2,"Không tự gửi câu khi chỉ xem bản gốc",net+" Chọn Google, tắt Phiên âm và Bản dịch.",
+  "Chỉ mở một video. Gắn anh.srt, sửa một câu thành nội dung thử mới. Phát và tua qua câu đó, không tra từ.|Bật Bản dịch để kiểm tra có yêu cầu cho câu mới. Tắt PolySub rồi chuyển video và quan sát yêu cầu mới.",
+  "Không tự gọi dịch vụ dịch khi chỉ có Bản gốc hoặc đã tắt PolySub. Khi chủ động bật dịch, thấy yêu cầu cho câu mới. Phân biệt yêu cầu tải CC của trang với yêu cầu dịch của tiện ích.","anh");
+add("Q04",2,"Thử dịch cục bộ khi máy chủ không đáp ứng",net+" Chọn Ollama trên localhost, tắt Cho phép dịch vụ đám mây khi dịch cục bộ. Không cần khóa thật.",
+  "Đặt dự phòng Google và chọn một mô hình thử không tồn tại. Dịch thử nội dung công khai, thử tìm lời và bật Groq Whisper.|Quan sát các đích gửi yêu cầu từ tiện ích. Sau ca trả về cấu hình cũ.",
+  "Dịch lỗi tại máy và không tự chuyển sang Google. Không gửi yêu cầu đến kho lời trực tuyến, không gửi âm thanh đến Groq. Whisper cục bộ chỉ chọn nơi xử lý âm thanh, cần thiết lập riêng nơi dịch văn bản.");
+add("Q05",2,"Phục hồi sau khi dịch vụ mất mạng",net+" Tắt dự phòng, dùng anh.srt và một câu sửa mới chưa từng dịch.",
+  "Trong DevTools của service worker, đặt Network thành Offline nếu hỗ trợ. Bấm Dịch lại, chờ thông báo rồi chuyển ngay về No throttling.|Bấm Dịch tiếp và thử lại các câu lỗi ở bảng tải hoặc Dịch lại. Kiểm tra vị trí 00:11.",
+  "Có phản hồi lỗi khi ngoại tuyến, bản gốc vẫn xem được. Khi có mạng, dịch chạy lại và khớp đúng câu. Nếu không mô phỏng được lỗi ở service worker, ghi Bị chặn.","anh");
+
+
+const videos = {
+  A:["Video A","https://www.youtube.com/watch?v=arj7oStGLkU"],
+  B:["Video B","https://www.youtube.com/watch?v=eIho2S0ZahI"],
+  BL:["Bilibili","https://www.bilibili.com/video/BV1xx411c7mD/"],
+  MV:["MV thử đồng bộ","https://www.youtube.com/watch?v=i7MtYfUhfiQ"]
+};
+function makeSrt(rows) {
+  const time = sec => new Date(sec * 1000).toISOString().slice(11,19) + ",000";
+  return rows.map(([start,end,text],i) =>
+    [i+1, time(start)+" --> "+time(end),text].join("\r\n")).join("\r\n\r\n") + "\r\n";
+}
+const pad = (n,width=2) => String(n).padStart(width,"0");
+const files = {
+  anh:["anh.srt", makeSrt([
+    [0,4,"Good morning everyone."],
+    [5,9,"Pass me a glass of water and check the schedule."],
+    [10,14,"The river runs through the city."],
+    [18,22,"I will read this book tomorrow."],
+    [23,27,"He read the entire novel in one sitting."],
+    [28,32,"They live in Tokyo."],
+    [33,37,"We watched a live concert tonight."],
+    [38,44,"Good morning everyone."]
+  ])],
+  bien:["bien.vtt","\uFEFFWEBVTT\n\n" + [
+    "00:00.000 --> 00:03.000 align:start\n>> <i>First</i> line.",
+    "00:03.000 --> 00:07.000\nBlue sky.",
+    "00:03.000 --> 00:05.000\nClear water.",
+    "00:05.000 --> 00:08.000\nLast line. <<",
+    "00:10.000 --> 00:08.000\nInvalid time."
+  ].join("\n\n")+"\n"],
+  short:["short.srt",makeSrt(Array.from({length:30},(_,i)=>[i,i+1,"Short "+pad(i+1)+"."]))],
+  dai:["dai.srt",makeSrt(Array.from({length:250},(_,i)=>[2*i,2*i+2,"Lesson "+pad(i+1,3)+". Listen and repeat."]))],
+  tu:["51-tu.json",JSON.stringify({ltSavedWords:Array.from({length:51},(_,i)=>({
+    word:"sample "+pad(i+1,3), meaning:"Từ mẫu số "+(i+1), lang:"en",
+    sentence:'She said, "Try again."  '+(i+1), savedAt:1700000000000+i
+  }))},null,2)],
+  loi:["loi.json",'{"ltSavedWords": ['],
+  rong:["rong.json",'{"ltSavedWords":[]}'],
+  phap:["dich-phap.json",JSON.stringify({ltSettings:{targetLang:"fr",allowCloudForLocal:true}},null,2)]
+};
+const $ = id => document.getElementById(id);
+function download(name,content) {
+  const ext = name.split(".").pop();
+  const type = {json:"application/json",csv:"text/csv",srt:"application/x-subrip",vtt:"text/vtt"}[ext];
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content],{type:type+";charset=utf-8"}));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}
+function fillTools(parent,keys) {
+  parent.hidden = !keys.length;
+  for (const key of keys) {
+    if (Object.hasOwn(videos,key)) {
+      const a = document.createElement("a");
+      [a.textContent,a.href] = videos[key];
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      parent.append(a);
+    } else {
+      const btn = document.createElement("button");
+      btn.textContent = "↓ " + files[key][0];
+      btn.onclick = ()=>download(...files[key]);
+      parent.append(btn);
+    }
+  }
+}
+fillTools($("videos"),Object.keys(videos));
+fillTools($("files"),Object.keys(files));
+
+
+const statuses = {todo:"Chưa chạy", ok:"Đạt", no:"Lỗi", blocked:"Bị chặn", skip:"Bỏ qua"};
+const scopes = {quick:"Chạy nhanh", all:"Tất cả các ca", ...groups};
+const meta = {date:"Ngày", build:"Bản dựng", env:"Môi trường", tester:"Người thử / đợt", urlA:"Video A", urlB:"Video B"};
+const key = "polysub.manual.vi.v1:" + location.pathname;
+function blankRun(){
+  const today = new Date();
+  const date = [today.getFullYear(),pad(today.getMonth()+1),pad(today.getDate())].join("-");
+  return {meta:{date, urlA:videos.A[1], urlB:videos.B[1]}, results:{}, scope:"quick", active:cases[0].id};
+}
+let run = blankRun();
+let readable = true;
+try {
+  const old = JSON.parse(localStorage.getItem(key));
+  if (old?.results && old?.meta && Object.hasOwn(scopes,old.scope)) run = old;
+} catch { readable = false; }
+function save(){
+  try {
+    if (!readable) throw new Error();
+    localStorage.setItem(key,JSON.stringify(run));
+    $("save").textContent = "Tự lưu trên trình duyệt này. CSV gồm tất cả các ca.";
+    $("save").classList.remove("warn");
+  } catch {
+    $("save").textContent = "Chưa lưu được trên máy. Hãy xuất CSV trước khi đóng trang.";
+    $("save").classList.add("warn");
+  }
+}
+for (const id of Object.keys(meta)) {
+  $(id).value = run.meta[id] || "";
+  $(id).oninput = e => { run.meta[id] = e.target.value; save(); };
+}
+const result = c => run.results[c.id] || {s:"todo",note:""};
+const checked = c => ["ok","no"].includes(result(c).s);
+const subset = name => cases.filter(c=> name === "all" || (name === "quick" ? c.level === 0 : c.group === name));
+const labels = {};
+for (const [name,title] of Object.entries(scopes)){
+  if (name==="VD") $("nav").append(document.createElement("hr"));
+  const btn = document.createElement("button");
+  btn.textContent = title;
+  const count = document.createElement("small");
+  btn.append(count);
+  btn.onclick = ()=>changeScope(name);
+  const option = new Option(title,name);
+  $("scope").add(option);
+  $("nav").append(btn);
+  labels[name] = {btn,count,option,items:subset(name)};
+}
+function fillStatus(select){
+  for (const [id,title] of Object.entries(statuses)) select.add(new Option(title,id));
+}
+fillStatus($("status"));
+const bars = cases.map(c => {
+  const bar = document.createElement("i");
+  $("meter").append(bar);
+  return bar;
+});
+let visible = [];
+function updateStats(){
+  const tally = {todo:0,ok:0,no:0,blocked:0,skip:0};
+  cases.forEach((c,i)=>{
+    const s = result(c).s;
+    tally[s]++;
+    bars[i].dataset.s = s;
+    bars[i].title = c.id+" · "+statuses[s];
+  });
+  $("done").textContent = (tally.ok+tally.no)+"/"+cases.length+" đã chạy";
+  $("stats").replaceChildren();
+  for (const s of ["ok","no","blocked","skip"]) {
+    const label = document.createElement("span");
+    const n = document.createElement("b");
+    n.textContent = tally[s];
+    label.append(n," "+statuses[s]);
+    $("stats").append(label);
+  }
+  for (const [name,{btn,count,option,items}] of Object.entries(labels)){
+    const n = items.filter(checked).length+"/"+items.length;
+    count.textContent = n;
+    option.textContent = scopes[name]+" ("+n+")";
+    if (name===run.scope) btn.setAttribute("aria-current","true");
+    else btn.removeAttribute("aria-current");
+  }
+  $("scope").value = run.scope;
+  $("heading").textContent = scopes[run.scope];
+  $("count").textContent = visible.length+" ca hiển thị · "+visible.filter(checked).length+" đã chạy";
+}
+function changeScope(name){
+  run.scope = name;
+  for(const id of ["priority","status","search"]) $(id).value = "";
+  run.active = "";
+  render();
+  window.scrollTo(0,0);
+  save();
+}
+function setOpen(article,open){
+  article.querySelector(".toggle").setAttribute("aria-expanded",String(open));
+  article.querySelector(".panel").hidden = !open;
+}
+function openCard(id){
+  if ($(run.active)?.matches("article")) setOpen($(run.active),false);
+  run.active = id;
+  if (id){
+    const article = $(id);
+    setOpen(article,true);
+    article.querySelector(".toggle").focus({preventScroll:true});
+    article.scrollIntoView({block:"nearest"});
+    if(article.getBoundingClientRect().top < 0) article.scrollIntoView();
+  }
+  save();
+}
+function card(c,i){
+  const article = $("card").content.firstElementChild.cloneNode(true);
+  const find = sel => article.querySelector(sel);
+  article.id = c.id;
+  find(".id").textContent = c.id;
+  find(".title").textContent = c.title;
+  find(".priority").textContent = "P"+c.level;
+  find(".panel").id = "body-"+c.id;
+  find(".toggle").setAttribute("aria-controls","body-"+c.id);
+  find(".toggle").onclick = ()=> openCard(run.active===c.id ? "" : c.id);
+  setOpen(article,run.active===c.id);
+  find(".need").textContent = c.need;
+  fillTools(find(".tools"),c.tools ? c.tools.split(" ") : []);
+  for (const step of c.steps){
+    const li = document.createElement("li");
+    li.textContent = step;
+    find("ol").append(li);
+  }
+  find(".expect p").textContent = c.expect;
+  const status = find("select");
+  const note = find("textarea");
+  fillStatus(status);
+  status.setAttribute("aria-label","Kết quả "+c.id);
+  note.setAttribute("aria-label","Ghi chú thực tế "+c.id);
+  status.value = status.dataset.s = result(c).s;
+  note.value = result(c).note;
+  article.classList.toggle("has-note",Boolean(note.value.trim()));
+  function record(){
+    run.results[c.id] = {s:status.value, note:note.value};
+    article.classList.toggle("has-note",Boolean(note.value.trim()));
+    save();
+  }
+  note.oninput = record;
+  status.onchange = ()=>{
+    status.dataset.s = status.value;
+    record();
+    if ($("status").value) {
+      run.active = visible[i+1]?.id || visible[i-1]?.id || "";
+      render();
+      $(run.active)?.querySelector(".toggle")?.focus();
+    } else updateStats();
+  };
+  const next = find(".next");
+  next.textContent = i+1 < visible.length ? "Ca tiếp theo" : "Về đầu danh sách";
+  next.onclick = ()=> {
+    if(i+1 < visible.length) openCard(visible[i+1].id);
+    else window.scrollTo(0,0);
+  };
+  return article;
+}
+function normalize(text) {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").replace(/đ/g,"d");
+}
+function render(){
+  const query = normalize($("search").value.trim());
+  const priority = $("priority").value;
+  const status = $("status").value;
+  $("priority").hidden = run.scope==="quick";
+  visible = labels[run.scope].items.filter(c=>{
+    if (status && result(c).s!==status) return false;
+    if (priority && c.level!==Number(priority)) return false;
+    const text = [c.id,groups[c.group],c.title,c.need,...c.steps,c.expect,c.tools,result(c).note].join(" ");
+    return !query || normalize(text).includes(query);
+  });
+  if (!visible.some(c=>c.id===run.active)){
+    run.active = (visible.find(c=>result(c).s==="todo") || visible[0])?.id || "";
+  }
+  $("list").replaceChildren(...visible.map(card));
+  $("empty").hidden = visible.length>0;
+  updateStats();
+}
+$("scope").onchange = e=>changeScope(e.target.value);
+$("status").onchange = $("priority").onchange = render;
+$("search").oninput = ()=>{
+  if ($("search").value.trim()) run.scope = "all";
+  render();
+};
+$("clear").onclick = ()=>changeScope("all");
+$("closeGuide").onclick = ()=>{
+  $("guide").open = false;
+  $("guide").querySelector("summary").focus();
+};
+function csvCell(value){
+  let text = String(value ?? "");
+  if (/^\s*[=+\-@]/.test(text)) text = "'"+text;
+  return '"'+text.replace(/"/g,'""')+'"';
+}
+$("export").onclick = ()=>{
+  const rows = [[...Object.values(meta),"Mã","Ưu tiên","Nhóm","Tình huống","Điều kiện","Thao tác","Mong đợi","Kết quả","Thực tế và bằng chứng"]];
+  for(const c of cases){
+    rows.push([...Object.keys(meta).map(k=>run.meta[k]),c.id,"P"+c.level,groups[c.group],c.title,c.need,
+      c.steps.map((s,i)=>(i+1)+". "+s).join("\n"),c.expect,statuses[result(c).s],result(c).note]);
+  }
+  download("PolySub-"+(run.meta.date || "ket-qua")+".csv","\uFEFF"+rows.map(row=>row.map(csvCell).join(",")).join("\r\n"));
+};
+$("reset").onclick = ()=>{
+  if(!confirm("Đã xuất CSV cho đợt này chưa? Bắt đầu đợt mới sẽ xóa thông tin, kết quả và ghi chú trong bảng này. Dữ liệu tiện ích PolySub không bị ảnh hưởng.")) return;
+  run = blankRun();
+  for (const id of Object.keys(meta)) $(id).value = run.meta[id] || "";
+  $("guide").open = false;
+  changeScope("quick");
+};
+render();
+save();
+</script>
+</body>
+</html>
