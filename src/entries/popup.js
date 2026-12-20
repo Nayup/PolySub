@@ -1,5 +1,5 @@
 import { mountTooltips } from "../features/ui-shared/tooltips.js";
-import { mountIcons } from "../features/ui-shared/icons.js";
+import { icon, mountIcons } from "../features/ui-shared/icons.js";
 import { saveErrorKey } from "../core/save-feedback.js";
 import { ensureOriginsPermission } from "../platform/permissions.js";
 import { getApi } from "../platform/api.js";
@@ -149,6 +149,16 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     return result;
   }
 
+  function renderPlaybackButton() {
+    const { isPlaying } = store.state.pageState;
+    const key = isPlaying ? "btn_pause" : "btn_play";
+    if (els.btnReplay.dataset.i18nTitle !== key) {
+      els.btnReplay.dataset.i18nTitle = key;
+      els.btnReplay.replaceChildren(icon(isPlaying ? "pauseBars" : "play"));
+    }
+    els.btnReplay.setAttribute("aria-label", t(key));
+  }
+
   function renderToggleButtons() {
     const ps = store.state.pageState;
     if (!ps.isWatchPage) ps.enabled = store.state.settings.enabled !== false;
@@ -161,6 +171,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       control.disabled = !ps.isWatchPage;
     }
     els.btnEnable.setAttribute("aria-label", t(ps.enabled ? "player_btn_on" : "player_btn_off"));
+    renderPlaybackButton();
     els.btnEnable.textContent = ps.enabled ? t("btn_on") : t("btn_off");
     els.btnEnable.classList.toggle("active", ps.enabled);
     els.btnAutoPause.classList.toggle("active", ps.autoPause);
@@ -399,6 +410,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       renderTracks();
     } else if (msg.type === MSG.LT_POPUP_ACTIVE) {
       subListView.highlightActive(msg.activeIndex);
+    } else if (msg.type === MSG.LT_POPUP_PLAYBACK) {
+      ps.isPlaying = msg.isPlaying;
+      renderPlaybackButton();
     } else if (msg.type === MSG.LT_POPUP_LOOP) {
       ps.loopCurrent = !!msg.loopCurrent;
       renderToggleButtons();
@@ -474,6 +488,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     } else {
       showStatus("");
       store.state.pageState.isWatchPage = false;
+      store.state.pageState.isPlaying = false;
       store.state.pageState.aiAsrActive = false;
       store.state.pageState.isLrclibActive = false;
       store.state.pageState.loopCurrent = false;

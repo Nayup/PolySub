@@ -12,6 +12,7 @@ export function createPopupStore({ initialTabId = null, isFloatingMode = false }
     pageState: {
       isWatchPage: false,
       enabled: true,
+      isPlaying: false,
       autoPause: false,
       loopCurrent: false,
       aiAsrActive: false,

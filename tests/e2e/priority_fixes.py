@@ -36,6 +36,72 @@ def captions(page, prefix, lang="en", video_id=VID):
         type="LT_TIMEDTEXT_DATA", videoId=video_id, lang=lang, data=dict(events=events)))
 
 
+def check_shorts(ctx, options, popup_for):
+    # Shorts keeps the ordinary watch player at 0 even while the Short plays.
+    # The reel in this layout has no is-active marker.
+    url = f"https://www.youtube.com/shorts/{VID}"
+    html = player_html() + """
+        <ytd-reel-video-renderer></ytd-reel-video-renderer>
+        <script>
+        const watch = document.getElementById("movie_player");
+        const player = watch.cloneNode(true);
+        watch.hidden = true;
+        player.id = "shorts-player";
+        document.querySelector("ytd-reel-video-renderer").append(player);
+        player.getPlayerResponse = () => ({
+          videoDetails:{videoId:location.pathname.split("/").pop()},
+          captions:{playerCaptionsTracklistRenderer:{captionTracks:[{languageCode:"en"}]}}
+        });
+        player.setOption = () => fetch("/api/timedtext?lang=en");
+        </script>"""
+    events = [dict(tStartMs=i * 600, dDurationMs=600, segs=[dict(utf8=f"Short {i}.")]) for i in range(30)]
+    page = ctx.new_page()
+    page.route(url, lambda r: r.fulfill(content_type="text/html", body=html))
+    page.route("**/api/timedtext?*", lambda r: r.fulfill(json=dict(events=events)))
+    page.goto(url)
+    video = page.locator("#shorts-player video")
+    overlay = page.locator("#shorts-player .lt-overlay-orig")
+    expect(overlay).to_have_text("Short 0.")
+    tab = options.evaluate("async url => (await chrome.tabs.query({url}))[0].id", url)
+    popup = popup_for(tab)
+    popup.set_viewport_size(dict(width=425, height=460))
+    active = popup.locator('.lt-sub-item.active[aria-current="true"]')
+
+    def check(index):
+        expect(active).to_have_attribute("data-index", str(index))
+        expect(overlay).to_have_text(f"Short {index}.")
+        expect(active.locator(".lt-sub-orig")).to_have_text(f"Short {index}.")
+
+    check(0)
+    video.evaluate("v => v.play()")
+    for index in (1, 2, 3):
+        check(index)
+    video.evaluate("v => v.pause()")
+    for index in (14, 4, 1):
+        video.evaluate("(v,i) => v.currentTime = i * 0.6 + 0.1", index)
+        check(index)
+        assert video.evaluate("v => v.paused")
+    popup.locator('.lt-sub-item[data-index="2"]').click()
+    check(3)
+    video.evaluate("v => { v.pause(); v.currentTime = 12.1; }")
+    check(20)
+    expect(active).to_be_in_viewport()
+    assert page.locator("#movie_player video").evaluate("v => v.paused && v.currentTime === 0")
+
+    # Replace the video without changing the URL. The old clock must stop driving the list.
+    video.evaluate("""v => {
+        window.oldVideo = v;
+        v.replaceWith(v.cloneNode());
+    }""")
+    check(0)
+    page.evaluate("() => oldVideo.currentTime = 6.1")
+    video.evaluate("v => v.currentTime = 3.1")
+    check(5)
+    popup.close()
+    page.close()
+    print("Shorts caption selection, playback, paused seeks, popup follow and replacement passed")
+
+
 def check_korean_track(ctx, options, popup_for):
     # Simulate the watch page at t=11 with both Korean tracks. The player
     # returns HTTP 200 with no timedtext, but its public transcript is available.
@@ -413,6 +479,7 @@ def run(ctx):
     print("A03 + A04 + A05 regular popup, Bilibili DOM and reversed JSON responses passed")
     regular.close()
     check_korean_track(ctx, options, popup_for)
+    check_shorts(ctx, options, popup_for)
     assert not errors, errors
 
 

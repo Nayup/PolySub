@@ -41,7 +41,7 @@ test("YouTube transcript preserves fractional start times and silence and reject
   assert.deepEqual(transcriptEvents({}, videoId), []);
 });
 
-function setupHook(t, tracks = [track], metadataReady = true) {
+function setupHook(t, tracks = [track], metadataReady = true, panelCommand = null) {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const messages = [];
   const listeners = {};
@@ -59,7 +59,8 @@ function setupHook(t, tracks = [track], metadataReady = true) {
     querySelector() {}
   };
   const showEngagementPanelEndpoint = { identifier: { tag: "PAmodern_transcript_view" }, globalConfiguration: { params: "test" } };
-  const button = { data: { command: { commandExecutorCommand: { commands: [{ showEngagementPanelEndpoint }] } } } };
+  const commands = [panelCommand || { showEngagementPanelEndpoint }];
+  const button = { data: { command: { commandExecutorCommand: { commands } } } };
   global.document = {
     readyState: "complete", getElementById: () => player,
     querySelector: (s) => metadataReady && s.includes("transcript-section") ? button : null
@@ -95,6 +96,20 @@ test("Empty timedtext falls back to the public transcript once without opening t
   assert.equal(captions()[0].fromTranscript, true);
   assert.equal(captions()[0].videoId, videoId);
   assert.equal(captions()[0].data.events[1].tStartMs, 59920);
+});
+
+test("YouTube combined timeline requests the transcript content source, not the timeline panel", async t => {
+  const updateEngagementPanelContentCommand = {
+    targetPanelIdentifier: { tag: "engagement-panel-timeline-view-consolidated" },
+    contentSourcePanelIdentifier: { tag: "PAmodern_transcript_view" },
+    globalConfiguration: { params: "transcript-params" }
+  };
+  const { request, respond, captions } = setupHook(t, [track], true, { updateEngagementPanelContentCommand });
+  const body = JSON.parse(request.mock.calls[0].arguments[1].body);
+  assert.equal(body.panelId, "PAmodern_transcript_view");
+  assert.equal(body.params, "transcript-params");
+  await respond();
+  assert.equal(captions()[0].data.events.length, 8);
 });
 
 test("YouTube may mount the transcript button after the player is already running", async (t) => {

@@ -22,6 +22,7 @@ const paths = {
   prev: "M5 5v14m14-14L8 12l11 7Z",
   next: "M19 5v14M5 5l11 7-11 7Z",
   playback: "M3 5v14l10-7ZM16 6v12m5-12v12",
+  pauseBars: "M5.5 4.5h4v15h-4ZM14.5 4.5h4v15h-4Z",
   pause: "M9 9v6m6-6v6M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z",
   play: "M6 4v16l13-8Z",
   arrow: "M3 12h18m-7-7 7 7-7 7",

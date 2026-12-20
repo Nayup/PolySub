@@ -192,17 +192,27 @@ export function createPlaybackSync({
   }
 
   let boundVideo;
+  let reportedPlaying;
+  function notifyPlayback() {
+    const { isPlaying } = store.playback;
+    if (reportedPlaying === isPlaying) return;
+    reportedPlaying = isPlaying;
+    onNotifyPopup({ type: MSG.LT_POPUP_PLAYBACK, isPlaying });
+  }
+
   const removers = [];
   function unbindVideoEvents() {
     stopSyncTimer();
     for (const remove of removers.splice(0)) remove();
     boundVideo = null;
+    reportedPlaying = undefined;
   }
   function bindVideoEvents() {
     const v = getVideoElement();
     if (v === store.playback.videoEl && v === boundVideo) return;
     unbindVideoEvents();
     store.playback.videoEl = v;
+    notifyPlayback();
     if (!v) {
       store.playback.activeIndex = -1;
       onRenderOverlay(null);
@@ -224,13 +234,23 @@ export function createPlaybackSync({
       removers.push(() => v.removeEventListener?.(type, listener));
     };
 
-    listen("play", startSyncTimer);
+    // A buffering player still offers Pause. Only media state changes should
+    // switch the button, independently of the subtitle timer.
+    listen("play", () => {
+      notifyPlayback();
+      startSyncTimer();
+    });
     listen("playing", () => {
+      notifyPlayback();
       if (store.playback.pendingSeek && !v.seeking) store.playback.pendingSeek = null;
       startSyncTimer();
     });
-    listen("pause", stopSyncTimer);
-    listen("ended", stopSyncTimer);
+    for (const type of ["pause", "ended", "emptied"]) {
+      listen(type, () => {
+        notifyPlayback();
+        stopSyncTimer();
+      });
+    }
     listen("waiting", stopSyncTimer);
     listen("ratechange", () => {
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();

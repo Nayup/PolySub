@@ -220,8 +220,11 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
   }
 
   function highlightActive(idx) {
+    const previousIndex = store.state.pageState.activeIndex;
     store.state.pageState.activeIndex = idx;
-    const navigating = subList.contains(document.activeElement);
+    // A pointer seek leaves the clicked button focused. Only keyboard
+    // navigation should keep the list anchored to that row during playback.
+    const navigating = !!subList.querySelector(":focus-visible");
     if (!navigating && idx !== -1 && !store.state.subSearchQuery && (idx < renderWindowStart || idx >= renderWindowEnd)) {
       render(true);
       return;
@@ -234,7 +237,10 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
       if (el) {
         el.classList.add("active");
         el.setAttribute("aria-current", "true");
-        if (!navigating && !store.state.subSearchQuery) el.scrollIntoView({ behavior: motion.matches ? "instant" : "smooth", block: "nearest" });
+        if (!navigating && !store.state.subSearchQuery) {
+          const advance = previousIndex >= 0 && idx === previousIndex + 1;
+          el.scrollIntoView({ behavior: advance && !motion.matches ? "smooth" : "instant", block: "nearest" });
+        }
       }
     }
   }

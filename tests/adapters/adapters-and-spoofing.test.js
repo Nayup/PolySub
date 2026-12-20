@@ -173,6 +173,34 @@ function timedText(text, lang = "en") {
   };
 }
 
+test("YouTube English transcript strips recurring Chinese translations before both translation and IPA", async () => {
+  const videoId = "qzTVjRayZaI";
+  const ctx = bootDistContent({
+    hostname: "www.youtube.com", pathname: "/watch", search: "?v=" + videoId,
+    settings: { mergeShortSubs: false }, appearance: { showPhonetic: true, ipaAccent: "en-GB" }
+  });
+  await new Promise(setImmediate);
+  // The transcript panel flattens line breaks and can attach the previous translation
+  // to the beginning of the next English cue, including a short interjection.
+  const lines = [
+    "We can go now. 我们现在可以走了。",
+    "外面很冷，穿上外套。 It's cold outside.",
+    "我们到了！ Oh 哦...",
+    "我们到了！ Here we are. 我们到了！"
+  ];
+  const expected = ["We can go now.", "It's cold outside.", "Oh", "Here we are."];
+  const events = lines.map((utf8, i) => ({ tStartMs: 51000 + i * 4000, segs: [{ utf8 }] }));
+  ctx.firePageMessage({ type: "LT_TIMEDTEXT_DATA", videoId, lang: "en", fromTranscript: true, data: { events } });
+  const texts = () => Array.from(ctx.queryState().subtitles, s => s.text);
+  assert.deepEqual(texts(), expected);
+  const batches = ctx.bgSent.filter(m => m.type === "TRANSLATE_BATCH");
+  assert.equal(batches.length, 2);
+  for (const batch of batches) assert.deepEqual(Array.from(batch.texts), expected);
+  assert.ok(batches.some(m => m.needPhonetic && m.ipaAccent === "en-GB"));
+  ctx.change("ltSettings", { mergeShortSubs: true });
+  assert.equal(texts().join(" "), expected.join(" "));
+});
+
 test("A02 waits for settings, respects stored OFF and resumes only the latest window once", async () => {
   const ctx = bootDistContent({
     hostname: "www.youtube.com", pathname: "/watch", search: "?v=dQw4w9WgXcQ",

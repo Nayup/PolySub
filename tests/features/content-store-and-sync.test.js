@@ -18,6 +18,44 @@ test("PR-5A ContentStore manages 6 slices, strips secret settings, and builds po
   assert.equal(snap.enabled, true);
 });
 
+test("Popup playback follows the current media even without subtitles or a cue change", async () => {
+  const { createContentStore } = await import("../../src/features/overlay/content-store.js");
+  const { createPlaybackSync } = await import("../../src/features/overlay/playback-sync.js");
+  const store = createContentStore();
+  const first = Object.assign(new EventTarget(), { paused: false, ended: false });
+  let video = first;
+  const updates = [];
+  const sync = createPlaybackSync({
+    store, getVideoElement: () => video, onRenderOverlay() {},
+    onNotifyPopup(msg) {
+      if (msg.type === "LT_POPUP_PLAYBACK") updates.push(msg.isPlaying);
+    }
+  });
+  const snapshot = () => store.getPopupSnapshot({ isWatchPage: true }).isPlaying;
+  sync.bindVideoEvents();
+  assert.equal(snapshot(), true);
+  first.dispatchEvent(new Event("waiting"));
+  first.dispatchEvent(new Event("playing"));
+  first.paused = true;
+  first.dispatchEvent(new Event("pause"));
+  assert.equal(snapshot(), false);
+  first.paused = false;
+  first.dispatchEvent(new Event("play"));
+  first.dispatchEvent(new Event("playing"));
+  first.ended = true;
+  first.dispatchEvent(new Event("ended"));
+  assert.equal(snapshot(), false);
+  assert.deepEqual(updates, [true, false, true, false]);
+
+  video = Object.assign(new EventTarget(), { paused: false });
+  sync.bindVideoEvents();
+  first.dispatchEvent(new Event("pause"));
+  assert.equal(updates.at(-1), true);
+  video = null;
+  sync.bindVideoEvents();
+  assert.equal(updates.at(-1), false);
+});
+
 test("PR-5B PlaybackSync bridges <=260ms gaps, enforces autoPause, and supports 0ms optimistic seek", async () => {
   const { createContentStore } = await import("../../src/features/overlay/content-store.js");
   const { createPlaybackSync } = await import("../../src/features/overlay/playback-sync.js");

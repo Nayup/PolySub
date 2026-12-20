@@ -15,6 +15,9 @@ export function needsRetranslate(oldS, newS) {
 export function createContentStore({ defaultLang = "auto", ready = true, getVideoId } = {}) {
   const playback = {
     videoEl: null,
+    get isPlaying() {
+      return this.videoEl?.paused === false && !this.videoEl.ended;
+    },
     activeIndex: -1,
     pausedAtIndex: -1,
     pendingSeek: null,
@@ -190,6 +193,7 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
       isWatchPage: !!isWatchPage,
       site: site || "other",
       enabled: config.enabled,
+      isPlaying: playback.isPlaying,
       autoPause: playback.autoPause,
       loopCurrent: playback.loopCurrent,
       aiAsrActive: asr.aiAsrActive,

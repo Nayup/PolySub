@@ -1,41 +1,25 @@
 import { WINDOW_MSG } from "../../core/messages.js";
 import { parseJson3Events } from "../../core/parsers/json3.js";
 import { extractYtVideoIdFromLocation, isValidYtVideoId, postToPage } from "../base.js";
+import { getYoutubePlayer as getPlayerContainer, isShortsPage } from "./player.js";
 
 export function createYoutubeContentAdapter() {
   function isWatchPage() {
     return !!extractYtVideoIdFromLocation();
   }
 
-  function getPlayerContainer() {
-    if (location.pathname.startsWith("/shorts/")) {
-      const activeReel = document.querySelector(
-        "ytd-reel-video-renderer[is-active] #shorts-player, ytd-reel-video-renderer[is-active] .html5-video-player"
-      );
-      if (activeReel) return activeReel;
-    }
-    return (
-      document.getElementById("movie_player") ||
-      document.getElementById("shorts-player") ||
-      document.querySelector(".html5-video-player")
-    );
-  }
-
   function getVideoElement() {
-    if (location.pathname.startsWith("/shorts/")) {
-      const activeVid = document.querySelector("ytd-reel-video-renderer[is-active] video");
-      if (activeVid) return activeVid;
-    }
     const player = getPlayerContainer();
     return (
       player?.querySelector("video.html5-main-video") ||
       player?.querySelector("video") ||
-      document.querySelector("video.html5-main-video")
+      (isShortsPage() ? null : document.querySelector("video.html5-main-video"))
     );
   }
 
   function getToggleMountPoint() {
-    const player = getPlayerContainer() || document;
+    const player = getPlayerContainer() || (isShortsPage() ? null : document);
+    if (!player) return null;
     const anchor = player.querySelector(".ytp-subtitles-button");
     const container =
       anchor?.parentNode ||
@@ -113,7 +97,7 @@ export function createYoutubeContentAdapter() {
       const idx = store.track.tracks.findIndex((tr) => tr.languageCode === lang);
       selection = store.beginSelection("youtube", idx < 0 ? store.track.currentTrackIndex : idx, false);
     }
-    const parsed = parseJson3Events(data.data, store.config.settings.mergeShortSubs);
+    const parsed = parseJson3Events(data.data, store.config.settings.mergeShortSubs, lang);
     if (!parsed.length) {
       // An empty response must not unlock English or discard a later native response.
       if (!selection.manual && store.track.pending === selection) store.track.pending = null;
@@ -128,7 +112,7 @@ export function createYoutubeContentAdapter() {
   function handleMergeShortSubsChange(merge, { store, commitTrack }) {
     const { source, rawJson3, selection, currentLang } = store.track;
     if (source !== "youtube" || !rawJson3 || store.track.pending) return false;
-    return commitTrack(selection, parseJson3Events(rawJson3, merge), { lang: currentLang, rawJson3 });
+    return commitTrack(selection, parseJson3Events(rawJson3, merge, currentLang), { lang: currentLang, rawJson3 });
   }
 
   function startLifecycle(ctx) {
@@ -140,6 +124,15 @@ export function createYoutubeContentAdapter() {
     window.addEventListener("yt-navigate-finish", onNavigate);
     window.addEventListener("yt-page-data-updated", onNavigate);
     window.addEventListener("popstate", onNavigate);
+    // A Short can mount its video after navigation or replace it in place.
+    // Catch the first media event instead of waiting for the lifecycle poll.
+    const onShortsMedia = ({ target }) => {
+      if (!isShortsPage() || !ctx.store.canProcess() || target === ctx.store.playback.videoEl) return;
+      if (target === getVideoElement()) onNavigate();
+    };
+    for (const type of ["loadedmetadata", "playing", "seeking"]) {
+      document.addEventListener(type, onShortsMedia, true);
+    }
     setInterval(() => {
       if (document.hidden) return;
       syncVideo();
