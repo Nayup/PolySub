@@ -13,6 +13,7 @@ export function createLyricsController({
   hideOverlay,
   setStatus,
   t,
+  onTimelineShifted,
   onCheckSubtitleTick,
   onNotifyPopup
 }) {
@@ -49,6 +50,7 @@ export function createLyricsController({
     if (newOffsetMs === null) newOffsetMs = store.config.settings.enableSponsorBlock ? store.track.autoOffsetMs : 0;
     store.track.lrcOffsetMs = newOffsetMs;
     shiftLines(store.track.subtitles, newOffsetMs);
+    onTimelineShifted?.();
     hideOverlay();
     store.clearLoopTimer();
     store.playback.activeIndex = -1;

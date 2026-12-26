@@ -18,7 +18,10 @@ export function createOverlayRenderer({
   getNativeCaptionElement,
   patchAppearance,
   t,
-  onWordClick
+  onWordClick,
+  onSelectLoopWord,
+  onToggleLoopRangeBtn,
+  onCycleLoopCount
 }) {
   let nativeObserver = null;
   let overlayHost = null;
@@ -26,6 +29,8 @@ export function createOverlayRenderer({
   let overlayStageEl = null;
   let overlayEl = null;
   let linesEl = null;
+  let loopRangeBtnEl = null;
+  let loopCountBtnEl = null;
   let playerToastEl = null;
   let toastTimer = null;
   let activeWordEls = [];
@@ -425,12 +430,80 @@ export function createOverlayRenderer({
     return true;
   }
 
+  function syncLoopVisuals() {
+    if (!overlayEl) return;
+    const pb = store.playback;
+    const range = pb.loopRange;
+    const activeIdx = pb.activeIndex;
+    const isPicking = !!pb.loopPickMode;
+    const isLooping = !!pb.loopCurrent;
+    const isActive = isLooping || isPicking || !!range?.pendingEnd;
+
+    overlayEl.classList.toggle("lt-loop-active", isActive);
+    overlayEl.classList.toggle("lt-loop-picking", isPicking);
+
+    if (loopRangeBtnEl) {
+      loopRangeBtnEl.classList.toggle("active", isActive);
+      const labelKey = isPicking
+        ? (pb.loopPickMode === "end" ? "loop_pick_end_hint" : "loop_pick_start_hint")
+        : (isLooping ? "loop_range_clear_hint" : "loop_range_btn_hint");
+      loopRangeBtnEl.title = t(labelKey);
+      loopRangeBtnEl.setAttribute("aria-label", loopRangeBtnEl.title);
+      loopRangeBtnEl.setAttribute("aria-pressed", String(isActive));
+    }
+
+    if (loopCountBtnEl) {
+      const maxCount = Math.max(0, Math.floor(Number(store.config.settings.loopCount) || 0));
+      if (isLooping && maxCount > 0) {
+        const currentPass = Math.min(maxCount, Math.max(1, pb.loopIteration + 1));
+        loopCountBtnEl.textContent = `${currentPass}/${maxCount}`;
+      } else {
+        loopCountBtnEl.textContent = maxCount > 0 ? `${maxCount}×` : "∞";
+      }
+      loopCountBtnEl.classList.toggle("active", maxCount > 0 || isLooping);
+      loopCountBtnEl.title = t("loop_count_cycle_hint");
+      loopCountBtnEl.setAttribute("aria-label", loopCountBtnEl.title);
+    }
+
+    let markStart = -1;
+    let markEnd = -1;
+
+    if (range?.isWordRange && activeIdx >= 0) {
+      if (range.pendingEnd) {
+        if (activeIdx === range.startSubIndex && Number.isInteger(range.startWordIdx)) {
+          markStart = range.startWordIdx;
+        }
+      } else {
+        if (activeIdx === range.startSubIndex && Number.isInteger(range.startWordIdx)) {
+          markStart = range.startWordIdx;
+        }
+        if (activeIdx === range.endSubIndex && Number.isInteger(range.endWordIdx)) {
+          markEnd = range.endWordIdx;
+        }
+      }
+    }
+
+    for (let i = 0; i < activeWordEls.length; i++) {
+      const el = activeWordEls[i].el;
+      el.classList.toggle("lt-word-loop-start", i === markStart);
+      el.classList.toggle("lt-word-loop-end", i === markEnd);
+    }
+  }
+
+  function getFocusedWordIndex() {
+    const focused = overlayShadow?.activeElement;
+    if (!focused) return -1;
+    return activeWordEls.findIndex((w) => w.el === focused);
+  }
+
   function render(sub) {
     nativeObserver?.disconnect();
     nativeObserver = null;
     if (!overlayEl) return syncNativeCaptions();
     overlayEl.textContent = "";
     linesEl = null;
+    loopRangeBtnEl = null;
+    loopCountBtnEl = null;
     activeWordEls = [];
     activePhoneticWordEls = [];
     lastGlowWordIdx = -2;
@@ -477,7 +550,26 @@ export function createOverlayRenderer({
       event.stopPropagation();
       onWordClick(sub.text, overlayEl.getBoundingClientRect(), sub.text);
     });
-    tools.append(dragHandle, lookup);
+    const loopRangeBtn = document.createElement("button");
+    loopRangeBtn.type = "button";
+    loopRangeBtn.className = "lt-loop-range-btn";
+    loopRangeBtn.append(icon("repeat"));
+    loopRangeBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onToggleLoopRangeBtn?.();
+    });
+    loopRangeBtnEl = loopRangeBtn;
+
+    const loopCountBtn = document.createElement("button");
+    loopCountBtn.type = "button";
+    loopCountBtn.className = "lt-loop-count-btn";
+    loopCountBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onCycleLoopCount?.();
+    });
+    loopCountBtnEl = loopCountBtn;
+
+    tools.append(dragHandle, lookup, loopRangeBtn, loopCountBtn);
     linesEl = document.createElement("div");
     linesEl.className = "lt-lines";
     overlayEl.append(tools, linesEl);
@@ -509,9 +601,14 @@ export function createOverlayRenderer({
           wordSpan.textContent = tk.text;
           wordSpan.dataset.text = tk.text;
           wordSpan.style.setProperty("--lt-i", String(wordIdx));
+          const currentWordIdx = wordIdx;
           wordSpan.addEventListener("click", (e) => {
             e.stopPropagation();
             if (suppressNextWordClick) return;
+            if (store.playback.loopPickMode || e.shiftKey) {
+              onSelectLoopWord?.(currentWordIdx);
+              return;
+            }
             onWordClick(tk.text, wordSpan.getBoundingClientRect(), sub.text);
           });
           frag.appendChild(wordSpan);
@@ -550,6 +647,8 @@ export function createOverlayRenderer({
       linesEl.appendChild(transLine);
     }
 
+    syncLoopVisuals();
+
     if (store.playback.videoEl && (activeWordEls.length > 0 || activePhoneticWordEls.length > 0)) {
       updateWordGlow(store.playback.videoEl.currentTime * 1000);
     }
@@ -562,6 +661,8 @@ export function createOverlayRenderer({
     applyAppearance,
     render,
     updateTranslationOnly,
+    syncLoopVisuals,
+    getFocusedWordIndex,
     focusFirstWord: () => activeWordEls[0]?.el.focus({ preventScroll: true }),
     updateWordGlow,
     showToast,

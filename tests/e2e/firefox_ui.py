@@ -56,12 +56,12 @@ def check(driver, base):
     wait.until(lambda _: not at("#pv-trans").is_displayed())
     for width in (410, 768, 1280):
         driver.set_window_size(width, 850)
-        for target in ("overview", "providers", "prompts", "srt", "vocab", "backup", "appearance"):
+        for target in ("overview", "dubbing", "providers", "prompts", "srt", "vocab", "backup", "appearance"):
             at('[data-tab="' + target + '"]').click()
             assert driver.execute_script("return document.documentElement.scrollWidth <= innerWidth"), (width, target)
     driver.get(base + "popup.html?floating=1")
     wait.until(lambda _: "theme-classic" in at("body").get_attribute("class"))
-    for panel in ("appearance", "lyrics", "download"):
+    for panel in ("appearance", "lyrics", "download", "dubbing"):
         at("#btn-" + panel).click()
         assert at("#" + panel + "-panel").is_displayed()
         at("[data-close=" + panel + "]").click()

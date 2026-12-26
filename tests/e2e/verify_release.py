@@ -13,7 +13,7 @@ def verify():
     dist = root / "dist"
     files = sorted(p for p in dist.rglob("*") if p.is_file())
     assert (dist/"manifest.json").is_file()
-    suites = ["priority_fixes", "second_batch", "third_batch", "interface", "design", "privacy_cache", "whisper"]
+    suites = ["priority_fixes", "second_batch", "third_batch", "interface", "design", "privacy_cache", "dubbing", "whisper"]
     with TemporaryDirectory() as directory:
         archive = Path(directory) / "internal.zip"
         with ZipFile(archive, "w") as out:

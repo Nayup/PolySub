@@ -7,6 +7,7 @@ let sharedAudioCtx = null;
 let activeSourceNode = null;
 let activeHtmlAudio = null;
 let activePlayToken = 0;
+let lookupUtterance = null;
 
 function setClientAudioCache(key, entry) {
   if (clientAudioCache.has(key)) clientAudioCache.delete(key);
@@ -43,7 +44,8 @@ function stopActiveAudio() {
     } catch {}
     activeHtmlAudio = null;
   }
-  if (typeof window !== "undefined" && window.speechSynthesis) {
+  if (lookupUtterance && typeof window !== "undefined" && window.speechSynthesis) {
+    lookupUtterance = null;
     try {
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
         window.speechSynthesis.cancel();
@@ -111,7 +113,7 @@ async function playBase64Audio(audioBase64, mimeType, ctx, token) {
   }
 }
 
-function waitForVoices(synth, timeoutMs = 350) {
+export function waitForVoices(synth, timeoutMs = 350) {
   const initial = typeof synth.getVoices === "function" ? synth.getVoices() : [];
   if (initial.length > 0 || typeof synth.addEventListener !== "function") {
     return Promise.resolve(initial);
@@ -149,6 +151,8 @@ async function speakWithWebSpeech(clean, lang, token, localOnly = false) {
     const best = pickBestSpeechVoice(localOnly ? voices.filter(v => v.localService === true) : voices, utter.lang);
     if (localOnly && !best) return false;
     if (best) utter.voice = best;
+    lookupUtterance = utter;
+    utter.onend = utter.onerror = () => { if (lookupUtterance === utter) lookupUtterance = null; };
     synth.speak(utter);
     return true;
   } catch {
@@ -227,6 +231,11 @@ export async function speakText(text, bcp47Lang = "en-US", options = {}) {
 
   if (token !== activePlayToken) return false;
   return await speakWithWebSpeech(clean, lang, token);
+}
+
+export function stopLookupSpeech() {
+  activePlayToken++;
+  stopActiveAudio();
 }
 
 export function clearSpeechCache() {

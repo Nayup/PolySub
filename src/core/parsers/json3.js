@@ -1,5 +1,6 @@
 import { buildEstimatedWords, clampOverlappingSubs, parseMediaTime } from "./timing.js";
-import { maskSpeakerMarkers } from "./speaker-markers.js";
+import { extractSpeakerSignals, maskSpeakerMarkers } from "./speaker-markers.js";
+import { segmentSemanticCues } from "./sentence-segmenter.js";
 import { isLikelyEnglishText, normalizeLangCode } from "../language.js";
 
 function maskCaptionNoise(segs) {
@@ -85,8 +86,20 @@ export function parseJson3Events(json3Data, mergeShortSubs = true, lang = "auto"
   const events = Array.isArray(json3Data?.events) ? json3Data.events : [];
   // Discard marker-only cues before calculating the next real cue boundary.
   let rawEvents = events.filter((ev) => Array.isArray(ev?.segs))
-    .map((ev) => ({ segs: ev.segs, masked: maskCaptionNoise(ev.segs), startMs: parseMediaTime(ev.tStartMs),
-      hasDuration: ev.dDurationMs != null, duration: ev.dDurationMs == null ? 4000 : parseMediaTime(ev.dDurationMs) }))
+    .map((ev) => {
+      const rawText = ev.segs.map(seg => typeof seg?.utf8 === "string" ? seg.utf8 : "").join("");
+      const speakerMeta = extractSpeakerSignals(rawText, {
+        winPosId: Number.isInteger(ev.wpWinPosId) ? ev.wpWinPosId : null
+      });
+      return {
+        segs: ev.segs,
+        masked: maskCaptionNoise(ev.segs),
+        speakerMeta,
+        startMs: parseMediaTime(ev.tStartMs),
+        hasDuration: ev.dDurationMs != null,
+        duration: ev.dDurationMs == null ? 4000 : parseMediaTime(ev.dDurationMs)
+      };
+    })
     .filter((ev) => Number.isFinite(ev.startMs) && ev.duration > 0 && ev.masked.trim())
     .sort((a, b) => a.startMs - b.startMs);
 
@@ -140,52 +153,18 @@ export function parseJson3Events(json3Data, mergeShortSubs = true, lang = "auto"
           prev.endMs = Math.max(prev.endMs, endMs);
           continue;
         }
-        cleaned.push({ startMs, endMs, text: rest, trans: "", phonetic: "", words: null });
+        const nextCue = { startMs, endMs, text: rest, trans: "", phonetic: "", words: null };
+        if (ev.speakerMeta) nextCue.speakerMeta = ev.speakerMeta;
+        cleaned.push(nextCue);
         continue;
       }
     }
-    cleaned.push({ startMs, endMs, text, trans: "", phonetic: "", words });
+    const cue = { startMs, endMs, text, trans: "", phonetic: "", words };
+    if (ev.speakerMeta) cue.speakerMeta = ev.speakerMeta;
+    cleaned.push(cue);
   }
 
-  let finalList = cleaned;
-
-  if (mergeShortSubs) {
-    const merged = [];
-    const trailingWordsRe = /\b(a|an|the|my|your|his|her|its|our|their|to|of|in|on|at|for|with|by|from|and|but|or|so|that|which|who|when|where|if|as|is|are|was|were|be|been|have|has|had|will|would|can|could|should|do|does|did|don't|can't|won't|I'm|you're|we're|they're|it's)$/i;
-
-    for (const item of cleaned) {
-      if (merged.length > 0) {
-        const prev = merged[merged.length - 1];
-        const gap = item.startMs - prev.endMs;
-        const combinedLen = prev.text.length + 1 + item.text.length;
-        const prevWordsCount = prev.text.split(/\s+/).length;
-        const prevEndsSentence = /[.!?…\]"]$/.test(prev.text);
-        const currWords = item.text.split(/\s+/).length;
-        const prevEndsCommaOrLink = /[,;:\-–—]$/.test(prev.text) || trailingWordsRe.test(prev.text);
-        const currStartsLower = /^[a-zà-ỹ0-9(,;'"]/.test(item.text);
-        const isRepeatedLine = prev.text.toLowerCase() === item.text.toLowerCase();
-
-        if (
-          item.startMs > prev.startMs && !isRepeatedLine &&
-          !prevEndsSentence &&
-          gap < 750 &&
-          combinedLen <= 80 &&
-          prevWordsCount < 14 &&
-          (currWords <= 3 || currStartsLower || prevEndsCommaOrLink)
-        ) {
-          // Always preserve cue boundary word timestamps when merging two cues so Lyric Glow stays synced across pauses
-          const pWords = prev.words || buildEstimatedWords(prev.text, prev.startMs, prev.endMs);
-          const cWords = item.words || buildEstimatedWords(item.text, item.startMs, item.endMs);
-          prev.words = [...pWords, ...cWords];
-          prev.text = `${prev.text} ${item.text}`.replace(/\s+/g, " ").trim();
-          prev.endMs = Math.max(prev.endMs, item.endMs);
-          continue;
-        }
-      }
-      merged.push(item);
-    }
-    finalList = merged;
-  }
+  const finalList = mergeShortSubs ? segmentSemanticCues(cleaned) : cleaned;
 
   return clampOverlappingSubs(finalList);
 }

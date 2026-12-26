@@ -162,6 +162,7 @@ export function createYoutubeContentAdapter() {
     matches: (loc) => (loc.hostname || "").includes("youtube.com"),
     isEmbedFrame: (loc) => (loc.pathname || "").startsWith("/embed/"),
     isWatchPage,
+    isAdPlaying: () => !!getPlayerContainer()?.matches?.(".ad-showing, .ad-interrupting"),
     getPlayerContainer,
     getNativeCaptionElement: () => getPlayerContainer()?.querySelector(".ytp-caption-window-container"),
     getVideoElement,

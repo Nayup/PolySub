@@ -18,3 +18,10 @@ export {
   pickBestLrclibMatch
 } from "./lyricsplus.js";
 export { computeJumpTargetIndex, buildPendingBatches } from "./subtitle-nav.js";
+export {
+  endsWithCompleteSentence,
+  endsWithClauseBreak,
+  isIncompleteClauseEnd,
+  isContinuationStart,
+  segmentSemanticCues
+} from "./sentence-segmenter.js";

@@ -1,5 +1,6 @@
 export const STORAGE_KEYS = Object.freeze({
   SETTINGS: "ltSettings",
+  DUBBING: "ltDubbing",
   APPEARANCE: "ltAppearance",
   SAVED_WORDS: "ltSavedWords",
   LYRICS_OFFSETS: "ltLyricsOffsets",
@@ -19,7 +20,7 @@ export const STORAGE_OPS = Object.freeze({
   IMPORT_BACKUP: "importBackup"
 });
 
-export const CONTENT_SETTINGS_ALLOWLIST = new Set(["enabled"]);
+export const CONTENT_SETTINGS_ALLOWLIST = new Set(["enabled", "loopCount"]);
 export const CONTENT_APPEARANCE_ALLOWLIST = new Set(["posX", "posY", "glowV2Migrated"]);
 
 export const MSG = Object.freeze({
@@ -27,6 +28,11 @@ export const MSG = Object.freeze({
   STORAGE_MUTATE: "STORAGE_MUTATE",
 
   // Background SW handlers
+  DUBBING_SYNTHESIZE: "DUBBING_SYNTHESIZE",
+  DUBBING_ABORT: "DUBBING_ABORT",
+  DUBBING_TEST: "DUBBING_TEST",
+  DUBBING_HEALTH: "DUBBING_HEALTH",
+  LT_DUBBING_STATE: "LT_DUBBING_STATE",
   CHECK_ASR_READY: "CHECK_ASR_READY",
   CLEAR_CACHE: "CLEAR_CACHE",
   FETCH_BILI_SUB_URL: "FETCH_BILI_SUB_URL",
@@ -45,6 +51,7 @@ export const MSG = Object.freeze({
   SEEK_TO: "SEEK_TO",
   JUMP_SUB: "JUMP_SUB",
   REPLAY_TOGGLE: "REPLAY_TOGGLE",
+  LOOP_MARK_BOUNDARY: "LOOP_MARK_BOUNDARY",
   SELECT_TRACK: "SELECT_TRACK",
   RETRANSLATE: "RETRANSLATE",
   TRANSLATE_FULL_VIDEO: "TRANSLATE_FULL_VIDEO",
@@ -53,8 +60,10 @@ export const MSG = Object.freeze({
   LOAD_LRCLIB: "LOAD_LRCLIB",
   SHIFT_SUB_OFFSET: "SHIFT_SUB_OFFSET",
   TOGGLE_AI_ASR: "TOGGLE_AI_ASR",
+  SET_SPEAKER_SLOT: "SET_SPEAKER_SLOT",
 
   // Content Script -> Popup broadcasts
+  LT_POPUP_SPEAKERS: "LT_POPUP_SPEAKERS",
   LT_POPUP_SYNC: "LT_POPUP_SYNC",
   LT_POPUP_ACTIVE: "LT_POPUP_ACTIVE",
   LT_POPUP_PLAYBACK: "LT_POPUP_PLAYBACK",

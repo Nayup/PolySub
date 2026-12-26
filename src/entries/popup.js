@@ -23,6 +23,7 @@ import { createPopupStore } from "../features/popup/popup-store.js";
 import { createPlayerConnection } from "../features/popup/player-connection.js";
 import { createSubtitleListView } from "../features/popup/subtitle-list-view.js";
 import { populateProviders } from "../features/ui-shared/settings-fields.js";
+import { createDubbingPanel } from "../features/popup/dubbing-panel.js";
 import { createPanelsController } from "../features/popup/panels-controller.js";
 
 (function initPopup() {
@@ -40,11 +41,14 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     btnEnable: document.getElementById("btn-enable"),
     btnAutoPause: document.getElementById("btn-autopause"),
     btnLoop: document.getElementById("btn-loop"),
+    loopCountSelect: document.getElementById("loop-count-select"),
     btnPopout: document.getElementById("btn-popout"),
     btnPrev: document.getElementById("btn-prev"),
     btnReplay: document.getElementById("btn-replay"),
     btnNext: document.getElementById("btn-next"),
     trackSelect: document.getElementById("track-select"),
+    btnDubbing: document.getElementById("btn-dubbing"),
+    dubbingPanel: document.getElementById("dubbing-panel"),
     btnLyrics: document.getElementById("btn-lyrics"),
     lyricsPanel: document.getElementById("lyrics-panel"),
     lrcQuery: document.getElementById("lrc-query"),
@@ -159,7 +163,28 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     els.btnReplay.setAttribute("aria-label", t(key));
   }
 
+  let subListView = null;
+  const dubbingPanel = createDubbingPanel({
+    store, api, t, sendToTab, requestOriginsIfNeeded, showStatus, floating: isFloatingMode,
+    onConfigChange: () => subListView?.redraw()
+  });
+
+  function syncLoopCountSelect() {
+    if (!els.loopCountSelect) return;
+    const count = Math.max(0, Math.floor(Number(store.state.settings.loopCount) || 0));
+    const val = String(count);
+    if (!Array.from(els.loopCountSelect.options).some((opt) => opt.value === val)) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = `${count}×`;
+      els.loopCountSelect.appendChild(opt);
+    }
+    els.loopCountSelect.value = val;
+    els.loopCountSelect.classList.toggle("active", count > 0);
+  }
+
   function renderToggleButtons() {
+    dubbingPanel.render();
     const ps = store.state.pageState;
     if (!ps.isWatchPage) ps.enabled = store.state.settings.enabled !== false;
     for (const [button, state] of [[els.btnEnable, ps.enabled], [els.btnLoop, ps.loopCurrent],
@@ -204,7 +229,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     els.trackSelect.value = ps.currentTrackIndex;
   }
 
-  const subListView = createSubtitleListView({
+  subListView = createSubtitleListView({
     store,
     subList: els.subList,
     subSearchBar: els.subSearchBar,
@@ -264,6 +289,17 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     renderToggleButtons();
     sendToTab({ type: MSG.TOGGLE_STATE, key: "loopCurrent", value: store.state.pageState.loopCurrent });
   });
+  els.loopCountSelect?.addEventListener("change", async () => {
+    const nextCount = Math.max(0, Math.min(99, parseInt(els.loopCountSelect.value, 10) || 0));
+    try {
+      const next = await patchSettings({ loopCount: nextCount }, api);
+      if (next) store.state.settings = mergeSettings(next);
+      syncLoopCountSelect();
+    } catch (err) {
+      syncLoopCountSelect();
+      showStatus(t(saveErrorKey(err)), true);
+    }
+  });
   els.btnPrev.addEventListener("click", () => sendToTab({ type: MSG.JUMP_SUB, offset: -1 }));
   els.btnReplay.addEventListener("click", () => sendToTab({ type: MSG.REPLAY_TOGGLE }));
   els.btnNext.addEventListener("click", () => sendToTab({ type: MSG.JUMP_SUB, offset: 1 }));
@@ -289,6 +325,12 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       ps.loopCurrent = !ps.loopCurrent;
       renderToggleButtons();
       sendToTab({ type: MSG.TOGGLE_STATE, key: "loopCurrent", value: ps.loopCurrent });
+    } else if (matchShortcutKey(e, sc.loopStart)) {
+      e.preventDefault();
+      sendToTab({ type: MSG.LOOP_MARK_BOUNDARY, which: "start" });
+    } else if (matchShortcutKey(e, sc.loopEnd)) {
+      e.preventDefault();
+      sendToTab({ type: MSG.LOOP_MARK_BOUNDARY, which: "end" });
     }
   });
 
@@ -366,6 +408,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   els.btnRetranslate.addEventListener("click", () => sendToTab({ type: MSG.RETRANSLATE }));
 
   onStorageChanged((changes) => {
+    if (changes.ltDubbing) dubbingPanel.fill(changes.ltDubbing.newValue);
     if (changes.ltSettings?.newValue) {
       const prevUiLang = store.state.settings.uiLang;
       store.state.settings = mergeSettings(changes.ltSettings.newValue);
@@ -379,7 +422,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
         renderToggleButtons();
       }
       syncProvider();
+      syncLoopCountSelect();
       if (els.targetLangSelect) els.targetLangSelect.value = store.state.settings.targetLang || "vi";
+      dubbingPanel.render();
     }
     if (changes.ltAppearance?.newValue) {
       const previous = store.state.appearance;
@@ -401,7 +446,13 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
     if (msg.type === MSG.LT_POPUP_FULL_REFRESH) ps.trackId = msg.trackId;
     if (msg.trackId != null && msg.trackId !== ps.trackId &&
         [MSG.LT_POPUP_PATCH_INDICES, MSG.LT_POPUP_SYNC, MSG.LT_POPUP_ACTIVE].includes(msg.type)) return;
-    if (msg.type === MSG.LT_ENABLED_STATE) {
+    if (msg.type === MSG.LT_DUBBING_STATE) {
+      ps.dubbing = msg.dubbing;
+      dubbingPanel.render();
+    } else if (msg.type === MSG.LT_POPUP_SPEAKERS) {
+      ps.speakerSlots = msg.speakerSlots || [];
+      if (store.state.dubbingConfig?.speakerMode === "auto") subListView.redraw();
+    } else if (msg.type === MSG.LT_ENABLED_STATE) {
       ps.enabled = !!msg.enabled;
       renderToggleButtons();
     } else if (msg.type === MSG.LT_ASR_STATE) {
@@ -428,6 +479,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
         ps.subtitles.push(...msg.append);
       } else ps.subtitles = msg.subtitles || [];
       if (!ps.tracks?.length) renderTracks();
+      dubbingPanel.render();
       panels.updateDownloadProgress(true);
       ps.activeIndex = msg.activeIndex ?? -1;
       subListView.render(true);
@@ -437,6 +489,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       ps.tracks = msg.tracks || [];
       ps.currentTrackIndex = msg.currentTrackIndex || 0;
       ps.subtitles = msg.subtitles || [];
+      ps.speakerSlots = msg.speakerSlots || [];
       panels.updateDownloadProgress(true);
       ps.activeIndex = msg.activeIndex ?? -1;
       ps.isLrclibActive = !!msg.isLrclibActive;
@@ -494,6 +547,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       store.state.pageState.loopCurrent = false;
       store.state.pageState.autoPause = false;
       store.state.pageState.subtitles = [];
+      store.state.pageState.speakerSlots = [];
       store.state.pageState.tracks = [];
       store.state.pageState.activeIndex = -1;
     }
@@ -529,8 +583,9 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
   }
 
   (async function init() {
-    const stored = await getStorageKeys(["ltSettings", "ltAppearance"], api);
+    const stored = await getStorageKeys(["ltSettings", "ltAppearance", "ltDubbing"], api);
     store.state.settings = mergeSettings(stored?.ltSettings);
+    dubbingPanel.fill(stored.ltDubbing);
     store.state.appearance = mergeAppearance(stored?.ltAppearance);
     if (
       stored?.ltSettings &&
@@ -545,6 +600,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
 
     applyDtI18n(store.state.settings.uiLang || "vi");
     syncProvider();
+    syncLoopCountSelect();
     if (els.targetLangSelect) els.targetLangSelect.value = store.state.settings.targetLang || "vi";
     panels.fillAppearanceInputs();
 

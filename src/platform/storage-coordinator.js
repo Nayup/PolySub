@@ -22,6 +22,8 @@ import {
   isSupportedContentSender
 } from "./sender-auth.js";
 
+import { dubbingPatch, mergeDubbing, CLOUD_VOICES } from "../core/dubbing.js";
+
 export { sanitizeSavedWordEntry };
 
 export function pickValidatedSettingsPatch(patch, isExtPage) {
@@ -125,6 +127,24 @@ export function createStorageCoordinator(api = getApi()) {
     }
 
     const { key, op, payload } = request || {};
+
+    if (key === STORAGE_KEYS.DUBBING) {
+      if (!isExtPage || op !== STORAGE_OPS.PATCH) throw new Error("Unauthorized dubbing settings");
+      const fields = dubbingPatch(payload?.fields);
+      return enqueueStorageKey(key, async () => {
+        const current = await api.storage.local.get(key);
+        const next = mergeDubbing({ ...mergeDubbing(current[key]), ...fields });
+        if (payload.secret !== undefined) {
+          if (!CLOUD_VOICES.includes(fields.provider) || typeof payload.secret !== "string" ||
+              payload.secret.length > 512 || /[\r\n]/.test(payload.secret)) throw new Error("dub_invalid");
+          const id = "ttsKey:" + fields.provider;
+          if (payload.secret.trim()) await api.storage.session.set({ [id]: payload.secret.trim() });
+          else await api.storage.session.remove(id);
+        }
+        await api.storage.local.set({ [key]: next });
+        return next;
+      });
+    }
 
     if (key === STORAGE_KEYS.SETTINGS) {
       if (op !== STORAGE_OPS.PATCH) throw new Error("Unsupported ltSettings op");

@@ -97,7 +97,28 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
 
     const cue = document.createElement("span");
     cue.className = "lt-cue";
-    cue.append(timeSpan, icon("pulse"));
+    cue.append(timeSpan);
+    if (store.state.dubbingConfig?.speakerMode === "auto") {
+      const slot = store.state.pageState.speakerSlots?.[index] || "N";
+      const roleKey = ({ M1: "dub_role_m1", F1: "dub_role_f1", M2: "dub_role_m2", F2: "dub_role_f2", N: "dub_role_n" })[slot] || "dub_role_n";
+      const chip = document.createElement("span");
+      chip.className = "lt-role-chip";
+      chip.dataset.slot = slot;
+      chip.title = t("dub_switch_role");
+      chip.textContent = t(roleKey);
+      chip.addEventListener("click", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        sendToTab({ type: MSG.SET_SPEAKER_SLOT, index }).then(res => {
+          if (res?.success && Array.isArray(res.speakerSlots)) {
+            store.state.pageState.speakerSlots = res.speakerSlots;
+            redraw();
+          }
+        });
+      });
+      cue.append(chip);
+    }
+    cue.append(icon("pulse"));
     item.append(cue, contentDiv);
     item.addEventListener("click", () => sendToTab({ type: MSG.SEEK_TO, startMs: sub.startMs }));
     return item;

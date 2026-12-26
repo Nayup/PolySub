@@ -18,8 +18,11 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
   const scKeyReplay = document.getElementById("sc-key-replay");
   const scKeyNext = document.getElementById("sc-key-next");
   const scKeyLoop = document.getElementById("sc-key-loop");
+  const scKeyLoopStart = document.getElementById("sc-key-loop-start");
+  const scKeyLoopEnd = document.getElementById("sc-key-loop-end");
   const optAutoPause = document.getElementById("opt-auto-pause");
   const optLoopDelay = document.getElementById("opt-loop-delay");
+  const optLoopCount = document.getElementById("opt-loop-count");
 
   function applyTheme() {
     document.body.className = store.settings.theme === "classic" ? "theme-classic" : "theme-starlight";
@@ -30,10 +33,14 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     const p = document.getElementById("kbd-prev");
     const r = document.getElementById("kbd-replay");
     const l = document.getElementById("kbd-loop");
+    const ls = document.getElementById("kbd-loop-start");
+    const le = document.getElementById("kbd-loop-end");
     const n = document.getElementById("kbd-next");
     if (p) p.textContent = (sc.prev || "A").toUpperCase();
     if (r) r.textContent = (sc.replay || "S").toUpperCase();
     if (l) l.textContent = (sc.loop || "R").toUpperCase();
+    if (ls) ls.textContent = (sc.loopStart || "Q").toUpperCase();
+    if (le) le.textContent = (sc.loopEnd || "E").toUpperCase();
     if (n) n.textContent = (sc.next || "D").toUpperCase();
   }
 
@@ -61,8 +68,11 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     if (scKeyReplay) scKeyReplay.value = (s.shortcuts?.replay || "s").toUpperCase();
     if (scKeyNext) scKeyNext.value = (s.shortcuts?.next || "d").toUpperCase();
     if (scKeyLoop) scKeyLoop.value = (s.shortcuts?.loop || "r").toUpperCase();
+    if (scKeyLoopStart) scKeyLoopStart.value = (s.shortcuts?.loopStart || "q").toUpperCase();
+    if (scKeyLoopEnd) scKeyLoopEnd.value = (s.shortcuts?.loopEnd || "e").toUpperCase();
     optAutoPause.value = String(s.defaultAutoPause);
     optLoopDelay.value = String(s.loopDelayMs ?? 1000);
+    if (optLoopCount) optLoopCount.value = String(s.loopCount ?? 0);
   }
 
   async function onGeneralSettingChange(event) {
@@ -78,14 +88,17 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
       [optSponsorBlock, "enableSponsorBlock", optSponsorBlock.value === "true"],
       [optEnableShortcuts, "enableShortcuts", optEnableShortcuts.value === "true"],
       [optAutoPause, "defaultAutoPause", optAutoPause.value === "true"],
-      [optLoopDelay, "loopDelayMs", Number(optLoopDelay.value)]
+      [optLoopDelay, "loopDelayMs", Number(optLoopDelay.value)],
+      [optLoopCount, "loopCount", Math.max(0, Math.min(99, Math.floor(Number(optLoopCount?.value) || 0)))]
     ];
     const entry = values.find(([el]) => el === field);
     const patch = entry ? { [entry[1]]: entry[2] } : { shortcuts: {
       prev: (scKeyPrev.value.trim() || "a").toLowerCase(),
       replay: (scKeyReplay.value.trim() || "s").toLowerCase(),
       next: (scKeyNext.value.trim() || "d").toLowerCase(),
-      loop: (scKeyLoop.value.trim() || "r").toLowerCase()
+      loop: (scKeyLoop.value.trim() || "r").toLowerCase(),
+      loopStart: (scKeyLoopStart?.value.trim() || "q").toLowerCase(),
+      loopEnd: (scKeyLoopEnd?.value.trim() || "e").toLowerCase()
     } };
     const origins = patch.enableSponsorBlock ? OPTIONAL_PROVIDER_ORIGINS.sponsorblock :
       patch.fallbackProvider === "microsoft" ? OPTIONAL_PROVIDER_ORIGINS.microsoft : [];
@@ -108,10 +121,13 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     optEnableShortcuts,
     optAutoPause,
     optLoopDelay,
+    optLoopCount,
     scKeyPrev,
     scKeyReplay,
     scKeyNext,
-    scKeyLoop
+    scKeyLoop,
+    scKeyLoopStart,
+    scKeyLoopEnd
   ].forEach((el) => {
     if (el) el.addEventListener("change", onGeneralSettingChange);
   });
@@ -121,6 +137,8 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     scKeyReplay.value = "\\";
     scKeyNext.value = "]";
     scKeyLoop.value = "'";
+    if (scKeyLoopStart) scKeyLoopStart.value = "-";
+    if (scKeyLoopEnd) scKeyLoopEnd.value = "=";
     onGeneralSettingChange();
   });
 
@@ -129,6 +147,8 @@ export function createGeneralTab({ store, saveSettingsPatch, requestOriginsIfNee
     scKeyReplay.value = "S";
     scKeyNext.value = "D";
     scKeyLoop.value = "R";
+    if (scKeyLoopStart) scKeyLoopStart.value = "Q";
+    if (scKeyLoopEnd) scKeyLoopEnd.value = "E";
     onGeneralSettingChange();
   });
 

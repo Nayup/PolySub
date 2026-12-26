@@ -58,6 +58,10 @@ export async function mutateStorage(key, op, payload, api = getApi()) {
   return res.value;
 }
 
+export function patchDubbing(fields, api = getApi(), secret) {
+  return mutateStorage(STORAGE_KEYS.DUBBING, STORAGE_OPS.PATCH, { fields, secret }, api);
+}
+
 export function patchSettings(patch, api = getApi()) {
   return mutateStorage(STORAGE_KEYS.SETTINGS, STORAGE_OPS.PATCH, patch, api);
 }

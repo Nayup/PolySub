@@ -126,12 +126,23 @@ kbd { font: 600 12px/1.5 var(--font); color: var(--text); background: var(--rais
 .provider-card { padding: 22px; }
 .pc-title { margin-bottom: 15px; }
 .pc-grid, .pc-grid-3 { display: grid; gap: 14px; }
+.tts-slider { display: flex; align-items: center; gap: 12px; }
+.tts-slider output { color: var(--accent); font-variant-numeric: tabular-nums; min-width: 4em; text-align: right; }
+.tts-forget { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 6px; color: var(--secondary); }
+.setting-row.tts-cast-block { grid-template-columns: 1fr; gap: 14px; }
+.tts-cast-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.tts-cast-item { display: grid; grid-template-columns: 62px minmax(0,1fr) auto; align-items: center; gap: 8px; background: var(--field); border: 1px solid var(--border); border-radius: var(--small); padding: 7px 10px; }
+.tts-role-badge { font-size: 12px; font-weight: 650; text-align: center; padding: 4px 6px; border-radius: 6px; background: var(--accent-bg); color: var(--accent); }
+.tts-role-badge[data-slot^="F"] { color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, transparent); }
+@container (max-width: 640px) { .tts-cast-grid { grid-template-columns: 1fr; } }
+#tts-notice { margin: 14px 0; color: var(--gold); }
+#tab-dubbing input[type=number] { background: var(--field); border: 1px solid var(--border); padding: 8px 12px; border-radius: var(--small); }
 .pc-field label { display: block; color: var(--secondary); margin-bottom: 6px; font-size: 13px; }
-#tab-providers > .action-bar {
+:is(#tab-providers, #tab-dubbing) > .action-bar {
   position: sticky; bottom: 0; padding: 16px 0;
   border-top: 1px solid var(--border); background: var(--canvas); z-index: 1;
 }
-#tab-providers :is(input,select) { scroll-margin-block: 16px 120px; }
+:is(#tab-providers,#tab-dubbing) :is(input,select) { scroll-margin-block: 16px 120px; }
 #tab-providers .provider-card:focus-within { border-color: var(--edge); }
 .unsaved-badge, .backup-warning { color: var(--gold); font-size: 13px; }
 .test-result:not(:empty) { flex: 1 0 100%; }
@@ -192,7 +203,7 @@ dialog .action-bar { justify-content: flex-end; }
   .provider-cards, .backup-grid { grid-template-columns: minmax(0,1fr); }
   .main-content { padding-inline: 22px; }
   .dashboard-side { grid-template-columns: 1fr; }
-  #tab-providers > .action-bar { position: static; }
+  :is(#tab-providers, #tab-dubbing) > .action-bar { position: static; }
 }
 @media (max-width: 760px) {
   body { display: block; }

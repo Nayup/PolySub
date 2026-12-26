@@ -86,6 +86,7 @@ for (const file of srcFiles) {
       r.startsWith("src/features/translation/") ||
       r.startsWith("src/features/lookup/") ||
       r.startsWith("src/features/asr/") ||
+      r.startsWith("src/features/dubbing/") ||
       r.startsWith("src/features/shortcuts/");
     if (isContentFeature && /(?:youtube\.com|bilibili\.com|ytp-|bpx-player)/.test(code)) {
       errors.push(`[Adapter Boundary] Content feature ${r} contains site-specific hostname or selector`);

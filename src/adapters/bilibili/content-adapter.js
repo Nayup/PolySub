@@ -65,11 +65,16 @@ export function createBilibiliContentAdapter() {
     return { videoId, title, channel, duration };
   }
 
+  let lastBiliJsonData = null;
+  let lastBiliTrackLang = "zh-CN";
+
   function loadBiliJsonData(jsonData, trackLang, ctx, request) {
     const { store, commitTrack } = ctx;
     if (!store.canProcess() || !store.isCurrent(request)) return false;
+    lastBiliJsonData = jsonData;
+    lastBiliTrackLang = trackLang || "zh-CN";
     // The final language is inferred below. Reuse only the worker cache after detection.
-    const parsed = parseBiliSubtitleJson(jsonData);
+    const parsed = parseBiliSubtitleJson(jsonData, null, { mergeShortSubs: store.config.settings.mergeShortSubs });
     if (parsed.length === 0) return false;
 
     if (store.track.tracks.length === 0) {
@@ -175,6 +180,7 @@ export function createBilibiliContentAdapter() {
     biliDomObserver?.disconnect();
     biliObservedWrap = null;
     lastBiliDomText = "";
+    lastBiliJsonData = null;
     biliFetchedUrls.clear();
     biliDomCache.clear();
     if (isWatchPage()) postToPage({ type: WINDOW_MSG.DT_BILI_RESCAN, clearCache: true });
@@ -270,6 +276,14 @@ export function createBilibiliContentAdapter() {
     return true;
   }
 
+  function handleMergeShortSubsChange(merge, ctx) {
+    const { store, commitTrack } = ctx;
+    if (store.track.source !== "bilibili" || !lastBiliJsonData || store.track.pending) return false;
+    const parsed = parseBiliSubtitleJson(lastBiliJsonData, null, { mergeShortSubs: merge });
+    if (!parsed.length) return false;
+    return commitTrack(store.track.selection, parsed, { lang: store.track.currentLang || lastBiliTrackLang });
+  }
+
   function clearSiteCache() {
     cacheRevision++;
     biliDomCache.clear();
@@ -344,6 +358,7 @@ export function createBilibiliContentAdapter() {
     getVideoMusicMeta,
     selectTrack,
     handlePageMessage,
+    handleMergeShortSubsChange,
     onEnabledWithoutSubtitles,
     onPhoneticToggle,
     onEmptySubtitlesRetranslate,

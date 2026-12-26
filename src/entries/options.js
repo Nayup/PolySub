@@ -26,6 +26,7 @@ import { createAppearancePreview } from "../features/options/appearance-preview.
 import { createProvidersTab } from "../features/options/providers-tab.js";
 import { createVocabTab } from "../features/options/vocab-tab.js";
 import { createBackupTab } from "../features/options/backup-tab.js";
+import { createDubbingTab } from "../features/options/dubbing-tab.js";
 import { createSrtTab } from "../features/options/srt-tab.js";
 
 (function initOptions() {
@@ -50,6 +51,8 @@ import { createSrtTab } from "../features/options/srt-tab.js";
   function requestOriginsIfNeeded(origins) {
     return ensureOriginsPermission(origins, api, (key) => showToast(t(key)));
   }
+
+  const dubbingTab = createDubbingTab({ api, t, store, requestOriginsIfNeeded });
 
   const srtTab = createSrtTab({ api, t });
 
@@ -111,6 +114,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
   const nav = createNavigationSearch({
     store,
     onTabSwitched: (tabId) => {
+      if (tabId !== "dubbing") dubbingTab.stop();
       if (tabId === "appearance") stylePreview.append(preview);
       if (tabId === "overview") overviewPreview.append(preview);
       if (tabId === "vocab") vocabTab.render();
@@ -120,7 +124,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
   });
 
   async function loadAll() {
-    const stored = await getStorageKeys(["ltSettings", "ltAppearance"], api);
+    const stored = await getStorageKeys(["ltSettings", "ltAppearance", "ltDubbing"], api);
     store.settings = mergeSettings(stored?.ltSettings);
     store.appearance = mergeAppearance(stored?.ltAppearance);
     if (
@@ -135,6 +139,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
     }
 
     generalTab.fill();
+    dubbingTab.fill(stored.ltDubbing, true);
     providersTab.fillProviders();
     providersTab.fillPrompt();
     providersTab.setPvDirty(false);
@@ -156,12 +161,15 @@ import { createSrtTab } from "../features/options/srt-tab.js";
   });
 
   onStorageChanged((changes) => {
+    if (changes.ltDubbing) dubbingTab.fill(changes.ltDubbing.newValue);
     if (changes.ltCacheRevision) {
       clearSpeechCache();
     }
     if (changes.ltSettings?.newValue) {
       store.settings = mergeSettings(changes.ltSettings.newValue);
       generalTab.fill();
+      dubbingTab.stop();
+      dubbingTab.refresh();
       if (!store.pvDirty) providersTab.fillProviders();
       if (!store.prDirty) providersTab.fillPrompt();
       applyDtI18n(store.settings.uiLang || "vi");
@@ -181,7 +189,7 @@ import { createSrtTab } from "../features/options/srt-tab.js";
 
   function openSection() {
     const section = window.location.hash.slice(1);
-    if (["srt", "vocab"].includes(section)) nav.switchTab(section);
+    if (["srt", "vocab", "dubbing"].includes(section)) nav.switchTab(section);
   }
   window.addEventListener("hashchange", openSection);
   openSection();
