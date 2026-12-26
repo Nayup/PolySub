@@ -62,7 +62,7 @@ const CORE_EN_GB_LEXICON = {
   is: "ɪz", am: "æm", are: "ɑː", was: "wɒz", were: "wɜː", be: "biː", been: "biːn",
   have: "hæv", has: "hæz", had: "hæd", do: "duː", does: "dʌz", did: "dɪd",
   will: "wɪl", would: "wʊd", can: "kæn", could: "kʊd", should: "ʃʊd", must: "mʌst", may: "meɪ", might: "maɪt",
-  not: "nɒt", no: "nəʊ", yes: "jɛs", and: "ænd", or: "ɔː", but: "bʌt", if: "ɪf", so: "səʊ",
+  not: "nɒt", no: "nəʊ", yes: "jɛs", na: "nɑː", and: "ænd", or: "ɔː", but: "bʌt", if: "ɪf", so: "səʊ",
   in: "ɪn", on: "ɒn", at: "æt", to: "tuː", of: "ɒv", for: "fɔː", with: "wɪð", by: "baɪ", from: "frɒm",
   what: "wɒt", who: "huː", where: "weə", when: "wɛn", why: "waɪ", how: "haʊ",
   here: "hɪə", there: "ðeə", water: "ˈwɔːtə", better: "ˈbɛtə", car: "kɑː", world: "wɜːld",

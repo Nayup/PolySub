@@ -7,6 +7,7 @@ Chromium Manifest V3 browser extension for bilingual subtitles, instant contextu
 ## Features
 
 - **Dual Subtitles & Smart Translation:** Sliding-window batch translation with IndexedDB persistent cache, multi-provider support (Google, Bing/Microsoft, MyMemory, Gemini, Groq, Ollama Local, OpenAI/OpenRouter Custom), and automatic fallback with exponential backoff.
+- **AI dubbing** reads timed captions with system, local or cloud voices in the selected video frame. [Hướng dẫn thuyết minh bằng tiếng Việt](docs/AI_DUBBING.md)
 - **Word & Phrase Lookup:** Shadow DOM fullscreen-safe dictionary popup, CJK `Intl.Segmenter` tokenization, CJK phonetics (`showPhonetic`), vocabulary bookmarking, and text-to-speech.
 - **Synced Lyrics & AI Subtitles:** Multi-source lyrics lookup (LRCLIB, SimpMusic, LyricsPlus, Kugou), local `.SRT`/`.VTT` import/export, and Whisper speech-to-text.
 - **Subtitle Effects & Customization:** 15+ smooth GPU-flicker-free word effects (*Lyric Glow, Karaoke Sweep, Pop/Float, Pill Highlight, Underline Glow, Spotlight Blur, Aurora Gradient, Ocean Wave, Liquid Ribbon, Soundwave Equalizer, Jelly Bounce, Starlight Drift, Neon Pulse Wave, Bass Impact*), 4 container styles (*Solid, Classic frosted glass, Mint frosted glass, Cinema Stroke*), 5 line transitions (*Off, Slide-Up, Fade Silk, Cascade Wave, Letter Expand*), draggable overlay, and pop-out floating control window.
@@ -28,10 +29,10 @@ PolySub uses a **Modular Feature-based Architecture** with 3 Registries (Site Ad
 - `src/core/` — Pure domain logic, constants, wire message contracts, parsers, timing, backup sanitization (zero DOM/Chrome dependencies)
 - `src/i18n/` — Localization dictionaries (`vi`, `en`, `zh`)
 - `src/platform/` — Thin Chrome MV3 wrappers (`storage`, `storage-coordinator`, `messaging`, `permissions`, `sender-auth`, `idb-cache`)
-- `src/providers/` — Translation provider registry, Lyrics sources, Whisper ASR client, HTTP retry client
+- `src/providers/` — Translation provider registry, Lyrics sources, Whisper ASR client, HTTP speech synthesis, HTTP retry client
 - `src/adapters/` — Isolated YouTube & Bilibili adapters (MAIN world hooks + ISOLATED content adapters)
 - `src/effects/` — Consolidated CSS (`effects.css`) + effect registry + 60fps wave animator shared by Shadow DOM overlay and Options preview
-- `src/features/` — Feature controllers (`overlay`, `translation`, `lookup`, `asr`, `shortcuts`, `popup`, `options`, `ui-shared`)
+- `src/features/` — Feature controllers (`overlay`, `translation`, `lookup`, `asr`, `dubbing`, `shortcuts`, `popup`, `options`, `ui-shared`)
 - `src/entries/` — Thin composition roots (`background.js`, `injected.js`, `content.js`, `popup.js`, `options.js`)
 
 ## Build & Installation (Load Unpacked)
@@ -48,6 +49,17 @@ Then load the generated `dist/` directory in Chrome / Brave / Edge:
 1. Open `chrome://extensions` or `brave://extensions`.
 2. Enable **Developer mode**.
 3. Click **Load unpacked** and select the `dist/` folder.
+
+### AI dubbing
+
+Load the unpacked build, open a video with timed captions or import SRT/VTT, then click the speaker icon in the popup and choose **Start**. The selected frame owns playback. Voice preferences are shared. Switching TTS services stops narration in other frames until activated again. Narration requests translations even if the translation layer is hidden. Live Whisper and untimed DOM captions are excluded.
+
+In **AI dubbing**, select a system voice installed for the target language, or configure a provider. Save, then preview. The regular mode lowers original audio while speaking. Replace silences the entire original mix including music. Custom sets both speaking and idle levels relative to the player. Muting the video also mutes narration. The system voice driver depends on installed voices, caps volume at 100%, and resumes from the last reported word when available. Clips synthesized by HTTP services use pitch-preserving media playback with Web Audio gain. Late phrases are skipped to keep time with the video.
+
+* Local TTS accepts an OpenAI-compatible HTTP endpoint such as `http://127.0.0.1:8000/v1/audio/speech`. Enter the model and voice IDs from your own server. The optional server check calls `/v1/models`. A server can support synthesis even when discovery is unavailable.
+* Google Cloud TTS, Azure AI Speech, ElevenLabs and the legacy OpenAI Speech endpoint use your own provider accounts. Keys stay in extension session storage. Re-enter them after restarting the browser. Provider billing and limits apply, including previews. The legacy OpenAI option uses the existing Speech API and may stop working when the provider retires it.
+* The audio cache stores compressed responses only, up to 50 MB and 1,000 entries by default, with a seven-day read limit. Set the size to zero to bypass disk caching. Clear cached clips in the translation provider settings. See `PRIVACY.txt` for data flows.
+* After building, run `python -B tests/e2e/dubbing.py` to exercise playback and a simulated local endpoint in a temporary Chromium profile. No API keys or paid services are required.
 
 ### Temporary Firefox build
 

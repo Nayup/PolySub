@@ -18,6 +18,44 @@ test("PR-5A ContentStore manages 6 slices, strips secret settings, and builds po
   assert.equal(snap.enabled, true);
 });
 
+test("Popup playback follows the current media even without subtitles or a cue change", async () => {
+  const { createContentStore } = await import("../../src/features/overlay/content-store.js");
+  const { createPlaybackSync } = await import("../../src/features/overlay/playback-sync.js");
+  const store = createContentStore();
+  const first = Object.assign(new EventTarget(), { paused: false, ended: false });
+  let video = first;
+  const updates = [];
+  const sync = createPlaybackSync({
+    store, getVideoElement: () => video, onRenderOverlay() {},
+    onNotifyPopup(msg) {
+      if (msg.type === "LT_POPUP_PLAYBACK") updates.push(msg.isPlaying);
+    }
+  });
+  const snapshot = () => store.getPopupSnapshot({ isWatchPage: true }).isPlaying;
+  sync.bindVideoEvents();
+  assert.equal(snapshot(), true);
+  first.dispatchEvent(new Event("waiting"));
+  first.dispatchEvent(new Event("playing"));
+  first.paused = true;
+  first.dispatchEvent(new Event("pause"));
+  assert.equal(snapshot(), false);
+  first.paused = false;
+  first.dispatchEvent(new Event("play"));
+  first.dispatchEvent(new Event("playing"));
+  first.ended = true;
+  first.dispatchEvent(new Event("ended"));
+  assert.equal(snapshot(), false);
+  assert.deepEqual(updates, [true, false, true, false]);
+
+  video = Object.assign(new EventTarget(), { paused: false });
+  sync.bindVideoEvents();
+  first.dispatchEvent(new Event("pause"));
+  assert.equal(updates.at(-1), true);
+  video = null;
+  sync.bindVideoEvents();
+  assert.equal(updates.at(-1), false);
+});
+
 test("PR-5B PlaybackSync bridges <=260ms gaps, enforces autoPause, and supports 0ms optimistic seek", async () => {
   const { createContentStore } = await import("../../src/features/overlay/content-store.js");
   const { createPlaybackSync } = await import("../../src/features/overlay/playback-sync.js");
@@ -191,4 +229,219 @@ test("Phonetic Layers: mergeAppearance migrates legacy displayMode, supports ind
   assert.equal(prevPhonetic, true);
   assert.equal(next.showPhonetic, false);
   assert.equal(store.isPhoneticEnabled(), false);
+});
+
+test("Loop engine: finishes full sentence without early cutoff, supports bounded loopCount, and loops custom word ranges", async () => {
+  const { createContentStore } = await import("../../src/features/overlay/content-store.js");
+  const { createPlaybackSync, computeLoopBounds } = await import("../../src/features/overlay/playback-sync.js");
+  const { createShortcutController } = await import("../../src/features/shortcuts/shortcut-controller.js");
+
+  const store = createContentStore();
+  store.config.settings.loopDelayMs = 0;
+  store.config.settings.loopCount = 2;
+  const subs = [
+    {
+      startMs: 1000,
+      endMs: 3000,
+      text: "Hello brave new world",
+      words: [
+        { text: "Hello", startMs: 1000 },
+        { text: "brave", startMs: 1500 },
+        { text: "new", startMs: 2000 },
+        { text: "world", startMs: 2400 }
+      ]
+    },
+    { startMs: 3500, endMs: 5000, text: "Next sentence" }
+  ];
+  store.setSubtitles(subs, { lang: "en" });
+
+  // Verify full-sentence bounds extend past endMs (no -90ms early cutoff)
+  const fullBounds = computeLoopBounds(subs[0], subs, 0, null, null, "en");
+  assert.equal(fullBounds.startMs, 1000);
+  assert.ok(fullBounds.endMs > 3000 && fullBounds.endMs <= 3180, `Expected natural tail buffer, got ${fullBounds.endMs}`);
+
+  // Verify word-range bounds for "brave new" (indices 1..2)
+  const wordBounds = computeLoopBounds(subs[0], subs, 0, 1, 2, "en");
+  assert.equal(wordBounds.isWordRange, true);
+  assert.equal(wordBounds.startWordIdx, 1);
+  assert.equal(wordBounds.endWordIdx, 2);
+  assert.equal(wordBounds.startWordText, "brave");
+  assert.equal(wordBounds.endWordText, "new");
+  assert.equal(wordBounds.startMs, 1460); // 1500 - 40ms onset cushion
+  assert.equal(wordBounds.endMs, 2470);   // 2400 + 70ms tail cushion
+
+  const video = {
+    currentTime: 1.05,
+    paused: false,
+    ended: false,
+    seeking: false,
+    playbackRate: 1,
+    pause: () => { video.paused = true; },
+    play: () => { video.paused = false; return Promise.resolve(); },
+    addEventListener: () => {}
+  };
+  store.playback.videoEl = video;
+
+  let completedCount = 0;
+  const sync = createPlaybackSync({
+    store,
+    getVideoElement: () => video,
+    onRenderOverlay: () => {},
+    onUpdateWordGlow: () => {},
+    onNotifyPopup: () => {},
+    onMaybeTranslateNextWindow: () => {},
+    onTranslateFromIndex: () => {},
+    onLoopStateChange: () => {},
+    onLoopCompleted: (n) => { completedCount = n; }
+  });
+
+  try {
+  // Activate full-sentence loop near start of sentence
+  sync.checkSubtitleTick();
+  assert.equal(store.playback.activeIndex, 0);
+  sync.setLoopCurrent(true);
+
+  // At 2950ms (which used to trigger the old endMs - 90ms cutoff), it must NOT loop yet!
+  video.currentTime = 2.95;
+  sync.checkSubtitleTick();
+  assert.equal(video.currentTime, 2.95, "Must not cut off before endMs");
+  assert.equal(store.playback.activeIndex, 0);
+
+  // At 3050ms (inside tail buffer), activeIndex must stay pinned to 0
+  video.currentTime = 3.05;
+  sync.checkSubtitleTick();
+  assert.equal(store.playback.activeIndex, 0);
+  assert.equal(video.currentTime, 3.05);
+
+  // At 3200ms (past endMs + tail), first play finishes -> seeks back to 1.0s for play 2/2
+  video.currentTime = 3.2;
+  sync.checkSubtitleTick();
+  assert.equal(video.currentTime, 1.0);
+  assert.equal(store.playback.loopCurrent, true);
+  assert.equal(store.playback.loopIteration, 1);
+
+  // Second play reaches 3200ms -> loopCount=2 reached for sentence 0 -> loop stays ON and advances to sentence 1
+  video.currentTime = 3.2;
+  sync.checkSubtitleTick();
+  assert.equal(store.playback.loopCurrent, true, "Loop mode stays ON for subsequent sentences");
+  assert.equal(store.playback.loopFinishedSubIndex, 0);
+  assert.equal(completedCount, 2);
+
+  // Playback enters sentence 1 (3500..5000ms) -> locks sentence 1 for 2 plays
+  video.currentTime = 3.6;
+  sync.checkSubtitleTick();
+  assert.equal(store.playback.activeIndex, 1);
+  assert.equal(store.playback.loopFinishedSubIndex, -1);
+  assert.equal(store.playback.loopRange?.subIndex, 1);
+  assert.equal(store.playback.loopIteration, 0);
+
+  // Sentence 1 play 1 finishes past tail (5200ms) -> seeks back to 3.5s for play 2/2
+  video.currentTime = 5.2;
+  sync.checkSubtitleTick();
+  assert.equal(video.currentTime, 3.5);
+  assert.equal(store.playback.loopIteration, 1);
+
+  // Sentence 1 play 2 finishes past tail (5200ms) -> advances again with loop still ON
+  video.currentTime = 5.2;
+  sync.checkSubtitleTick();
+  assert.equal(store.playback.loopCurrent, true);
+  assert.equal(store.playback.loopFinishedSubIndex, 1);
+
+  // Keyboard boundary marking: seek back to sentence 0, mark start at "brave" (1.6s), mark end at "new" (2.1s)
+  sync.seekToSubtitleIndex(0, -1);
+  video.currentTime = 1.6;
+  const startMark = sync.markLoopBoundary("start");
+  assert.equal(startMark.stage, "start");
+  assert.equal(startMark.word, "brave");
+  assert.equal(store.playback.loopPickMode, "end");
+
+  video.currentTime = 2.1;
+  const endMark = sync.markLoopBoundary("end");
+  assert.equal(endMark.stage, "range");
+  assert.equal(endMark.bounds.startWordIdx, 1);
+  assert.equal(endMark.bounds.endWordIdx, 2);
+  assert.equal(store.playback.loopCurrent, true);
+  assert.equal(video.currentTime, 1.46);
+
+  // Cross-sentence word range: start word on sentence 0 ("brave"), end word on sentence 1 ("sentence")
+  const subs3 = [
+    subs[0],
+    {
+      startMs: 3500,
+      endMs: 5000,
+      text: "Second middle line",
+      words: [
+        { text: "Second", startMs: 3500 },
+        { text: "middle", startMs: 4000 },
+        { text: "line", startMs: 4500 }
+      ]
+    },
+    {
+      startMs: 5500,
+      endMs: 7000,
+      text: "Final target word here",
+      words: [
+        { text: "Final", startMs: 5500 },
+        { text: "target", startMs: 5900 },
+        { text: "word", startMs: 6300 },
+        { text: "here", startMs: 6700 }
+      ]
+    }
+  ];
+  store.setSubtitles(subs3, { lang: "en" });
+  store.config.settings.loopCount = 0; // infinite for cross-sentence test
+  video.currentTime = 1.6;
+  sync.checkSubtitleTick();
+  const csStart = sync.markLoopBoundary("start"); // "brave" on sub 0
+  assert.equal(csStart.stage, "start");
+  assert.equal(csStart.subIndex, 0);
+
+  // Advance to sentence 2 while pendingEnd stays preserved
+  sync.seekToSubtitleIndex(2, 1);
+  assert.equal(store.playback.loopRange?.pendingEnd, true);
+  video.currentTime = 6.0;
+  const csEnd = sync.markLoopBoundary("end"); // "target" on sub 2
+  assert.equal(csEnd.stage, "range");
+  assert.equal(csEnd.bounds.startSubIndex, 0);
+  assert.equal(csEnd.bounds.startWordIdx, 1);
+  assert.equal(csEnd.bounds.endSubIndex, 2);
+  assert.equal(csEnd.bounds.endWordIdx, 1);
+  assert.equal(csEnd.bounds.startWordText, "brave");
+  assert.equal(csEnd.bounds.endWordText, "target");
+  assert.equal(video.currentTime, 1.46); // jumped back to "brave" on sub 0
+
+  // During playback, subtitles must advance normally across sub 0 -> sub 1 -> sub 2
+  sync.checkSubtitleTick(); // settle seek at 1.46s on sub 0
+  assert.equal(store.playback.activeIndex, 0);
+  video.currentTime = 4.1;
+  sync.checkSubtitleTick();
+  assert.equal(store.playback.activeIndex, 1, "Intermediate sentence must display during cross-sentence loop");
+  video.currentTime = 5.8;
+  sync.checkSubtitleTick();
+  assert.equal(store.playback.activeIndex, 2, "End sentence must display during cross-sentence loop");
+
+  // Past end word ("target" ends at 6300 + 70 = 6370ms) -> loops back to sub 0 startMs (1.46s)
+  video.currentTime = 6.4;
+  sync.checkSubtitleTick();
+  assert.equal(video.currentTime, 1.46);
+  assert.equal(store.playback.activeIndex, 0);
+
+  // Shortcut controller resolves Q (loopStart), E (loopEnd), and Escape (cancelLoopPick)
+  const ctrl = createShortcutController({
+    store,
+    isWatchPage: () => true,
+    onJump: () => {},
+    onReplay: () => {},
+    onSetLoop: () => {},
+    onShowToast: () => {},
+    onNotifyPopup: () => {},
+    t: (k) => k
+  });
+  assert.equal(ctrl.resolveShortcutAction({ key: "q", code: "KeyQ", composedPath: () => [{ tagName: "BODY" }] }), "loopStart");
+  assert.equal(ctrl.resolveShortcutAction({ key: "e", code: "KeyE", composedPath: () => [{ tagName: "BODY" }] }), "loopEnd");
+  store.playback.loopPickMode = "start";
+  assert.equal(ctrl.resolveShortcutAction({ key: "Escape", code: "Escape", composedPath: () => [{ tagName: "BODY" }] }), "cancelLoopPick");
+  } finally {
+    sync.stopSyncTimer();
+  }
 });

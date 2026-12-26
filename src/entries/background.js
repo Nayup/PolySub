@@ -1,5 +1,6 @@
 import { getApi } from "../platform/api.js";
 import { requireProviderPermission } from "../platform/permissions.js";
+import { mergeDubbing, speechProfile } from "../core/dubbing.js";
 import { mergeSettings, restrictCloud } from "../core/constants.js";
 import { MSG } from "../core/messages.js";
 import { isAllowedBiliSubUrl } from "../core/translator-utils.js";
@@ -18,8 +19,10 @@ import { createPhoneticProviderRegistry } from "../providers/phonetic/registry.j
 import { createLyricsService } from "../providers/lyrics/registry.js";
 import { callWhisperASR } from "../providers/asr/whisper-client.js";
 import { createTranslationService } from "../features/translation/translation-service.js";
+import { createSpeechGateway } from "../features/dubbing/gateway.js";
 
 const api = getApi();
+const speechGateway = createSpeechGateway(api);
 const cacheStore = createCacheStore();
 const storageCoordinator = createStorageCoordinator(api);
 const providerRegistry = createTranslationProviderRegistry(api);
@@ -42,11 +45,25 @@ function setTtsCache(key, value) {
 // user switches back on before a provider's retry delay has elapsed.
 let processing = new AbortController();
 api.storage.onChanged?.addListener((changes, area) => {
-  if (area !== "local" || !changes.ltSettings) return;
+  if (area === "session" && Object.keys(changes).some(key => key.startsWith("ttsKey:"))) {
+    speechGateway.cancel();
+    speechGateway.resetCooldown();
+  }
+  if (area !== "local") return;
+  if (changes.ltDubbing) {
+    const { oldValue, newValue } = changes.ltDubbing;
+    if (speechProfile(mergeDubbing(oldValue), "") !== speechProfile(mergeDubbing(newValue), "")) {
+      speechGateway.cancel();
+      speechGateway.resetCooldown();
+    }
+  }
+  if (!changes.ltSettings) return;
   const {oldValue, newValue} = changes.ltSettings;
+  if (oldValue?.targetLang !== newValue?.targetLang) speechGateway.cancel();
   if (newValue?.enabled !== false && oldValue?.provider === newValue?.provider &&
       oldValue?.allowCloudForLocal === newValue?.allowCloudForLocal &&
       oldValue?.customUrl === newValue?.customUrl && oldValue?.whisperMode === newValue?.whisperMode) return;
+  speechGateway.cancel();
   processing.abort();
   processing = new AbortController();
 });
@@ -74,6 +91,13 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (!isAllowedExtensionSender(sender, api)) {
     sendResponse({ success: false, error: "Unauthorized sender" });
     return false;
+  }
+
+  if ([MSG.DUBBING_SYNTHESIZE, MSG.DUBBING_ABORT, MSG.DUBBING_TEST, MSG.DUBBING_HEALTH].includes(request.type)) {
+    speechGateway.handle(request, sender).then(data => sendResponse({ success: true, ...data }))
+      .catch(err => sendResponse({ success: false, error: err.name === "AbortError" && !err.isTimeout
+        ? "dub_cancelled" : /^dub_[a-z_]+$/.test(err.message) ? err.message : "dub_service_error" }));
+    return true;
   }
 
   if (request.type === MSG.GET_FRAME_ID) {
@@ -272,7 +296,7 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
         ttsCache.clear();
         clearExampleCache();
         phoneticRegistry.clearCache();
-        await cacheStore.clearAllCaches();
+        await Promise.all([cacheStore.clearAllCaches(), speechGateway.clear()]);
         await storageCoordinator.publishCacheClear();
         sendResponse({ success: true });
       } catch (err) {

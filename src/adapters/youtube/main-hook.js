@@ -1,6 +1,7 @@
 import { extractYtVideoIdFromLocation, postToPage } from "../base.js";
 import { getJson3CaptionText } from "../../core/parsers/json3.js";
 import { fetchWatchTranscript, transcriptLocale } from "./transcript.js";
+import { getYoutubePlayer, isShortsPage } from "./player.js";
 
 export function createYoutubeMainHook() {
   let enabled = false;
@@ -67,14 +68,6 @@ export function createYoutubeMainHook() {
     transcriptTimer = setTimeout(attempt, 2500);
   }
 
-  function getYtPlayer() {
-    return (
-      document.getElementById("movie_player") ||
-      document.getElementById("shorts-player") ||
-      document.querySelector(".html5-video-player")
-    );
-  }
-
   function setPlayerTrack(player, track) {
     // Player options use vss_id. Passing just the language can select the
     // creator track even when the user picked ASR in the same language.
@@ -90,7 +83,7 @@ export function createYoutubeMainHook() {
   }
 
   function triggerPlayerCaptions(track) {
-    const player = getYtPlayer();
+    const player = getYoutubePlayer();
     if (!enabled || !player) return;
     const expectedVid = extractYtVideoIdFromLocation();
     scheduleTranscript(expectedVid, track);
@@ -105,7 +98,9 @@ export function createYoutubeMainHook() {
     ytCcFallbackTimer = setTimeout(() => {
       ytCcFallbackTimer = null;
       if (capturedForVideo === expectedVid || extractYtVideoIdFromLocation() !== expectedVid) return;
-      const ccBtn = player.querySelector(".ytp-subtitles-button") || document.querySelector(".ytp-subtitles-button");
+      if (player !== getYoutubePlayer()) return;
+      const ccBtn = player.querySelector(".ytp-subtitles-button") ||
+        (!isShortsPage() && document.querySelector(".ytp-subtitles-button"));
       if (ccBtn && ccBtn.getAttribute("aria-pressed") === "false") {
         ccBtn.click();
       } else if (ccBtn && capturedForVideo !== expectedVid) {
@@ -137,7 +132,7 @@ export function createYoutubeMainHook() {
       const currentVideoId = extractYtVideoIdFromLocation();
       if (!currentVideoId) return;
 
-      const player = getYtPlayer();
+      const player = getYoutubePlayer();
       if (!player || typeof player.getPlayerResponse !== "function") {
         if (tryNum < 20) ytExtractTimer = setTimeout(() => attempt(tryNum + 1), 350);
         return;

@@ -12,6 +12,7 @@ export function createBatchOrchestrator({
   setStatus,
   onUpdateOverlayTranslation,
   onNotifyPopup,
+  onTranslationsReady,
   onEmptySubtitlesRetranslate
 }) {
   async function translateAllSubtitles(sourceLang, startAt = null, options = {}) {
@@ -38,7 +39,7 @@ export function createBatchOrchestrator({
           ? findNearestSubtitleIndex(store.track.subtitles, store.playback.videoEl.currentTime * 1000, store.playback.activeIndex)
           : 0;
 
-    const needTranslation = !!options.explicit || store.config.appearance.showTrans !== false;
+    const needTranslation = !!options.explicit || store.workLayers().showTrans !== false;
     const needPhonetic = store.isPhoneticEnabled();
     const batches = buildPendingBatches(store.track.subtitles, startIdx, BATCH_SIZE, {
       windowAhead: fullVideo ? Infinity : 32,
@@ -109,9 +110,11 @@ export function createBatchOrchestrator({
         } else {
           sub.trans = res.translations?.[k] || "";
           sub.transSkipped = !!res.skipped?.[k];
+          sub.skipReason = res.skipReasons?.[k];
           sub.transError = !sub.trans && !sub.transSkipped;
         }
       });
+      if (!phonetic) onTranslationsReady?.();
       if (indices.includes(store.playback.activeIndex)) {
         onUpdateOverlayTranslation(store.track.subtitles[store.playback.activeIndex]);
       }
@@ -180,7 +183,7 @@ export function createBatchOrchestrator({
     let needsMore = false;
     for (let i = lookBehindStart; i < lookaheadEnd; i++) {
       const s = subs[i];
-      if (needsSubtitleWork(s, store.config.appearance)) {
+      if (needsSubtitleWork(s, store.workLayers())) {
         needsMore = true;
         break;
       }
@@ -202,6 +205,7 @@ export function createBatchOrchestrator({
       s.trans = "";
       s.phonetic = "";
       s.transSkipped = false;
+      s.skipReason = undefined;
       s.transError = false;
       s.phoneticChecked = false;
       s.phoneticAttempts = 0;

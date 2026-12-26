@@ -1,3 +1,4 @@
+import { dubbingPatch, mergeDubbing } from "./dubbing.js";
 import {
   DEFAULT_APPEARANCE,
   DEFAULT_SETTINGS,
@@ -77,6 +78,10 @@ export function sanitizeImportedBackup(raw) {
     if (group === "ltSettings") validateProviderSettings(patch);
     if (Object.keys(patch).length) clean[group] = patch;
   }
+  if (Object.hasOwn(raw, "ltDubbing")) {
+    const patch = dubbingPatch(raw.ltDubbing);
+    if (Object.keys(patch).length) clean.ltDubbing = patch;
+  }
   if (Object.hasOwn(raw, "ltSavedWords")) {
     const rows = raw.ltSavedWords;
     if (!Array.isArray(rows) || rows.length > 5000) throw new Error("Invalid word list");
@@ -109,6 +114,11 @@ export function planBackupImport(clean, current) {
         Object.keys(clean.ltSettings.shortcuts).map((k) => [k, before.shortcuts[k]])
       );
     }
+  }
+  if (clean.ltDubbing) {
+    const before = mergeDubbing(current.ltDubbing);
+    next.ltDubbing = mergeDubbing({ ...before, ...clean.ltDubbing });
+    recovery.ltDubbing = Object.fromEntries(Object.keys(clean.ltDubbing).map(k => [k, before[k]]));
   }
   if (clean.ltAppearance) {
     const before = mergeAppearance(current.ltAppearance);

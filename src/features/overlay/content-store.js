@@ -5,6 +5,7 @@ import {
   mergeSettings
 } from "../../core/constants.js";
 import { stripSecretSettings } from "../../core/backup.js";
+import { SPEAKER_SLOTS, assignTrackSpeakers, normalizeSpeakerKey } from "../../core/speaker-diarization.js";
 import { translationConfigKey } from "../../core/translator-utils.js";
 
 export function needsRetranslate(oldS, newS) {
@@ -15,13 +16,20 @@ export function needsRetranslate(oldS, newS) {
 export function createContentStore({ defaultLang = "auto", ready = true, getVideoId } = {}) {
   const playback = {
     videoEl: null,
+    get isPlaying() {
+      return this.videoEl?.paused === false && !this.videoEl.ended;
+    },
     activeIndex: -1,
     pausedAtIndex: -1,
     pendingSeek: null,
     autoPause: false,
     loopCurrent: false,
     loopResumeAt: 0,
-    loopResumeTimer: null
+    loopResumeTimer: null,
+    loopRange: null,
+    loopIteration: 0,
+    loopFinishedSubIndex: -1,
+    loopPickMode: null
   };
 
   const track = {
@@ -36,7 +44,10 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     currentLang: defaultLang,
     isLrclibActive: false,
     lrcOffsetMs: 0,
-    autoOffsetMs: 0
+    autoOffsetMs: 0,
+    speakerOverrides: {},
+    acousticSpeakers: { slots: {}, pair: [] },
+    speakerPlan: []
   };
 
   const translation = {
@@ -68,8 +79,15 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     return config.ready && config.enabled;
   }
 
+  const dubbing = { enabled: false, status: "" };
+
+  function workLayers() {
+    const needsSpeech = dubbing.enabled && track.source !== "asr" && track.subtitles.length > 0;
+    return { showTrans: config.appearance.showTrans || needsSpeech, showPhonetic: config.appearance.showPhonetic };
+  }
+
   function canTranslate(explicit = false) {
-    return canProcess() && (explicit || config.appearance.showTrans || config.appearance.showPhonetic);
+    return canProcess() && (explicit || workLayers().showTrans || config.appearance.showPhonetic);
   }
 
   function cancelActiveTranslation() {
@@ -86,6 +104,14 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
       clearTimeout(playback.loopResumeTimer);
       playback.loopResumeTimer = null;
     }
+  }
+
+  function clearLoopState() {
+    clearLoopTimer();
+    playback.loopRange = null;
+    playback.loopIteration = 0;
+    playback.loopFinishedSubIndex = -1;
+    playback.loopPickMode = null;
   }
 
   function setStatus(msg, isError = false) {
@@ -152,7 +178,7 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
 
   function setSubtitles(subs, { lang, isLrclib = false, offsetMs = 0, autoOffsetMs = 0, rawJson3 = null, selection = null } = {}) {
     cancelActiveTranslation();
-    clearLoopTimer();
+    clearLoopState();
     translation.lastErrorAt = 0;
     track.selection = selection;
     track.pending = null;
@@ -164,9 +190,53 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     track.rawJson3 = rawJson3;
     track.exportReview = null;
     track.subtitles = subs;
+    track.speakerOverrides = {};
+    track.acousticSpeakers = { slots: {}, pair: [] };
+    track.speakerPlan = subs.length ? assignTrackSpeakers(subs, track.speakerOverrides, track.acousticSpeakers) : [];
     playback.activeIndex = -1;
     playback.pausedAtIndex = -1;
     if (lang !== undefined) track.currentLang = lang;
+  }
+
+  function refreshSpeakerPlan() {
+    track.speakerPlan = track.subtitles.length
+      ? assignTrackSpeakers(track.subtitles, track.speakerOverrides, track.acousticSpeakers)
+      : [];
+    return track.speakerPlan;
+  }
+
+  function recordAcousticSpeaker(index, slot, pair = []) {
+    if (!Number.isInteger(index) || index < 0 || index >= track.subtitles.length || !SPEAKER_SLOTS.includes(slot)) {
+      return { changed: false };
+    }
+    const prevSlot = track.acousticSpeakers.slots[index];
+    const prevPair = track.acousticSpeakers.pair;
+    const nextPair = Array.isArray(pair) && pair.length > prevPair.length ? [...pair] : prevPair;
+    const pairChanged = nextPair.length !== prevPair.length || nextPair.some((s, k) => s !== prevPair[k]);
+    if (prevSlot === slot && !pairChanged) return { changed: false };
+    track.acousticSpeakers.slots[index] = slot;
+    if (pairChanged) track.acousticSpeakers.pair = nextPair;
+    refreshSpeakerPlan();
+    return { changed: true, speakerSlots: track.speakerPlan.map(p => p.slot) };
+  }
+
+  function setSpeakerOverride(index, requestedSlot = "") {
+    const sub = track.subtitles[index];
+    if (!sub) return null;
+    if (!track.speakerPlan.length) refreshSpeakerPlan();
+    const currentSlot = track.speakerPlan[index]?.slot || "M1";
+    const order = ["M1", "F1", "M2", "F2", "N"];
+    const nextSlot = SPEAKER_SLOTS.includes(requestedSlot)
+      ? requestedSlot
+      : order[(order.indexOf(currentSlot) + 1) % order.length];
+    const namedKey = normalizeSpeakerKey(sub.speakerMeta?.rawSpeaker);
+    if (namedKey) {
+      track.speakerOverrides["name:" + namedKey] = nextSlot;
+    } else {
+      track.speakerOverrides["cue:" + index] = nextSlot;
+    }
+    refreshSpeakerPlan();
+    return { slot: nextSlot, speakerSlots: track.speakerPlan.map(p => p.slot) };
   }
 
   function resetTrackState({ clearVideoEl = false, lang = defaultLang } = {}) {
@@ -190,8 +260,19 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
       isWatchPage: !!isWatchPage,
       site: site || "other",
       enabled: config.enabled,
+      isPlaying: playback.isPlaying,
+      dubbing: { ...dubbing },
       autoPause: playback.autoPause,
       loopCurrent: playback.loopCurrent,
+      loopIteration: playback.loopIteration,
+      loopRange: playback.loopRange ? {
+        subIndex: playback.loopRange.startSubIndex,
+        startSubIndex: playback.loopRange.startSubIndex,
+        endSubIndex: playback.loopRange.endSubIndex,
+        startWordIdx: playback.loopRange.startWordIdx,
+        endWordIdx: playback.loopRange.endWordIdx,
+        isWordRange: !!playback.loopRange.isWordRange
+      } : null,
       aiAsrActive: asr.aiAsrActive,
       isLrclibActive: track.isLrclibActive,
       lrcOffsetMs: track.lrcOffsetMs,
@@ -199,6 +280,7 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
       tracks: track.tracks,
       currentTrackIndex: getPopupTrackIndex(),
       subtitles: track.subtitles,
+      speakerSlots: (track.speakerPlan.length === track.subtitles.length ? track.speakerPlan : refreshSpeakerPlan()).map(p => p.slot),
       activeIndex: playback.activeIndex,
       statusMsg: status.statusMsg,
       statusIsError: status.statusIsError
@@ -214,18 +296,24 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     status,
     canProcess,
     canTranslate,
+    workLayers,
+    dubbing,
     beginSelection,
     isCurrent,
     isCurrentVideo,
     hasManualSelection,
     cancelActiveTranslation,
     clearLoopTimer,
+    clearLoopState,
     setStatus,
     isPhoneticEnabled,
     applyStoredSettings,
     applyStoredAppearance,
     setEnabled,
     setSubtitles,
+    refreshSpeakerPlan,
+    recordAcousticSpeaker,
+    setSpeakerOverride,
     resetTrackState,
     getPopupTrackIndex,
     getPopupSnapshot

@@ -3,6 +3,31 @@ from playwright.sync_api import expect
 from priority_fixes import DIST, WATCH, player_html, sync_playwright
 
 
+def check_glow_colors(opt, pop, preview, overlay):
+    modes = opt.locator("#ap-glow-mode")
+    choices = modes.evaluate("el => Array.from(el.options, o => o.value).filter(v => v !== 'none')")
+    opt.bring_to_front()
+    for mode in choices:
+        modes.select_option(mode, force=True)
+        expect(pop.locator("#app-glow-mode")).to_have_value(mode)
+        for picker, color, rgb in (
+            (pop.locator("#app-glow-color"), "#fb4285", "rgb(251, 66, 133)"),
+            (opt.locator("#ap-glow-color"), "#26b3fe", "rgb(38, 179, 254)"),
+        ):
+            picker.evaluate("""(el, color) => {
+                el.value = color;
+                el.dispatchEvent(new Event('input', {bubbles:true}));
+            }""", color)
+            for frame in (preview, overlay):
+                expect(frame).to_have_css("--lt-glow-color", color)
+                # Karaoke sweeps a colored copy over the dim base text.
+                for word in (frame.locator(".lt-now:not(.lt-phonetic-word)"), frame.locator(".lt-phonetic-word.lt-now")):
+                    expect(word).to_have_css("color", rgb, pseudo="before" if mode == "karaoke" else None)
+    modes.select_option("none", force=True)
+    expect(overlay.locator(".lt-now")).to_have_count(0)
+    print(f"Custom colors on original and phonetic words passed in all {len(choices)} glow modes")
+
+
 def run(ctx):
     errors = []
     ctx.on("weberror", lambda e: errors.append(str(e.error)))
@@ -83,7 +108,37 @@ def run(ctx):
     p.goto(WATCH)
     p.wait_for_function("document.querySelector('video').readyState>=2")
     tab = opt.evaluate("async url => (await chrome.tabs.query({url}))[0].id", WATCH)
-    expect(pop.locator("#btn-replay")).to_be_enabled()
+    toggle = pop.locator("#btn-replay")
+    expect(toggle).to_be_enabled()
+    expect(toggle).to_have_accessible_name("Play")
+    play_path = toggle.locator("path").get_attribute("d")
+    video = p.locator("video")
+    toggle.click()
+    expect(toggle).to_have_accessible_name("Pause")
+    expect(video).to_have_js_property("paused", False)
+    pause_path = toggle.locator("path").get_attribute("d")
+    assert pause_path and play_path and play_path != pause_path
+    # A new popup gets its icon from the player even with no captions.
+    regular = ctx.new_page()
+    regular.goto(root + f"/popup.html?tabId={tab}")
+    button = regular.locator("#btn-replay")
+    expect(button).to_have_accessible_name("Pause")
+    expect(button.locator("path")).to_have_attribute("d", pause_path)
+    button.click()
+    expect(video).to_have_js_property("paused", True)
+    for control in (toggle, button):
+        expect(control).to_have_accessible_name("Play")
+        expect(control.locator("path")).to_have_attribute("d", play_path)
+    regular.close()
+    pop.keyboard.press("s")
+    expect(toggle).to_have_accessible_name("Pause")
+    video.evaluate("v => v.pause()")
+    expect(toggle).to_have_accessible_name("Play")
+    video.evaluate("v => v.play()")
+    expect(toggle.locator("path")).to_have_attribute("d", pause_path)
+    video.evaluate("v => {v.pause(); v.currentTime = 0;}")
+    expect(toggle.locator("path")).to_have_attribute("d", play_path)
+    print("Play and pause icons track clicks, shortcuts, reopening and native playback")
     phrase = "We walked along the river"
     result = opt.evaluate("""([id,rawText]) => chrome.tabs.sendMessage(id,
         {type:"LOAD_CUSTOM_SUBS",sourceLang:"en",rawText},{frameId:0})""",
@@ -96,6 +151,7 @@ def run(ctx):
     settings_style = opt.locator("#ap-box-style")
     preview = opt.locator("#preview-overlay")
     overlay = p.locator("#lt-overlay")
+    check_glow_colors(opt, pop, preview, overlay)
     for style, blur, radius in (("glass", 14, 10), ("glass-mint", 18, 12)):
         selector = panel_style if style == "glass" else settings_style
         selector.select_option(style)

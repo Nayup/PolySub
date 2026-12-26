@@ -73,8 +73,10 @@ export async function fetchWatchTranscript(videoId, signal, locale = "") {
   );
   const command = button?.data?.command;
   const commands = command?.commandExecutorCommand?.commands || [command];
-  const panel = commands.find((cmd) => cmd?.showEngagementPanelEndpoint)?.showEngagementPanelEndpoint;
-  const panelId = panel?.identifier?.tag;
+  // In the combined timeline UI the transcript is the content source, not the target panel.
+  const panel = commands.find(cmd => cmd?.showEngagementPanelEndpoint)?.showEngagementPanelEndpoint
+    ?? commands.find(cmd => cmd?.updateEngagementPanelContentCommand)?.updateEngagementPanelContentCommand;
+  const panelId = panel?.contentSourcePanelIdentifier?.tag ?? panel?.identifier?.tag;
   const params = panel?.globalConfiguration?.params;
   const clientVersion = window.ytcfg?.get?.("INNERTUBE_CLIENT_VERSION");
   // The player is often ready several seconds before the watch metadata.

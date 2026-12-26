@@ -19,7 +19,9 @@ export const DEFAULT_SHORTCUTS = {
   prev: "a",
   replay: "s",
   next: "d",
-  loop: "r"
+  loop: "r",
+  loopStart: "q",
+  loopEnd: "e"
 };
 
 export const DEFAULT_SETTINGS = {
@@ -39,6 +41,7 @@ export const DEFAULT_SETTINGS = {
   shortcuts: { ...DEFAULT_SHORTCUTS },
   defaultAutoPause: false,
   loopDelayMs: 1000,
+  loopCount: 0,
   customPrompt: "",
   mymemoryEmail: "",
   geminiKey: "",
@@ -83,8 +86,8 @@ export const DEFAULT_APPEARANCE = {
 };
 
 export const SECRET_SETTING_KEYS = ["geminiKey", "groqKey", "customKey"];
-export const ALLOWED_BACKUP_KEYS = ["ltSettings", "ltAppearance", "ltSavedWords", "ltLyricsOffsets"];
-export const SHARED_STORAGE_KEYS = ["ltSettings", "ltAppearance", "ltSavedWords", "ltLyricsOffsets"];
+export const ALLOWED_BACKUP_KEYS = ["ltSettings", "ltAppearance", "ltSavedWords", "ltLyricsOffsets", "ltDubbing"];
+export const SHARED_STORAGE_KEYS = ["ltSettings", "ltAppearance", "ltSavedWords", "ltLyricsOffsets", "ltDubbing"];
 
 export const OPTIONAL_PROVIDER_ORIGINS = {
   microsoft: ["https://www.bing.com/*"],
@@ -196,7 +199,7 @@ const enums = {
 };
 const bounds = {
   origSize: [14,72], phoneticSize: [10,60], transSize: [12,64], bgOpacity: [0,95],
-  bottomOffset: [10,200], maxWidth: [40,98], glowSpeed: [0.5,3], loopDelayMs: [0,60000]
+  bottomOffset: [10,200], maxWidth: [40,98], glowSpeed: [0.5,3], loopDelayMs: [0,60000], loopCount: [0,99]
 };
 
 export function validatedFields(raw, defaults, strict = true) {

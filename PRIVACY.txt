@@ -1,5 +1,5 @@
 PolySub 2.1.0 · Thông tin quyền riêng tư cho bản thử nội bộ
-Cập nhật ngày 18/12/2026
+Cập nhật ngày 21/12/2026
 
 Khi mở YouTube hoặc Bilibili
 
@@ -7,7 +7,7 @@ PolySub đọc mã video, tên kênh, tiêu đề, thời lượng, thời đi�
 
 Khi bật dịch
 
-Mặc định PolySub dịch tự động qua Google. Đoạn văn bản, ngôn ngữ nguồn và đích được gửi theo lô. Tùy chọn dịch dự phòng tự động có thể gửi những dòng lỗi từ Google sang Microsoft và MyMemory, hoặc từ nhà cung cấp khác sang Google. Có thể chọn một dịch vụ dự phòng cụ thể hoặc tắt dự phòng trong Tổng quan. Tắt bản dịch nếu chỉ muốn xem phụ đề gốc. Khi tắt PolySub, các yêu cầu đã đến máy chủ không thể thu hồi.
+Mặc định PolySub dịch tự động qua Google. Đoạn văn bản, ngôn ngữ nguồn và đích được gửi theo lô. Tùy chọn dịch dự phòng tự động có thể gửi những dòng lỗi từ Google sang Microsoft và MyMemory, hoặc từ nhà cung cấp khác sang Google. Có thể chọn một dịch vụ dự phòng cụ thể hoặc tắt dự phòng trong Tổng quan. Tắt bản dịch và thuyết minh nếu chỉ muốn xem phụ đề gốc. Khi tắt PolySub, các yêu cầu đã đến máy chủ không thể thu hồi.
 
 Dịch vụ dịch gồm Google Translate (translate.googleapis.com và clients5.google.com), Microsoft Bing (www.bing.com, có thể kèm cookie Bing), MyMemory (api.mymemory.translated.net, gồm email nếu đã nhập), Gemini (generativelanguage.googleapis.com), Groq (api.groq.com), Ollama hoặc URL do bạn cấu hình như OpenRouter, DeepSeek hay OpenAI. Với AI, yêu cầu có thể bao gồm lời nhắc, tên mô hình, đoạn văn xung quanh và khóa API tương ứng. Nút kiểm tra trình dịch gửi câu mẫu. Trình duyệt chỉ cấp quyền máy chủ tùy chọn sau yêu cầu cấp quyền. Quyền đã cấp có thể thu hồi ở phần quản lý tiện ích của trình duyệt.
 
@@ -21,9 +21,19 @@ Tìm lời có thể gửi tên bài, nghệ sĩ, cụm tìm kiếm, thời lư�
 
 Khi bạn bật AI Sub, PolySub thu âm thanh của video, không dùng micro. Các đoạn âm thanh, tên mô hình và ngôn ngữ được gửi đến Groq hoặc URL Whisper đã cấu hình. Tiện ích không lưu bản thu xuống đĩa. Tắt AI Sub, đổi nguồn hoặc tắt PolySub để dừng. Bản chép lời áp dụng cùng cài đặt dịch và phiên âm như các phụ đề khác.
 
+Thuyết minh AI
+
+Thuyết minh mặc định tắt. Nút loa bật cho trình phát trong tab đã chọn. Cấu hình giọng và âm lượng dùng chung giữa các tab. Khi cần bản dịch, PolySub tiếp tục dịch theo cài đặt dịch kể cả khi bạn ẩn dòng dịch hoặc chuyển sang tab khác. Nếu phụ đề đã ở ngôn ngữ đích, tiện ích có thể đọc nguyên văn. Thuyết minh đồng bộ cần phụ đề có sẵn mốc giờ. Không áp dụng cho Whisper trực tiếp.
+
+Một số giọng hệ thống dùng dịch vụ mạng do trình duyệt hoặc hệ điều hành quản lý. Tùy chọn dự phòng cũng có thể dùng các giọng này. Dùng chế độ cục bộ để giới hạn giọng hệ thống ở các giọng được trình duyệt đánh dấu là cục bộ. Khi máy chủ TTS cục bộ gặp lỗi, chỉ giọng hệ thống cục bộ được dùng để dự phòng.
+
+Khi chọn dịch vụ ngoài, PolySub gửi đoạn văn bản cần đọc, thông số giọng, mô hình, ngôn ngữ hoặc tốc độ và khóa tương ứng trực tiếp tới Google Cloud (texttospeech.googleapis.com), Azure AI Speech (máy chủ khu vực tại tts.speech.microsoft.com), ElevenLabs (api.elevenlabs.io) hoặc OpenAI (api.openai.com). Không gửi âm thanh video, mã video hoặc URL trang trong yêu cầu thuyết minh. Máy chủ cục bộ chỉ nhận yêu cầu qua HTTP tới localhost hoặc 127.0.0.1, không nhận khóa dịch vụ đám mây. Kiểm tra máy chủ gọi /v1/models. Nút nghe thử gửi một câu mẫu. Dịch vụ có thể tính phí cả câu mẫu và các đoạn chuẩn bị trước. Khi phát, tiện ích có thể chuẩn bị trước 3 đoạn trên đám mây hoặc 5 đoạn cục bộ. Việc hủy yêu cầu không đảm bảo nhà cung cấp sẽ hoàn phí.
+
+Khóa thuyết minh lưu trong vùng phiên của tiện ích và mất khi phiên trình duyệt kết thúc. Khóa này không có trong tệp sao lưu. Cấu hình giọng, tên mô hình và địa chỉ máy chủ cục bộ có thể có trong tệp. Các đoạn âm thanh từ máy chủ được lưu trong bộ nhớ của tab và có thể lưu trên đĩa trong hồ sơ tiện ích. Mặc định tối đa 50 MB, 1.000 đoạn và giới hạn tuổi đọc 7 ngày. Đoạn hết hạn được dọn khi truy cập hoặc ghi. Đặt dung lượng bằng 0 để bỏ qua bộ đệm đĩa. Nút xóa bộ nhớ đệm trong phần Trình dịch và API xóa cả các đoạn giọng đọc đã lưu. Tắt thuyết minh trước khi xóa để tránh tạo lại đoạn mới.
+
 Cách hạn chế chia sẻ
 
-Với Ollama hoặc URL dịch tùy chỉnh trên localhost hay địa chỉ loopback, tùy chọn cho phép đám mây mặc định tắt. Khi đó tra từ chỉ dùng trình dịch đã chọn, IPA tiếng Anh dùng dữ liệu có sẵn, phát âm chỉ dùng giọng cục bộ, tìm lời trực tuyến và Groq Whisper bị chặn. Để nhận diện giọng nói, chọn Whisper cục bộ. Kiểm tra cả hai URL dịch và Whisper, vì bạn có thể cấu hình chúng trỏ tới máy khác. Máy chủ tự cấu hình có thể tự chuyển tiếp dữ liệu. Việc chỉ chọn Whisper cục bộ không thay đổi trình dịch. Trang video vẫn cần kết nối mạng.
+Với Ollama hoặc URL dịch tùy chỉnh trên localhost hay địa chỉ loopback, tùy chọn cho phép đám mây mặc định tắt. Khi đó tra từ chỉ dùng trình dịch đã chọn, IPA tiếng Anh dùng dữ liệu có sẵn, phát âm và thuyết minh chỉ dùng giọng cục bộ hoặc máy chủ TTS cục bộ, tìm lời trực tuyến và Groq Whisper bị chặn. Để nhận diện giọng nói, chọn Whisper cục bộ. Kiểm tra cả hai URL dịch và Whisper, vì bạn có thể cấu hình chúng trỏ tới máy khác. Máy chủ tự cấu hình có thể tự chuyển tiếp dữ liệu. Việc chỉ chọn Whisper cục bộ không thay đổi trình dịch. Trang video vẫn cần kết nối mạng.
 
 Lưu và xóa
 

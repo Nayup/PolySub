@@ -10,6 +10,7 @@ export function backupPreview(clean, current, rejected, t) {
     lines.push(t("bk_settings"));
     if (SECRET_SETTING_KEYS.some((key) => Object.hasOwn(clean.ltSettings, key))) lines.push(t("bk_keys_change"));
   }
+  if (clean.ltDubbing) lines.push(t("dub_title"));
   if (clean.ltAppearance) lines.push(t("nav_appearance"));
   function summarize(label, before, after) {
     const remaining = new Set(before);

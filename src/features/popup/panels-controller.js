@@ -90,9 +90,10 @@ export function createPanelsController({
 
   const panels = [
     [els.lyricsPanel, els.btnLyrics],
+    [els.dubbingPanel, els.btnDubbing],
     [els.appearancePanel, els.btnAppearance],
     [els.downloadPanel, els.btnDownload]
-  ];
+  ].filter(([panel, trigger]) => panel && trigger);
 
   function setPanel(next) {
     glowPicker.close();

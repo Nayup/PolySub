@@ -1,4 +1,5 @@
-import { maskSpeakerMarkers } from "./speaker-markers.js";
+import { extractSpeakerSignals, maskSpeakerMarkers } from "./speaker-markers.js";
+import { segmentSemanticCues } from "./sentence-segmenter.js";
 import { clampOverlappingSubs } from "./timing.js";
 
 export function timeStrToMs(str) {
@@ -9,7 +10,7 @@ export function timeStrToMs(str) {
   return Number.isSafeInteger(ms) ? ms : NaN;
 }
 
-export function parseSrtOrVtt(rawText) {
+export function parseSrtOrVtt(rawText, options = {}) {
   const normalized = String(rawText || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/^WEBVTT[^\n]*\n+/i, "").trim();
   if (!normalized) return [];
   const blocks = normalized.split(/\n(?:[ \t]*\n)+/);
@@ -26,13 +27,20 @@ export function parseSrtOrVtt(rawText) {
     const endMs = timeStrToMs(end);
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
     // Strip formatting and VTT timestamps, never the words inside << ... >>.
-    const body = lines.slice(timeLineIdx + 1).join("\n")
+    const rawBody = lines.slice(timeLineIdx + 1).join("\n");
+    const speakerMeta = extractSpeakerSignals(rawBody);
+    const body = rawBody
       .replace(/<\/?[a-z][\w.-]*(?:[ \t][^<>]*)?\/?>|<(?:\d+:)?\d{2}:\d{2}\.\d{3}>/gi,
         (tag, index, input) => input[index - 1] === "<" && input[index + tag.length] === ">" ? tag : "");
     const text = maskSpeakerMarkers(body).replace(/\s+/g, " ").trim();
-    if (text && endMs > startMs) subs.push({ startMs, endMs, text, trans: "", phonetic: "" });
+    if (text && endMs > startMs) {
+      const cue = { startMs, endMs, text, trans: "", phonetic: "" };
+      if (speakerMeta) cue.speakerMeta = speakerMeta;
+      subs.push(cue);
+    }
   }
-  return clampOverlappingSubs(subs);
+  const finalSubs = options?.mergeShortSubs ? segmentSemanticCues(subs) : subs;
+  return clampOverlappingSubs(finalSubs);
 }
 
 export function msToSubTime(ms, sep) {

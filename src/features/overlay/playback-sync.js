@@ -1,6 +1,83 @@
 import { MSG } from "../../core/messages.js";
-import { findNearestSubtitleIndex, findSubtitleIndex } from "../../core/parsers/timing.js";
+import { buildWordTimeline, findNearestSubtitleIndex, findSubtitleIndex } from "../../core/parsers/timing.js";
+import { tokenizeSubtitleText } from "../../core/parsers/tokenizer.js";
 import { computeJumpTargetIndex, needsSubtitleWork } from "../../core/parsers/subtitle-nav.js";
+
+export function computeLoopBounds(sub, subs, subIndex, startWordIdx = null, endWordIdx = null, lang = "auto", endSubIndex = null) {
+  if (!sub) return null;
+  const list = Array.isArray(subs) ? subs : [sub];
+  let sSubIdx = subIndex;
+  let eSubIdx = Number.isInteger(endSubIndex) ? endSubIndex : subIndex;
+  let sWordRaw = startWordIdx;
+  let eWordRaw = endWordIdx;
+
+  // Normalize order when user picks end before start (across sentences or within a sentence).
+  if (eSubIdx < sSubIdx || (eSubIdx === sSubIdx && Number.isInteger(sWordRaw) && Number.isInteger(eWordRaw) && eWordRaw < sWordRaw)) {
+    [sSubIdx, eSubIdx] = [eSubIdx, sSubIdx];
+    [sWordRaw, eWordRaw] = [eWordRaw, sWordRaw];
+  }
+
+  const startSub = list[sSubIdx] || sub;
+  const endSub = list[eSubIdx] || startSub;
+  const startSubStart = Math.max(0, Number(startSub.startMs) || 0);
+  const endSubStart = Math.max(0, Number(endSub.startMs) || 0);
+  const endSubEnd = Math.max(endSubStart + 80, Number(endSub.endMs) || endSubStart + 500);
+  const nextSub = list[eSubIdx + 1] || null;
+  const gap = nextSub ? Math.max(0, (Number(nextSub.startMs) || 0) - endSubEnd) : 300;
+  // Let the speaker finish the final syllable without bleeding into the next cue.
+  const sentenceTailMs = Math.min(180, Math.max(50, gap > 15 ? gap - 15 : 50));
+
+  if (Number.isInteger(sWordRaw) && Number.isInteger(eWordRaw)) {
+    const startTokens = tokenizeSubtitleText(startSub.text || "", lang).filter((tk) => !tk.isSpace);
+    const endTokens = sSubIdx === eSubIdx
+      ? startTokens
+      : tokenizeSubtitleText(endSub.text || "", lang).filter((tk) => !tk.isSpace);
+
+    if (startTokens.length > 0 && endTokens.length > 0) {
+      const sIdx = Math.max(0, Math.min(sWordRaw, startTokens.length - 1));
+      const eIdx = sSubIdx === eSubIdx
+        ? Math.max(sIdx, Math.min(eWordRaw, endTokens.length - 1))
+        : Math.max(0, Math.min(eWordRaw, endTokens.length - 1));
+
+      const startTimeline = buildWordTimeline(startSub, startTokens, 1);
+      const endTimeline = sSubIdx === eSubIdx ? startTimeline : buildWordTimeline(endSub, endTokens, 1);
+      const rawStart = startTimeline[sIdx]?.startMs ?? startSubStart;
+      const rawEnd = endTimeline[eIdx]?.endMs ?? endSubEnd;
+      const startMs = sIdx > 0 ? Math.max(startSubStart, rawStart - 40) : startSubStart;
+      const endMs = eIdx === endTokens.length - 1
+        ? endSubEnd + sentenceTailMs
+        : Math.max(startMs + 80, Math.min(endSubEnd + 80, rawEnd + 70));
+
+      return {
+        subIndex: sSubIdx,
+        startSubIndex: sSubIdx,
+        endSubIndex: eSubIdx,
+        startWordIdx: sIdx,
+        endWordIdx: eIdx,
+        startMs,
+        endMs,
+        isWordRange: true,
+        pendingEnd: false,
+        startWordText: startTokens[sIdx].text,
+        endWordText: endTokens[eIdx].text
+      };
+    }
+  }
+
+  return {
+    subIndex: sSubIdx,
+    startSubIndex: sSubIdx,
+    endSubIndex: eSubIdx,
+    startWordIdx: null,
+    endWordIdx: null,
+    startMs: startSubStart,
+    endMs: endSubEnd + sentenceTailMs,
+    isWordRange: false,
+    pendingEnd: false,
+    startWordText: "",
+    endWordText: ""
+  };
+}
 
 export function createPlaybackSync({
   store,
@@ -10,7 +87,9 @@ export function createPlaybackSync({
   onUpdateWordGlow,
   onNotifyPopup,
   onMaybeTranslateNextWindow,
-  onTranslateFromIndex
+  onTranslateFromIndex,
+  onLoopStateChange,
+  onLoopCompleted
 }) {
   const hidden = () => typeof document !== "undefined" && document.hidden;
   let syncRafId = null;
@@ -31,8 +110,16 @@ export function createPlaybackSync({
     let nextTargetMs = null;
 
     const active = subs[store.playback.activeIndex];
-    if (active) {
-      if (store.playback.loopCurrent || store.playback.autoPause) {
+    const loopTarget = store.playback.loopCurrent ? getActiveLoopTarget() : null;
+    if (loopTarget) {
+      const isMultiSentence = loopTarget.endSubIndex > loopTarget.startSubIndex;
+      if (isMultiSentence && active && store.playback.activeIndex < loopTarget.endSubIndex) {
+        nextTargetMs = Math.min(loopTarget.endMs + 5, active.endMs + 5);
+      } else {
+        nextTargetMs = loopTarget.endMs + 5;
+      }
+    } else if (active) {
+      if (store.playback.autoPause) {
         nextTargetMs = active.endMs - 85;
       } else {
         nextTargetMs = active.endMs + 5;
@@ -112,25 +199,75 @@ export function createPlaybackSync({
     }
 
     const currentActive = v.seeking ? null : subs[store.playback.activeIndex];
+    const loopTarget = !v.seeking && store.playback.loopCurrent ? getActiveLoopTarget() : null;
 
-    if (store.playback.loopCurrent && currentActive && currentMs >= currentActive.endMs - 90) {
+    if (loopTarget && currentMs >= loopTarget.endMs) {
+      const maxCount = Math.max(0, Math.floor(Number(store.config.settings.loopCount) || 0));
       if (!store.playback.loopResumeAt) {
-        const delayMs = Math.max(0, Number(store.config.settings.loopDelayMs) || 0);
-        store.playback.loopResumeAt = Date.now() + delayMs;
-        if (!v.paused) v.pause();
-        store.playback.loopResumeTimer = setTimeout(() => {
-          store.playback.loopResumeTimer = null;
-          checkSubtitleTick();
-        }, delayMs);
+        const nextIter = store.playback.loopIteration + 1;
+        if (maxCount > 0 && nextIter >= maxCount) {
+          // Sentence/range finished its N plays: keep loop mode ON and advance to the next sentence.
+          store.clearLoopTimer();
+          store.playback.loopFinishedSubIndex = loopTarget.endSubIndex;
+          store.playback.loopRange = null;
+          store.playback.loopIteration = 0;
+          onLoopStateChange?.();
+          onLoopCompleted?.(maxCount, loopTarget.endSubIndex);
+          if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+        } else {
+          store.playback.loopIteration = nextIter;
+          const delayMs = Math.max(0, Number(store.config.settings.loopDelayMs) || 0);
+          store.playback.loopResumeAt = Date.now() + delayMs;
+          if (!v.paused) v.pause();
+          onLoopStateChange?.();
+          store.playback.loopResumeTimer = setTimeout(() => {
+            store.playback.loopResumeTimer = null;
+            checkSubtitleTick();
+          }, delayMs);
+        }
       }
-      if (Date.now() >= store.playback.loopResumeAt) {
-        v.currentTime = currentActive.startMs / 1000 + 0.01;
+      if (store.playback.loopCurrent && store.playback.loopRange && store.playback.loopResumeAt && Date.now() >= store.playback.loopResumeAt) {
+        v.currentTime = loopTarget.startMs / 1000;
         store.clearLoopTimer();
+        if (store.playback.activeIndex !== loopTarget.startSubIndex && subs[loopTarget.startSubIndex]) {
+          store.playback.activeIndex = loopTarget.startSubIndex;
+          onRenderOverlay(subs[loopTarget.startSubIndex]);
+          onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: loopTarget.startSubIndex });
+        } else {
+          onLoopStateChange?.();
+        }
         v.play().catch(() => {});
+        if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
       }
-      return;
+      if (store.playback.loopCurrent && store.playback.loopRange) return;
     }
-    store.playback.loopResumeAt = 0;
+    if (!store.playback.loopCurrent || (loopTarget && currentMs < loopTarget.endMs)) {
+      store.playback.loopResumeAt = 0;
+    }
+
+    // Keep the end cue pinned on screen during the natural tail buffer (while still allowing
+    // subtitles to advance normally across intermediate sentences in a multi-sentence range).
+    if (loopTarget && store.playback.loopRange) {
+      const endSub = subs[loopTarget.endSubIndex];
+      const inSingleSubBounds =
+        loopTarget.startSubIndex === loopTarget.endSubIndex &&
+        currentMs >= loopTarget.startMs - 200 &&
+        currentMs <= loopTarget.endMs + 250;
+      const inEndTailBuffer =
+        endSub &&
+        currentMs >= endSub.endMs &&
+        currentMs <= loopTarget.endMs + 250;
+      if (inSingleSubBounds || inEndTailBuffer) {
+        const pinIdx = inSingleSubBounds ? loopTarget.startSubIndex : loopTarget.endSubIndex;
+        if (store.playback.activeIndex !== pinIdx && subs[pinIdx]) {
+          store.playback.activeIndex = pinIdx;
+          onRenderOverlay(subs[pinIdx]);
+          onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: pinIdx });
+        }
+        onUpdateWordGlow(currentMs);
+        return;
+      }
+    }
 
     if (
       store.playback.autoPause &&
@@ -161,6 +298,13 @@ export function createPlaybackSync({
         }
       }
       store.playback.activeIndex = idx;
+      if (idx !== -1 && idx !== store.playback.loopFinishedSubIndex) {
+        store.playback.loopFinishedSubIndex = -1;
+        if (store.playback.loopCurrent && !store.playback.loopRange) {
+          store.playback.loopRange = computeLoopBounds(subs[idx], subs, idx, null, null, store.track.currentLang);
+          store.playback.loopIteration = 0;
+        }
+      }
       onRenderOverlay(idx !== -1 ? subs[idx] : null);
       onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: idx });
       if (idx !== -1 && !v.seeking) onMaybeTranslateNextWindow(idx, 1);
@@ -169,11 +313,40 @@ export function createPlaybackSync({
     onUpdateWordGlow(currentMs);
   }
 
+  function getActiveLoopTarget() {
+    const subs = store.track.subtitles;
+    const range = store.playback.loopRange;
+    if (range?.pendingEnd) return null;
+    if (range && subs[range.startSubIndex] && subs[range.endSubIndex]) {
+      return range;
+    }
+    const idx = store.playback.activeIndex;
+    if (idx >= 0 && idx !== store.playback.loopFinishedSubIndex && subs[idx]) {
+      const bounds = computeLoopBounds(subs[idx], subs, idx, null, null, store.track.currentLang);
+      store.playback.loopRange = bounds;
+      return bounds;
+    }
+    return null;
+  }
+
   function onVideoSeeked() {
     if (!store.canProcess()) return;
     const v = store.playback.videoEl;
     if (v && !v.seeking) {
       store.playback.pendingSeek = null;
+    }
+    if (v && store.playback.loopCurrent) {
+      const ms = v.currentTime * 1000;
+      const r = store.playback.loopRange;
+      if (!r || (!r.pendingEnd && (ms < r.startMs - 300 || ms > r.endMs + 300))) {
+        const newIdx = findSubtitleIndex(store.track.subtitles, ms, -1);
+        store.playback.loopFinishedSubIndex = -1;
+        store.playback.loopRange = newIdx !== -1
+          ? computeLoopBounds(store.track.subtitles[newIdx], store.track.subtitles, newIdx, null, null, store.track.currentLang)
+          : null;
+        store.playback.loopIteration = 0;
+        onLoopStateChange?.();
+      }
     }
     checkSubtitleTick();
     if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
@@ -182,7 +355,7 @@ export function createPlaybackSync({
     const ms = v.currentTime * 1000;
     const idx = findNearestSubtitleIndex(store.track.subtitles, ms, store.playback.activeIndex);
     const sub = store.track.subtitles[idx];
-    if (needsSubtitleWork(sub, store.config.appearance)) {
+    if (needsSubtitleWork(sub, store.workLayers())) {
       if (!(store.translation.isTranslating && store.translation.inflightIndices.has(idx))) {
         onTranslateFromIndex(idx, { fullVideo: !store.config.settings.slidingWindowTranslate, direction: 1 });
       }
@@ -192,17 +365,27 @@ export function createPlaybackSync({
   }
 
   let boundVideo;
+  let reportedPlaying;
+  function notifyPlayback() {
+    const { isPlaying } = store.playback;
+    if (reportedPlaying === isPlaying) return;
+    reportedPlaying = isPlaying;
+    onNotifyPopup({ type: MSG.LT_POPUP_PLAYBACK, isPlaying });
+  }
+
   const removers = [];
   function unbindVideoEvents() {
     stopSyncTimer();
     for (const remove of removers.splice(0)) remove();
     boundVideo = null;
+    reportedPlaying = undefined;
   }
   function bindVideoEvents() {
     const v = getVideoElement();
     if (v === store.playback.videoEl && v === boundVideo) return;
     unbindVideoEvents();
     store.playback.videoEl = v;
+    notifyPlayback();
     if (!v) {
       store.playback.activeIndex = -1;
       onRenderOverlay(null);
@@ -224,13 +407,23 @@ export function createPlaybackSync({
       removers.push(() => v.removeEventListener?.(type, listener));
     };
 
-    listen("play", startSyncTimer);
+    // A buffering player still offers Pause. Only media state changes should
+    // switch the button, independently of the subtitle timer.
+    listen("play", () => {
+      notifyPlayback();
+      startSyncTimer();
+    });
     listen("playing", () => {
+      notifyPlayback();
       if (store.playback.pendingSeek && !v.seeking) store.playback.pendingSeek = null;
       startSyncTimer();
     });
-    listen("pause", stopSyncTimer);
-    listen("ended", stopSyncTimer);
+    for (const type of ["pause", "ended", "emptied"]) {
+      listen(type, () => {
+        notifyPlayback();
+        stopSyncTimer();
+      });
+    }
     listen("waiting", stopSyncTimer);
     listen("ratechange", () => {
       if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
@@ -267,6 +460,16 @@ export function createPlaybackSync({
     store.playback.videoEl = v;
     store.clearLoopTimer();
     store.playback.pausedAtIndex = -1;
+    store.playback.loopFinishedSubIndex = -1;
+    // Preserve pending start word when user jumps ahead to pick the end word on a later sentence.
+    if (!store.playback.loopRange?.pendingEnd && (store.playback.loopCurrent || store.playback.loopRange)) {
+      store.playback.loopRange = store.playback.loopCurrent
+        ? computeLoopBounds(targetSub, store.track.subtitles, targetIdx, null, null, store.track.currentLang)
+        : null;
+      store.playback.loopIteration = 0;
+      store.playback.loopPickMode = null;
+      onLoopStateChange?.();
+    }
 
     store.playback.activeIndex = targetIdx;
     const targetMs = targetSub.startMs + 10;
@@ -279,7 +482,7 @@ export function createPlaybackSync({
     onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: targetIdx });
 
     if (store.canTranslate() && !store.asr.aiAsrActive && Date.now() - store.translation.lastErrorAt >= 3000) {
-      if (needsSubtitleWork(targetSub, store.config.appearance)) {
+      if (needsSubtitleWork(targetSub, store.workLayers())) {
         if (!(store.translation.isTranslating && store.translation.inflightIndices.has(targetIdx))) {
           onTranslateFromIndex(targetIdx, {
             fullVideo: !store.config.settings.slidingWindowTranslate,
@@ -351,9 +554,131 @@ export function createPlaybackSync({
     const wasWaitingToRepeat = store.playback.loopResumeAt > 0;
     store.playback.loopCurrent = !!enabled;
     store.clearLoopTimer();
+    store.playback.loopFinishedSubIndex = -1;
+    if (!store.playback.loopCurrent) {
+      store.playback.loopRange = null;
+      store.playback.loopIteration = 0;
+      store.playback.loopPickMode = null;
+    } else {
+      const subs = store.track.subtitles;
+      const v = store.playback.videoEl;
+      const curMs = v ? v.currentTime * 1000 : 0;
+      let idx = store.playback.activeIndex;
+      if (idx < 0 || !subs[idx]) {
+        idx = findSubtitleIndex(subs, curMs, -1);
+      }
+      if (idx >= 0 && subs[idx]) {
+        const existing = store.playback.loopRange;
+        if (!existing || existing.pendingEnd || existing.subIndex !== idx) {
+          store.playback.loopRange = computeLoopBounds(subs[idx], subs, idx, null, null, store.track.currentLang);
+        }
+        const target = store.playback.loopRange;
+        // If toggled mid-sentence, let the current incomplete play finish before counting repeats.
+        store.playback.loopIteration = curMs > target.startMs + 250 ? -1 : 0;
+      } else {
+        store.playback.loopRange = null;
+        store.playback.loopIteration = 0;
+      }
+      if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+    }
+    onLoopStateChange?.();
     if (wasWaitingToRepeat && store.playback.videoEl?.paused) {
       store.playback.videoEl.play().catch(() => {});
     }
+  }
+
+  function setLoopWordRange(startSubIndex, startWordIdx, endSubIndexOrEndWordIdx, maybeEndWordIdx) {
+    const subs = store.track.subtitles;
+    const hasExplicitEndSub = Number.isInteger(maybeEndWordIdx);
+    const endSubIndex = hasExplicitEndSub ? endSubIndexOrEndWordIdx : startSubIndex;
+    const endWordIdx = hasExplicitEndSub ? maybeEndWordIdx : endSubIndexOrEndWordIdx;
+    const startSub = subs[startSubIndex];
+    const endSub = subs[endSubIndex];
+    const v = store.playback.videoEl || getVideoElement();
+    if (!startSub || !endSub || !v) return null;
+    store.playback.videoEl = v;
+    const bounds = computeLoopBounds(startSub, subs, startSubIndex, startWordIdx, endWordIdx, store.track.currentLang, endSubIndex);
+    if (!bounds) return null;
+
+    store.clearLoopTimer();
+    store.playback.pausedAtIndex = -1;
+    store.playback.loopFinishedSubIndex = -1;
+    store.playback.loopRange = bounds;
+    store.playback.loopCurrent = true;
+    store.playback.loopIteration = 0;
+    store.playback.loopPickMode = null;
+    store.playback.activeIndex = bounds.startSubIndex;
+    store.playback.pendingSeek = {
+      targetIdx: bounds.startSubIndex,
+      targetMs: bounds.startMs,
+      expiresAt: Date.now() + 900
+    };
+    onRenderOverlay(subs[bounds.startSubIndex]);
+    onLoopStateChange?.();
+    onNotifyPopup({ type: MSG.LT_POPUP_LOOP, loopCurrent: true, loopIteration: 0 });
+    v.currentTime = bounds.startMs / 1000;
+    v.play().catch(() => {});
+    if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+    return bounds;
+  }
+
+  function markLoopBoundary(which, preferredWordIdx = null) {
+    const subs = store.track.subtitles;
+    const v = store.playback.videoEl || getVideoElement();
+    if (!v || !subs.length) return null;
+    const curMs = v.currentTime * 1000;
+    let subIndex = store.playback.activeIndex;
+    if (subIndex < 0 || !subs[subIndex]) {
+      subIndex = findNearestSubtitleIndex(subs, curMs, -1);
+    }
+    const sub = subs[subIndex];
+    if (!sub) return null;
+    const wordTokens = tokenizeSubtitleText(sub.text || "", store.track.currentLang).filter((tk) => !tk.isSpace);
+    if (!wordTokens.length) return null;
+
+    let wordIdx = Number.isInteger(preferredWordIdx) ? preferredWordIdx : -1;
+    if (wordIdx < 0 || wordIdx >= wordTokens.length) {
+      const timeline = buildWordTimeline(sub, wordTokens, 1);
+      wordIdx = 0;
+      for (let i = 0; i < timeline.length; i++) {
+        if (curMs >= timeline[i].startMs) wordIdx = i;
+        else break;
+      }
+    }
+
+    const existing = store.playback.loopRange;
+    if (which === "start") {
+      if (existing && !existing.pendingEnd && existing.isWordRange && Number.isInteger(existing.endSubIndex) && Number.isInteger(existing.endWordIdx)) {
+        const bounds = setLoopWordRange(subIndex, wordIdx, existing.endSubIndex, existing.endWordIdx);
+        return bounds ? { stage: "range", bounds } : null;
+      }
+      const timeline = buildWordTimeline(sub, wordTokens, 1);
+      store.playback.loopRange = {
+        subIndex,
+        startSubIndex: subIndex,
+        endSubIndex: null,
+        startWordIdx: wordIdx,
+        endWordIdx: null,
+        startMs: timeline[wordIdx]?.startMs ?? sub.startMs,
+        endMs: sub.endMs,
+        isWordRange: true,
+        pendingEnd: true,
+        startWordText: wordTokens[wordIdx].text,
+        endWordText: ""
+      };
+      store.playback.loopPickMode = "end";
+      onLoopStateChange?.();
+      return { stage: "start", word: wordTokens[wordIdx].text, subIndex, wordIdx };
+    }
+
+    if (which === "end") {
+      const hasStart = existing && Number.isInteger(existing.startSubIndex) && Number.isInteger(existing.startWordIdx);
+      const startSubIdx = hasStart ? existing.startSubIndex : subIndex;
+      const startWordIdx = hasStart ? existing.startWordIdx : 0;
+      const bounds = setLoopWordRange(startSubIdx, startWordIdx, subIndex, wordIdx);
+      return bounds ? { stage: "range", bounds } : null;
+    }
+    return null;
   }
 
   return {
@@ -368,6 +693,8 @@ export function createPlaybackSync({
     seekToMs,
     jumpSubtitle,
     replayOrToggle,
-    setLoopCurrent
+    setLoopCurrent,
+    setLoopWordRange,
+    markLoopBoundary
   };
 }

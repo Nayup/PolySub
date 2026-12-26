@@ -17,6 +17,9 @@ export function createShortcutController({
   onJump,
   onReplay,
   onSetLoop,
+  onMarkLoopStart,
+  onMarkLoopEnd,
+  onCancelLoopPick,
   onShowToast,
   onNotifyPopup,
   t
@@ -32,11 +35,14 @@ export function createShortcutController({
     if (e.ctrlKey || e.altKey || e.metaKey) return null;
     if (isEditableEventTarget(e)) return null;
 
+    if (e.key === "Escape" && store.playback.loopPickMode) return "cancelLoopPick";
     const sc = store.config.settings.shortcuts || {};
     if (matchShortcutKey(e, sc.prev)) return "prev";
     if (matchShortcutKey(e, sc.next)) return "next";
     if (matchShortcutKey(e, sc.replay)) return "replay";
     if (matchShortcutKey(e, sc.loop)) return "loop";
+    if (matchShortcutKey(e, sc.loopStart)) return "loopStart";
+    if (matchShortcutKey(e, sc.loopEnd)) return "loopEnd";
     return null;
   }
 
@@ -52,6 +58,12 @@ export function createShortcutController({
       onSetLoop(!store.playback.loopCurrent);
       onShowToast(store.playback.loopCurrent ? t("toast_loop_on") : t("toast_loop_off"));
       onNotifyPopup({ type: MSG.LT_POPUP_LOOP, loopCurrent: store.playback.loopCurrent });
+    } else if (action === "loopStart") {
+      onMarkLoopStart?.();
+    } else if (action === "loopEnd") {
+      onMarkLoopEnd?.();
+    } else if (action === "cancelLoopPick") {
+      onCancelLoopPick?.();
     }
   }
 

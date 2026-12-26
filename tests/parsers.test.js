@@ -59,6 +59,68 @@ test("Speaker markers are removed from YouTube text and timed words, even across
   assert.deepEqual(rows[0].words, [{ text: "안녕", startMs: 1150 }, { text: "세상", startMs: 1640 }]);
 });
 
+test("English JSON3 keeps the timed English words when a second line is a Chinese translation", () => {
+  const data = { events: [{ tStartMs: 55000, dDurationMs: 4000, segs: [
+    { utf8: "今天的天气很好。\n" }, { utf8: "It's", tOffsetMs: 110 },
+    { utf8: " sunny", tOffsetMs: 360 }, { utf8: " today!", tOffsetMs: 800 }
+  ] }] };
+  const [sub] = parsers.parseJson3Events(data, false, "en-GB");
+  assert.equal(sub.text, "It's sunny today!");
+  assert.deepEqual([sub.startMs, sub.endMs], [55000, 59000]);
+  assert.deepEqual(sub.words, [
+    { text: "It's", startMs: 55110 }, { text: "sunny", startMs: 55360 }, { text: "today!", startMs: 55800 }
+  ]);
+  // The raw input remains available to reparse, including for other track languages.
+  for (const lang of ["zh-Hans", "ja", "auto"]) {
+    assert.equal(parsers.parseJson3Events(data, false, lang)[0].text, "今天的天气很好。 It's sunny today!");
+  }
+});
+
+test("A mention of Chinese in English dialogue is not a parallel translation", () => {
+  const lines = ["Can you read 你好世界", "I saw 北京 on the map.", "你好世界", "We can go now.", "Thank you!"];
+  const events = lines.map((utf8, i) => ({ tStartMs: i * 3000, segs: [{ utf8 }] }));
+  assert.deepEqual(parsers.parseJson3Events({ events }, false, "en").map(s => s.text), lines);
+});
+
+test("YouTube timedtext removes parallel Han events before calculating cue boundaries and merging", () => {
+  // Native captions can put the translation at a cue boundary, in a separate
+  // event without a duration. The panel instead returns a single mixed string.
+  const events = [
+    { tStartMs: 30000, dDurationMs: 2000, segs: [{ utf8: "We can go outside" }] },
+    { tStartMs: 32000, segs: [{ utf8: "我们可以出去" }] },
+    { tStartMs: 32000, dDurationMs: 5000, segs: [{ utf8: "Look" }, { utf8: " up", tOffsetMs: 240 }] },
+    { tStartMs: 37000, dDurationMs: 2000, segs: [{ utf8: "Blue sky" }] },
+    { tStartMs: 37000, segs: [{ utf8: "抬头看" }] },
+    { tStartMs: 39000, segs: [{ utf8: "蓝天" }] },
+    { tStartMs: 55000, dDurationMs: 4000, segs: [{ utf8: "We are going home." }] },
+    { tStartMs: 55000, segs: [{ utf8: "我们要回家了。" }] },
+    { tStartMs: 182000, segs: [{ utf8: "快到家了。" }] },
+    { tStartMs: 182000, dDurationMs: 4000, segs: [{ utf8: "This is the last line." }] },
+    { tStartMs: 186000, dDurationMs: 3000, segs: [{ utf8: "这是最后一句。" }] }
+  ];
+  const original = structuredClone(events);
+  const rows = parsers.parseJson3Events({ events }, false, "en");
+  assert.deepEqual(rows.map(s => [s.startMs, s.endMs, s.text]), [
+    [30000, 31990, "We can go outside"], [32000, 36990, "Look up"],
+    [37000, 39000, "Blue sky"], [55000, 59000, "We are going home."],
+    [182000, 189000, "This is the last line."]
+  ]);
+  assert.deepEqual(rows[1].words, [{ text: "Look", startMs: 32000 }, { text: "up", startMs: 32240 }]);
+  const merged = parsers.parseJson3Events({ events }, true, "en-US");
+  assert.deepEqual(merged.map(s => s.text), ["We can go outside Look up Blue sky", "We are going home.", "This is the last line."]);
+  assert.ok(merged[0].words.some(w => w.text === "up" && w.startMs === 32240));
+  assert.deepEqual(events, original);
+  assert.ok(parsers.parseJson3Events({ events }, false, "zh-Hans").some(s => s.text.includes("蓝天")));
+});
+
+test("An isolated simultaneous line or an independently timed Chinese cue survives on English tracks", () => {
+  const cue = (tStartMs, utf8) => ({ tStartMs, dDurationMs: 1000, segs: [{ utf8 }] });
+  const events = [cue(0, "Hello"), cue(0, "你好"), cue(2000, "Good morning")];
+  assert.deepEqual(parsers.parseJson3Events({ events }, false, "en").map(s => s.text), ["Hello 你好", "Good morning"]);
+  events.push(cue(2000, "早上好"), cue(6000, "再见"));
+  assert.deepEqual(parsers.parseJson3Events({ events }, false, "en").map(s => s.text), ["Hello", "Good morning", "再见"]);
+});
+
 test("SRT and VTT strip speaker marks per line without treating dialogue as HTML", () => {
   for (const header of ["", "WEBVTT\n\n"]) {
     const rows = parsers.parseSrtOrVtt(header +

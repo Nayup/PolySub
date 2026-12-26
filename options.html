@@ -28,6 +28,7 @@
       <button class="nav-item" data-tab="appearance" aria-controls="tab-appearance"><i data-icon="captions"></i> <span data-i18n="nav_appearance">Giao diện phụ đề</span></button>
 
       <div class="nav-group-label" data-i18n="nav_grp_services">DỊCH VỤ &amp; AI</div>
+      <button class="nav-item" data-tab="dubbing" aria-controls="tab-dubbing"><i data-icon="speaker"></i> <span data-i18n="dub_title"></span></button>
       <button class="nav-item" data-tab="providers" aria-controls="tab-providers"><i data-icon="translate"></i> <span data-i18n="nav_providers">Cấu hình trình dịch</span></button>
       <button class="nav-item" data-tab="prompts" aria-controls="tab-prompts"><i data-icon="prompt"></i> <span data-i18n="nav_prompts">Lời nhắc AI (Prompt)</span></button>
 
@@ -186,15 +187,17 @@
             <div class="setting-row" id="row-custom-shortcuts">
               <div>
                 <div class="setting-name" data-i18n="sc_customize_lbl">Tùy chỉnh phím tắt (1 ký tự)</div>
-                <div class="setting-desc"><span data-i18n="sc_prev">Câu phụ đề trước</span> / <span data-i18n="sc_play">Phát / Tạm dừng</span> / <span data-i18n="sc_next">Câu phụ đề tiếp theo</span> / <span data-i18n="sc_loop">Bật / tắt lặp câu</span></div>
+                <div class="setting-desc"><span data-i18n="sc_prev">Câu phụ đề trước</span> / <span data-i18n="sc_play">Phát / Tạm dừng</span> / <span data-i18n="sc_next">Câu phụ đề tiếp theo</span> / <span data-i18n="sc_loop">Bật / tắt lặp câu</span> / <span data-i18n="sc_loop_start">Đặt từ đầu lặp</span> / <span data-i18n="sc_loop_end">Đặt từ cuối lặp</span></div>
               </div>
               <div class="shortcut-inputs">
                 <label data-i18n-title="sc_prev"><i data-icon="prev"></i><input data-i18n-aria="sc_prev" type="text" id="sc-key-prev" maxlength="1" class="sc-key-input" /></label>
                 <label data-i18n-title="sc_play"><i data-icon="playback"></i><input data-i18n-aria="sc_play" type="text" id="sc-key-replay" maxlength="1" class="sc-key-input" /></label>
                 <label data-i18n-title="sc_next"><i data-icon="next"></i><input data-i18n-aria="sc_next" type="text" id="sc-key-next" maxlength="1" class="sc-key-input" /></label>
                 <label data-i18n-title="sc_loop"><i data-icon="repeat"></i><input data-i18n-aria="sc_loop" type="text" id="sc-key-loop" maxlength="1" class="sc-key-input" /></label>
-                <button type="button" id="btn-sc-preset-unikey" class="pill-btn sc-preset-btn" data-i18n="sc_preset_unikey">Bộ phím không dính UniKey ([ \ ] ')</button>
-                <button type="button" id="btn-sc-preset-default" class="pill-btn sc-preset-btn">A S D R</button>
+                <label data-i18n-title="sc_loop_start"><span>A</span><input data-i18n-aria="sc_loop_start" type="text" id="sc-key-loop-start" maxlength="1" class="sc-key-input" /></label>
+                <label data-i18n-title="sc_loop_end"><span>B</span><input data-i18n-aria="sc_loop_end" type="text" id="sc-key-loop-end" maxlength="1" class="sc-key-input" /></label>
+                <button type="button" id="btn-sc-preset-unikey" class="pill-btn sc-preset-btn" data-i18n="sc_preset_unikey">Bộ phím không dính UniKey ([ \ ] ' - =)</button>
+                <button type="button" id="btn-sc-preset-default" class="pill-btn sc-preset-btn">A S D R Q E</button>
               </div>
             </div>
 
@@ -223,6 +226,14 @@
                 <option value="3000" data-i18n="loop_delay_3">3 giây</option>
               </select>
             </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-name" for="opt-loop-count" data-i18n="set_loop_count">Số lần lặp</label>
+                <div class="setting-desc" data-i18n="set_loop_count_desc">Số lần phát lại tối đa (0 = lặp vô hạn ∞)</div>
+              </div>
+              <input type="number" id="opt-loop-count" class="ctrl-input" min="0" max="99" step="1" value="0" />
+            </div>
           </div>
         </div>
         <div class="dashboard-side">
@@ -231,6 +242,8 @@
           <div class="shortcut-row"><span data-i18n="sc_prev">Câu phụ đề trước</span><kbd id="kbd-prev">A</kbd></div>
           <div class="shortcut-row"><span data-i18n="sc_play">Phát / Tạm dừng</span><kbd id="kbd-replay">S</kbd></div>
           <div class="shortcut-row"><span data-i18n="sc_loop">Bật / tắt lặp câu</span><kbd id="kbd-loop">R</kbd></div>
+          <div class="shortcut-row"><span data-i18n="sc_loop_start">Đặt từ đầu lặp</span><kbd id="kbd-loop-start">Q</kbd></div>
+          <div class="shortcut-row"><span data-i18n="sc_loop_end">Đặt từ cuối lặp</span><kbd id="kbd-loop-end">E</kbd></div>
           <div class="shortcut-row"><span data-i18n="sc_next">Câu phụ đề tiếp theo</span><kbd id="kbd-next">D</kbd></div>
           <div class="shortcut-row"><span data-i18n="sc_click">Tra nghĩa / Bôi đen cụm từ</span><kbd data-i18n="sc_click_key">Click / Bôi đen</kbd></div>
           <button class="pill-btn" id="edit-shortcuts"><i data-icon="keys"></i><span data-i18n="ov_shortcut_edit"></span></button>
@@ -447,6 +460,115 @@
             <button id="ap-reset" class="pill-btn"><i data-icon="refresh"></i><span data-i18n="ap_reset"></span></button>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-dubbing" class="tab-section">
+      <h1 class="page-title" data-i18n="dub_title"></h1>
+      <p class="page-subtitle" data-i18n="dub_intro"></p>
+      <div class="settings-list">
+        <div class="setting-row" id="tts-provider-row">
+          <div><label for="tts-provider" class="setting-name" data-i18n="dub_provider"></label><div class="setting-desc" data-i18n="dub_provider_hint"></div></div>
+          <select id="tts-provider" class="ctrl-select">
+            <option value="system" data-i18n="dub_system"></option>
+            <option value="local" data-i18n="dub_local"></option>
+            <option value="google-tts">Google Cloud TTS</option>
+            <option value="azure">Azure AI Speech</option>
+            <option value="openai">OpenAI Speech (Legacy)</option>
+            <option value="elevenlabs">ElevenLabs</option>
+          </select>
+        </div>
+        <div class="setting-row" id="tts-endpoint-row">
+          <div><label for="tts-endpoint" class="setting-name" data-i18n="dub_endpoint"></label><div class="setting-desc" data-i18n="dub_endpoint_hint"></div></div>
+          <input id="tts-endpoint" type="text" spellcheck="false" />
+        </div>
+        <div class="setting-row" id="tts-region-row">
+          <div><label for="tts-region" class="setting-name" data-i18n="dub_region"></label></div>
+          <input id="tts-region" type="text" maxlength="40" spellcheck="false" />
+        </div>
+        <div class="setting-row" id="tts-key-row">
+          <div><label for="tts-key" class="setting-name" data-i18n="dub_key"></label><div class="setting-desc" data-i18n="dub_key_hint"></div></div>
+          <div><input id="tts-key" type="password" maxlength="512" autocomplete="off" />
+            <label class="tts-forget"><input type="checkbox" id="tts-forget" /><span data-i18n="dub_forget"></span></label></div>
+        </div>
+        <div class="setting-row" id="tts-voices-row">
+          <div><label for="tts-voices" class="setting-name" data-i18n="dub_voices"></label><div class="setting-desc" data-i18n="dub_voices_hint"></div></div>
+          <select id="tts-voices" class="ctrl-select"></select>
+        </div>
+        <div class="setting-row" id="tts-voice-row">
+          <div><label for="tts-voice" class="setting-name" data-i18n="dub_voice"></label><div class="setting-desc" data-i18n="dub_voice_hint"></div></div>
+          <input id="tts-voice" type="text" spellcheck="false" maxlength="256" />
+        </div>
+        <div class="setting-row" id="tts-speakerMode-row">
+          <div><label for="tts-speakerMode" class="setting-name" data-i18n="dub_speaker_mode"></label><div class="setting-desc" data-i18n="dub_speaker_hint"></div></div>
+          <select id="tts-speakerMode" class="ctrl-select">
+            <option value="off" data-i18n="dub_speaker_off"></option>
+            <option value="auto" data-i18n="dub_speaker_auto"></option>
+          </select>
+        </div>
+        <div class="setting-row tts-cast-block" id="tts-cast-row" hidden>
+          <div>
+            <div class="setting-name" data-i18n="dub_cast_title"></div>
+            <div class="setting-desc" data-i18n="dub_cast_hint"></div>
+          </div>
+          <div class="tts-cast-grid">
+            <div class="tts-cast-item" data-role="M1">
+              <label for="tts-voiceM1" class="tts-role-badge" data-slot="M1" data-i18n="dub_role_m1"></label>
+              <select id="tts-sys-M1" class="ctrl-select"></select>
+              <input id="tts-voiceM1" type="text" spellcheck="false" maxlength="256" />
+              <button type="button" id="tts-test-M1" class="icon-btn tts-slot-test" data-slot="M1" data-i18n-title="dub_test"><i data-icon="speaker"></i></button>
+            </div>
+            <div class="tts-cast-item" data-role="F1">
+              <label for="tts-voiceF1" class="tts-role-badge" data-slot="F1" data-i18n="dub_role_f1"></label>
+              <select id="tts-sys-F1" class="ctrl-select"></select>
+              <input id="tts-voiceF1" type="text" spellcheck="false" maxlength="256" />
+              <button type="button" id="tts-test-F1" class="icon-btn tts-slot-test" data-slot="F1" data-i18n-title="dub_test"><i data-icon="speaker"></i></button>
+            </div>
+            <div class="tts-cast-item" data-role="M2">
+              <label for="tts-voiceM2" class="tts-role-badge" data-slot="M2" data-i18n="dub_role_m2"></label>
+              <select id="tts-sys-M2" class="ctrl-select"></select>
+              <input id="tts-voiceM2" type="text" spellcheck="false" maxlength="256" />
+              <button type="button" id="tts-test-M2" class="icon-btn tts-slot-test" data-slot="M2" data-i18n-title="dub_test"><i data-icon="speaker"></i></button>
+            </div>
+            <div class="tts-cast-item" data-role="F2">
+              <label for="tts-voiceF2" class="tts-role-badge" data-slot="F2" data-i18n="dub_role_f2"></label>
+              <select id="tts-sys-F2" class="ctrl-select"></select>
+              <input id="tts-voiceF2" type="text" spellcheck="false" maxlength="256" />
+              <button type="button" id="tts-test-F2" class="icon-btn tts-slot-test" data-slot="F2" data-i18n-title="dub_test"><i data-icon="speaker"></i></button>
+            </div>
+          </div>
+        </div>
+        <div class="setting-row" id="tts-model-row">
+          <div><label for="tts-model" class="setting-name" data-i18n="dub_model"></label></div>
+          <input id="tts-model" type="text" maxlength="256" spellcheck="false" />
+        </div>
+        <div class="setting-row" id="tts-speed-row">
+          <div><label for="tts-speed" class="setting-name" data-i18n="dub_speed"></label></div>
+          <div class="tts-slider"><input id="tts-speed" type="range" min="0.5" max="2" step="0.05" /><output for="tts-speed" id="tts-speed-value"></output></div>
+        </div>
+        <div class="setting-row" id="tts-merge-row">
+          <div><label for="tts-merge" class="setting-name" data-i18n="dub_merge"></label><div class="setting-desc" data-i18n="dub_merge_hint"></div></div>
+          <input id="tts-merge" type="checkbox" />
+        </div>
+        <div class="setting-row" id="tts-fallback-row">
+          <div><label for="tts-fallback" class="setting-name" data-i18n="dub_use_fallback"></label><div class="setting-desc" data-i18n="dub_fallback_hint"></div></div>
+          <input id="tts-fallback" type="checkbox" />
+        </div>
+        <div class="setting-row" id="tts-gapMs-row">
+          <div><label for="tts-gapMs" class="setting-name" data-i18n="dub_gapMs"></label></div>
+          <input id="tts-gapMs" type="number" min="0" max="2500" step="50" />
+        </div>
+        <div class="setting-row" id="tts-cacheMB-row">
+          <div><label for="tts-cacheMB" class="setting-name" data-i18n="dub_cacheMB"></label><div class="setting-desc" data-i18n="dub_cache_hint"></div></div>
+          <input id="tts-cacheMB" type="number" min="0" max="200" />
+        </div>
+      </div>
+      <p id="tts-notice" class="setting-desc"></p>
+      <div class="action-bar">
+        <button id="tts-save" class="primary-btn"><i data-icon="check"></i><span data-i18n="dub_save"></span></button>
+        <button id="tts-test" class="pill-btn"><i data-icon="speaker"></i><span data-i18n="dub_test"></span></button>
+        <button id="tts-health" class="pill-btn" hidden><i data-icon="pulse"></i><span data-i18n="dub_health"></span></button>
+        <span id="tts-result" role="status" class="test-result"></span>
       </div>
     </section>
 

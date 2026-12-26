@@ -12,6 +12,7 @@
     <strong>PolySub</strong>
     <button id="btn-enable" class="active" data-i18n="btn_on">Bật</button>
     <div class="lt-tools">
+      <button id="btn-dubbing" class="icon-btn" aria-controls="dubbing-panel" data-i18n-title="dub_title"><i data-icon="speaker"></i></button>
       <button id="btn-vocab" class="icon-btn" data-i18n-title="nav_vocab"><i data-icon="book"></i></button>
       <button id="btn-appearance" class="icon-btn" aria-controls="appearance-panel" data-i18n-title="title_appearance"><i data-icon="sliders"></i></button>
       <button id="btn-popout" class="icon-btn" data-i18n-title="title_popout"><i data-icon="external"></i></button>
@@ -43,6 +44,48 @@
     </div>
   </div>
   <div id="status-banner" role="status" style="display: none;"></div>
+  <div id="dubbing-panel" class="lt-panel" role="region" aria-labelledby="dub-label" hidden>
+    <div class="lt-panel-title">
+      <h2 id="dub-label" data-i18n="dub_title"></h2>
+      <button class="icon-btn" data-close="dubbing" data-i18n-title="close_panel"><i data-icon="close"></i></button>
+    </div>
+    <div class="dub-action">
+      <div><strong id="dub-provider"></strong><div id="dub-status" role="status"></div></div>
+      <button class="primary-btn" id="dub-toggle" aria-pressed="false"></button>
+    </div>
+    <div class="lt-field">
+      <label for="dub-mode" data-i18n="dub_mode"></label>
+      <select id="dub-mode">
+        <option value="overlay" data-i18n="dub_overlay"></option>
+        <option value="replace" data-i18n="dub_replace"></option>
+        <option value="custom" data-i18n="dub_custom"></option>
+      </select>
+    </div>
+    <div class="lt-field">
+      <label for="dub-speakerMode" data-i18n="dub_speaker_mode"></label>
+      <select id="dub-speakerMode">
+        <option value="off" data-i18n="dub_speaker_off"></option>
+        <option value="auto" data-i18n="dub_speaker_auto"></option>
+      </select>
+    </div>
+    <div class="dub-controls">
+      <div class="lt-field" id="dub-volume-row">
+        <label for="dub-volume"><span data-i18n="dub_volume"></span> <output id="val-dub-volume" for="dub-volume"></output></label>
+        <input type="range" id="dub-volume" min="0" max="150" step="5" />
+      </div>
+      <div class="lt-field" id="dub-duck-row">
+        <label for="dub-duck"><span data-i18n="dub_duck"></span> <output id="val-dub-duck" for="dub-duck"></output></label>
+        <input type="range" id="dub-duck" min="0" max="100" step="5" />
+      </div>
+      <div class="lt-field" id="dub-idle-row">
+        <label for="dub-idle"><span data-i18n="dub_idle"></span> <output id="val-dub-idle" for="dub-idle"></output></label>
+        <input type="range" id="dub-idle" min="0" max="100" step="5" />
+      </div>
+    </div>
+    <p id="dub-replace-info" data-i18n="dub_replace_info" hidden></p>
+    <button class="pill-btn" id="dub-settings"><i data-icon="sliders"></i><span data-i18n="dub_options"></span></button>
+  </div>
+
   <div id="lyrics-panel" role="region" aria-labelledby="lyrics-label" class="lt-panel" hidden>
     <div class="lt-panel-title">
       <h2 id="lyrics-label" data-i18n="lrc_panel_title"></h2>
@@ -241,10 +284,20 @@
     <button id="btn-autopause"><i data-icon="pause"></i><span data-i18n="btn_autopause">Tự dừng</span></button>
     <div class="lt-transport">
       <button id="btn-prev" class="icon-btn" data-i18n-title="btn_prev"><i data-icon="prev"></i></button>
-      <button id="btn-replay" class="icon-btn" data-i18n-title="btn_replay"><i data-icon="playback"></i></button>
+      <button id="btn-replay" class="icon-btn" data-i18n-title="btn_play"><i data-icon="play"></i></button>
       <button id="btn-next" class="icon-btn" data-i18n-title="btn_next"><i data-icon="next"></i></button>
     </div>
-    <button id="btn-loop"><i data-icon="repeat"></i><span data-i18n="btn_loop">Lặp câu</span></button>
+    <div class="lt-loop-group">
+      <button id="btn-loop"><i data-icon="repeat"></i><span data-i18n="btn_loop">Lặp câu</span></button>
+      <select id="loop-count-select" data-i18n-title="set_loop_count" data-i18n-aria="set_loop_count">
+        <option value="0">∞</option>
+        <option value="1">1×</option>
+        <option value="2">2×</option>
+        <option value="3">3×</option>
+        <option value="5">5×</option>
+        <option value="10">10×</option>
+      </select>
+    </div>
   </footer>
   <script src="popup.js"></script>
 </body>

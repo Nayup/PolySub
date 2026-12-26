@@ -2,7 +2,7 @@
 
 > **Ngày kiểm toán:** 16/12/2026  
 > **Phiên bản mã nguồn:** `2.1.0` (`manifest_version: 3`, zero external dependencies)  
-> **Phạm vi:** Toàn bộ repository `Duaztube-chromium` (chỉ đọc & đánh giá, không thay đổi source code hay cấu hình)  
+> **Phạm vi:** Toàn bộ repository `PolySub-chromium` (chỉ đọc & đánh giá, không thay đổi source code hay cấu hình)\
 > **Trạng thái kiểm thử hiện tại:** `npm test` — **31/31 tests pass** (`node --test tests/*.test.js`, thời gian ~1.2s)
 
 ---
@@ -58,7 +58,7 @@
 ### 3.1. Cây thư mục và thống kê kích thước
 
 ```text
-Duaztube-chromium/
+PolySub-chromium/
 ├── manifest.json                         # (88 dòng) Cấu hình Chrome Extension MV3
 ├── package.json                          # (9 dòng) Script `npm test` (zero dependencies)
 ├── README.md                             # (38 dòng) Tài liệu dự án (thương hiệu PolySub)

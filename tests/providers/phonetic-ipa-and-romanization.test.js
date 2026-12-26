@@ -602,6 +602,8 @@ test("Phase 4 (P3): British English (en-GB) dictionary, auto/manual accent routi
 
   const gbMap = await registry.dictLoader.loadLanguageDict("en-gb");
   assert.ok(gbMap.size >= 25000, `Expected >= 25,000 en-GB entries, got ${gbMap.size}`);
+  // A sung syllable can form an entire cue when short-line merging is off.
+  assert.deepEqual(await registry.fetchPhoneticsBatch(["Na"], "en", "vi", { ipaAccent: "en-GB" }), ["/nɑː/"]);
 
   // 1. General American vs British RP contrast on classic diagnostic sentence
   const sample = "I can't check my schedule for water and tomato in the car, no.";

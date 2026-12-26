@@ -7,11 +7,13 @@ export function createPopupStore({ initialTabId = null, isFloatingMode = false }
     activeFrameId: null,
     currentSite: "other",
     subSearchQuery: "",
+    dubbingConfig: null,
     settings: mergeSettings(DEFAULT_SETTINGS),
     appearance: mergeAppearance(DEFAULT_APPEARANCE),
     pageState: {
       isWatchPage: false,
       enabled: true,
+      isPlaying: false,
       autoPause: false,
       loopCurrent: false,
       aiAsrActive: false,
@@ -21,6 +23,7 @@ export function createPopupStore({ initialTabId = null, isFloatingMode = false }
       tracks: [],
       currentTrackIndex: 0,
       subtitles: [],
+      speakerSlots: [],
       activeIndex: -1
     }
   };

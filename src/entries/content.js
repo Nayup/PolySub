@@ -1,3 +1,4 @@
+import { createDubbingEngine } from "../features/dubbing/dubbing-engine.js";
 import { clearSpeechCache } from "../features/lookup/speech.js";
 import { saveErrorKey } from "../core/save-feedback.js";
 import { getApi } from "../platform/api.js";
@@ -80,13 +81,69 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     onEnsureOverlay: () => ensureOverlayUI()
   });
 
+  function formatLoopCountSuffix() {
+    const maxCount = Math.max(0, Math.floor(Number(store.config.settings.loopCount) || 0));
+    return maxCount > 0 ? ` (${maxCount}×)` : "";
+  }
+
+  function handleMarkLoopBoundary(which, preferredWordIdx = null) {
+    const res = playbackSync.markLoopBoundary(which, preferredWordIdx);
+    if (!res) return;
+    if (res.stage === "start") {
+      overlay.showToast(t("toast_loop_start_word").replace("{w}", res.word));
+    } else if (res.stage === "range") {
+      if (store.dubbing.enabled) dubbing.reset(false);
+      const msg = t("toast_loop_range")
+        .replace("{a}", res.bounds.startWordText)
+        .replace("{b}", res.bounds.endWordText);
+      overlay.showToast(msg + formatLoopCountSuffix());
+    }
+  }
+
+  function cancelLoopPickMode() {
+    store.playback.loopPickMode = null;
+    if (store.playback.loopRange?.pendingEnd) store.playback.loopRange = null;
+    overlay.syncLoopVisuals();
+    overlay.showToast(t("toast_loop_pick_cancel"));
+  }
+
+  const LOOP_COUNT_STEPS = [0, 2, 3, 5, 10];
+  function cycleLoopCount() {
+    const cur = Math.max(0, Math.floor(Number(store.config.settings.loopCount) || 0));
+    const idx = LOOP_COUNT_STEPS.indexOf(cur);
+    const next = idx >= 0 ? LOOP_COUNT_STEPS[(idx + 1) % LOOP_COUNT_STEPS.length] : 0;
+    store.config.settings.loopCount = next;
+    overlay.syncLoopVisuals();
+    overlay.showToast(next === 0 ? t("toast_loop_count_inf") : t("toast_loop_count_n").replace("{n}", String(next)));
+    patchSettings({ loopCount: next }, api).catch(() => {});
+  }
+
   const overlay = createOverlayRenderer({
     store,
     getPlayerContainer: () => adapter.getPlayerContainer(),
     getNativeCaptionElement: adapter.getNativeCaptionElement,
     patchAppearance: (patch) => patchAppearance(patch, api),
     t,
-    onWordClick: (word, rect, sentence) => dictPopup.handleWordClick(word, rect, sentence)
+    onWordClick: (word, rect, sentence) => dictPopup.handleWordClick(word, rect, sentence),
+    onSelectLoopWord: (wordIdx) => {
+      const pickEnd = store.playback.loopPickMode === "end" || (!store.playback.loopPickMode && store.playback.loopRange?.pendingEnd);
+      handleMarkLoopBoundary(pickEnd ? "end" : "start", wordIdx);
+    },
+    onToggleLoopRangeBtn: () => {
+      if (store.playback.loopPickMode || store.playback.loopRange?.pendingEnd) {
+        cancelLoopPickMode();
+      } else if (store.playback.loopCurrent) {
+        playbackSync.setLoopCurrent(false);
+        if (store.dubbing.enabled) dubbing.reset(false);
+        notifyPopup({ type: MSG.LT_POPUP_LOOP, loopCurrent: false });
+        overlay.showToast(t("toast_loop_off"));
+      } else {
+        store.playback.loopPickMode = "start";
+        overlay.syncLoopVisuals();
+        overlay.showToast(t("toast_loop_pick_start"));
+      }
+    },
+    onCycleLoopCount: cycleLoopCount
   });
 
   const playerToggle = createPlayerToggle({
@@ -100,7 +157,18 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     }
   });
 
+  const dubbing = createDubbingEngine({
+    store, sendBgMessage, notify: notifyPopup, isAdPlaying: adapter.isAdPlaying,
+    warn: key => overlay.showToast(t(key)),
+    translate: index => batchOrchestrator.maybeTranslateNextWindow(index)
+  });
+
   const batchOrchestrator = createBatchOrchestrator({
+    onTranslationsReady: () => {
+      const plan = store.refreshSpeakerPlan();
+      notifyPopup({ type: MSG.LT_POPUP_SPEAKERS, speakerSlots: plan.map(p => p.slot) });
+      dubbing.wake();
+    },
     store,
     sendBgMessage,
     t,
@@ -120,7 +188,8 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     onMaybeTranslateNextWindow: (idx, dir) => {
       if (!resumingTrack) batchOrchestrator.maybeTranslateNextWindow(idx, dir);
     },
-    onTranslateFromIndex: (idx, opts) => batchOrchestrator.translateAllSubtitles(store.track.currentLang, idx, opts)
+    onTranslateFromIndex: (idx, opts) => batchOrchestrator.translateAllSubtitles(store.track.currentLang, idx, opts),
+    onLoopStateChange: () => overlay.syncLoopVisuals()
   });
 
   const whisper = createWhisperCapturer({
@@ -139,6 +208,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   });
 
   const lyrics = createLyricsController({
+    onTimelineShifted: () => dubbing.reset(false),
     store,
     sendBgMessage,
     getSavedOffsets: () => getLyricsOffsets(api),
@@ -158,7 +228,13 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     isWatchPage: () => adapter.isWatchPage(),
     onJump: (offset) => playbackSync.jumpSubtitle(offset),
     onReplay: () => playbackSync.replayOrToggle(),
-    onSetLoop: (val) => playbackSync.setLoopCurrent(val),
+    onSetLoop: val => {
+      playbackSync.setLoopCurrent(val);
+      if (store.dubbing.enabled) dubbing.reset(false);
+    },
+    onMarkLoopStart: () => handleMarkLoopBoundary("start", overlay.getFocusedWordIndex()),
+    onMarkLoopEnd: () => handleMarkLoopBoundary("end", overlay.getFocusedWordIndex()),
+    onCancelLoopPick: cancelLoopPickMode,
     onShowToast: (msg) => overlay.showToast(msg),
     onNotifyPopup: notifyPopup,
     t
@@ -172,13 +248,15 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     dictPopup.ensurePopupHost();
     if (store.asr.aiAsrActive && store.playback.videoEl !== adapter.getVideoElement()) whisper.stop();
     playbackSync.bindVideoEvents();
+    dubbing.attach(store.playback.videoEl);
   }
 
   function notifyTrack() {
     const { tracks, subtitles, isLrclibActive, lrcOffsetMs } = store.track;
     const currentTrackIndex = store.getPopupTrackIndex();
+    const speakerSlots = store.refreshSpeakerPlan().map(p => p.slot);
     notifyPopup({
-      type: MSG.LT_POPUP_FULL_REFRESH, tracks, currentTrackIndex, subtitles,
+      type: MSG.LT_POPUP_FULL_REFRESH, tracks, currentTrackIndex, subtitles, speakerSlots,
       activeIndex: store.playback.activeIndex, isLrclibActive, lrcOffsetMs
     });
   }
@@ -210,6 +288,10 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     overlay.hide();
     dictPopup.hide();
     store.setSubtitles(subs, { ...options, selection });
+    if (store.dubbing.enabled) {
+      if (selection.source === "asr") dubbing.enable(false);
+      else dubbing.reset();
+    }
     setStatus("");
     notifyTrack();
     if (selection.source !== "asr") resumeTrack();
@@ -223,6 +305,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     const videoId = adapter.getVideoId();
     if (videoId === store.track.currentVideoId) return false;
     queued.clear();
+    if (store.dubbing.enabled) dubbing.detach();
     whisper.stop();
     playbackSync.unbindVideoEvents();
     store.resetTrackState({ clearVideoEl: true });
@@ -255,6 +338,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     adapter.setEnabled?.(store.config.enabled);
     if (!store.canProcess()) {
       store.track.pending = null;
+      if (store.dubbing.enabled) dubbing.enable(false);
       store.cancelActiveTranslation();
       whisper.stop();
       playbackSync.unbindVideoEvents();
@@ -280,6 +364,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
 
   function retranslateAll(forceRefresh = true) {
     adapter.clearSiteCache?.();
+    if (store.dubbing.enabled) dubbing.reset();
     batchOrchestrator.retranslateAll(forceRefresh);
   }
 
@@ -299,13 +384,19 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
   onStorageChanged((changes) => {
     if (changes.ltCacheRevision) {
       clearSpeechCache();
+      if (store.dubbing.enabled) dubbing.reset();
       adapter.clearSiteCache?.();
     }
     if (!store.config.ready) {
-      for (const key of ["ltSettings", "ltAppearance"]) {
+      for (const key of ["ltSettings", "ltAppearance", "ltDubbing"]) {
         if (changes[key]) initialChanges[key] = changes[key].newValue;
       }
       return;
+    }
+    if (changes.ltDubbing) {
+      const needed = store.workLayers().showTrans;
+      dubbing.configure(changes.ltDubbing.newValue);
+      if (needed && !store.workLayers().showTrans) store.cancelActiveTranslation();
     }
     const newSettings = changes.ltSettings?.newValue;
     const newAppearance = changes.ltAppearance?.newValue;
@@ -332,6 +423,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     }
     if (oldS.theme !== nextS.theme) dictPopup.applyTheme();
     if (newAppearance || oldS.theme !== nextS.theme) overlay.applyAppearance();
+    if (oldS.loopCount !== nextS.loopCount) overlay.syncLoopVisuals();
     overlay.syncNativeCaptions();
     playerToggle.update();
     const merged = oldS.mergeShortSubs !== nextS.mergeShortSubs &&
@@ -387,7 +479,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       return true;
     }
     if (msg.type === MSG.LOAD_CUSTOM_SUBS) {
-      const parsed = parseSrtOrVtt(msg.rawText || "");
+      const parsed = parseSrtOrVtt(msg.rawText || "", { mergeShortSubs: store.config.settings.mergeShortSubs });
       if (!parsed.length) {
         sendResponse({ success: false, error: t("status_srt_invalid") });
         return false;
@@ -417,9 +509,25 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
           .catch((err) => sendResponse({ success: false, error: t(saveErrorKey(err)) }));
         return true;
       case MSG.TOGGLE_STATE:
+        if (msg.key === "dubbing") {
+          if (msg.value && (store.track.source === "asr" || !store.track.subtitles.length)) {
+            sendResponse({ success: false, error: t(store.track.source === "asr" ? "dub_asr" : "dub_track") });
+            return false;
+          }
+          const before = store.workLayers().showTrans;
+          ensureOverlayUI();
+          dubbing.enable(msg.value);
+          if (before !== store.workLayers().showTrans) {
+            store.cancelActiveTranslation();
+            if (store.canTranslate()) batchOrchestrator.translateAllSubtitles(store.track.currentLang);
+          }
+          sendResponse({ success: true, dubbing: { ...store.dubbing } });
+          return false;
+        }
         if (msg.key === "autoPause") store.playback.autoPause = !!msg.value;
         else if (msg.key === "loopCurrent") playbackSync.setLoopCurrent(msg.value);
         else return false;
+        if (store.dubbing.enabled) dubbing.reset(false);
         break;
       case MSG.TOGGLE_AI_ASR:
         if (store.asr.aiAsrActive || store.track.pending?.source === "asr") whisper.stop();
@@ -430,6 +538,9 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
         break;
       case MSG.REPLAY_TOGGLE:
         playbackSync.replayOrToggle();
+        break;
+      case MSG.LOOP_MARK_BOUNDARY:
+        handleMarkLoopBoundary(msg.which);
         break;
       case MSG.FOCUS_WORD: {
         const cue = store.track.subtitles[msg.index];
@@ -447,6 +558,17 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       case MSG.SEEK_TO:
         playbackSync.seekToMs(msg.startMs);
         break;
+      case MSG.SET_SPEAKER_SLOT: {
+        if (!Number.isInteger(msg.index) || msg.index < 0 || msg.index >= store.track.subtitles.length) {
+          sendResponse({ success: false, error: t("msg_no_sub") });
+          return false;
+        }
+        const updated = store.setSpeakerOverride(msg.index, msg.slot);
+        dubbing.onSpeakersUpdated();
+        notifyPopup({ type: MSG.LT_POPUP_SPEAKERS, speakerSlots: updated.speakerSlots });
+        sendResponse({ success: true, ...updated });
+        return false;
+      }
       case MSG.SELECT_TRACK: {
         const track = store.track.tracks[msg.index];
         if (!track || !Number.isInteger(msg.index)) {
@@ -495,9 +617,10 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     adapter.handlePageMessage(data, adapterCtx);
   });
 
-  const initialized = getStorageKeys(["ltSettings", "ltAppearance"], api, { strict: true })
+  const initialized = getStorageKeys(["ltSettings", "ltAppearance", "ltDubbing"], api, { strict: true })
     .then((res) => {
-      const { ltSettings, ltAppearance } = { ...res, ...initialChanges };
+      const { ltSettings, ltAppearance, ltDubbing } = { ...res, ...initialChanges };
+      dubbing.configure(ltDubbing);
       initialChanges = null;
       store.applyStoredSettings(ltSettings, { initFlags: true });
       store.applyStoredAppearance(ltAppearance, ltSettings);
@@ -510,5 +633,6 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       setStatus(t("status_conn_err"), true);
     });
 
+  window.addEventListener("pagehide", () => { if (store.dubbing.enabled) dubbing.enable(false); });
   adapter.startLifecycle(adapterCtx);
 })();
