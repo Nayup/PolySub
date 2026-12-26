@@ -27,7 +27,7 @@
 .lt-no-anim, .lt-no-anim * { animation: none !important; }
 #lt-overlay.lt-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
 .lt-study-tools {
-  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); z-index: 2;
   display: flex; gap: 4px; padding: 3px; color: var(--secondary);
   background: var(--rail); border: 1px solid var(--edge); border-radius: 11px;
   box-shadow: var(--shadow); text-shadow: none; opacity: 0;
@@ -47,8 +47,8 @@
 #lt-overlay small { font-size: 12px; font-weight: 600; color: var(--gold); }
 .lt-lines {
   display: flex; flex-direction: column; gap: 4px; align-items: center; max-width: calc(100% + 20px);
-  max-height: max(32px, calc(100cqh - 72px)); overflow: auto; overscroll-behavior: contain;
-  padding: 10px; margin: -10px; scrollbar-width: thin;
+  max-height: max(32px, calc(100cqh - 72px)); overflow: clip; overflow-clip-margin: 16px;
+  padding: 12px 10px; margin: -12px -10px;
 }
 .lt-overlay-orig, .lt-overlay-phonetic, .lt-overlay-trans {
   max-width: 100%; flex-shrink: 0; line-height: 1.36;
@@ -60,8 +60,8 @@
 }
 .lt-overlay-trans { font-size: var(--lt-trans-size); color: var(--lt-trans-color); }
 .lt-word {
-  position: relative; top: 0; left: 0; max-width: 100%; border-radius: 4px;
-  transition: color .1s ease-out, text-shadow .12s ease-out, background-color .12s ease, top .16s ease-out, left .16s ease-out;
+  position: relative; max-width: 100%; border-radius: 4px;
+  transition: color .1s ease-out, background-color .12s ease, transform .16s ease-out;
 }
 .lt-overlay-orig .lt-word { cursor: pointer; }
 #lt-overlay.lt-loop-picking .lt-overlay-orig .lt-word { cursor: crosshair; }

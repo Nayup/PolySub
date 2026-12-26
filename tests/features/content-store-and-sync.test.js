@@ -445,3 +445,128 @@ test("Loop engine: finishes full sentence without early cutoff, supports bounded
     sync.stopSyncTimer();
   }
 });
+
+test("Regression (Group 1): loop pendingSeek blocks async duplicate triggers, loopDelayMs=0 skips pause/play, tail never bleeds, and scheduleBoundaryTick avoids 16ms polling", async () => {
+  const { createContentStore } = await import("../../src/features/overlay/content-store.js");
+  const { createPlaybackSync, computeLoopBounds } = await import("../../src/features/overlay/playback-sync.js");
+
+  // 1. sentenceTailMs must never bleed into adjacent cues (e.g. 10ms clampOverlappingSubs gap or 0ms touching cues)
+  const tightSubs = [
+    { startMs: 1000, endMs: 2000, text: "First tight cue" },
+    { startMs: 2010, endMs: 3000, text: "Second adjacent cue" },
+    { startMs: 3000, endMs: 4000, text: "Touching third cue" }
+  ];
+  const b0 = computeLoopBounds(tightSubs[0], tightSubs, 0, null, null, "en");
+  assert.ok(b0.endMs <= tightSubs[1].startMs, `Expected b0.endMs (${b0.endMs}) <= nextSub.startMs (${tightSubs[1].startMs})`);
+  const b1 = computeLoopBounds(tightSubs[1], tightSubs, 1, null, null, "en");
+  assert.ok(b1.endMs <= tightSubs[2].startMs, `Expected b1.endMs (${b1.endMs}) <= nextSub.startMs (${tightSubs[2].startMs})`);
+
+  // 2. loopDelayMs = 0 must NOT call pause() or play() while playing, and async seeking must NOT double-count loopIteration
+  const store = createContentStore();
+  store.config.settings.loopDelayMs = 0;
+  store.config.settings.loopCount = 3;
+  const subs = [
+    { startMs: 1000, endMs: 2000, text: "Short line one" },
+    { startMs: 2350, endMs: 3500, text: "Short line two" }
+  ];
+  store.setSubtitles(subs, { lang: "en" });
+
+  let pauseCalls = 0;
+  let playCalls = 0;
+  const listeners = {};
+  let rawTime = 1.05;
+  let simulateStuckClock = false;
+  const video = {
+    get currentTime() { return rawTime; },
+    set currentTime(val) {
+      video.seeking = true;
+      if (!simulateStuckClock) rawTime = val;
+      if (listeners.seeking) listeners.seeking();
+    },
+    duration: 4.0,
+    paused: false,
+    ended: false,
+    seeking: false,
+    playbackRate: 2.0,
+    pause: () => { pauseCalls++; video.paused = true; },
+    play: () => { playCalls++; video.paused = false; video.ended = false; return Promise.resolve(); },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    removeEventListener: (type) => { delete listeners[type]; }
+  };
+
+  const origSetTimeout = globalThis.setTimeout;
+  const prevDocHidden = globalThis.document?.hidden;
+  if (globalThis.document) globalThis.document.hidden = false;
+  const scheduledWaits = [];
+  const sync = createPlaybackSync({
+    store,
+    getVideoElement: () => video,
+    onRenderOverlay: () => {},
+    onUpdateWordGlow: () => {},
+    onNotifyPopup: () => {},
+    onMaybeTranslateNextWindow: () => {},
+    onTranslateFromIndex: () => {}
+  });
+
+  try {
+    sync.bindVideoEvents();
+    assert.equal(store.playback.activeIndex, 0);
+    sync.setLoopCurrent(true);
+
+    // Simulate async browser seek where currentTime briefly stays at 2.25s across multiple rAF ticks before settling
+    simulateStuckClock = true;
+    rawTime = 2.25;
+    sync.checkSubtitleTick(); // Triggers loop repeat 1 -> sets pendingSeek & seeking=true (fires seeking listener too!)
+    assert.equal(store.playback.loopIteration, 1);
+    assert.equal(pauseCalls, 0, "loopDelayMs=0 must not call video.pause()");
+    assert.equal(playCalls, 0, "loopDelayMs=0 must not call redundant video.play() when already playing");
+    assert.ok(store.playback.pendingSeek?.isLoopBack, "Loop seek-back must set pendingSeek");
+
+    // Even if seeking flips false 1 frame before currentTime updates below loopEndMs, pendingSeek still blocks duplicate trigger
+    video.seeking = false;
+    sync.checkSubtitleTick();
+    assert.equal(store.playback.loopIteration, 1, "pendingSeek must prevent duplicate loopIteration increment while currentMs >= beforeMs");
+
+    // Seek settles at 1.0s
+    simulateStuckClock = false;
+    rawTime = 1.0;
+    sync.checkSubtitleTick();
+    assert.equal(store.playback.pendingSeek, null, "pendingSeek clears once currentTime arrives at loop start");
+
+    // 3. scheduleBoundaryTick must schedule directly to nextSub.startMs + 5 (scaled by playbackRate=2.0), never 16ms polling
+    store.playback.loopCurrent = false;
+    store.clearLoopState();
+    rawTime = 2.05; // Inside the 350ms gap (2000..2350ms) where activeIndex bridges on sub 0
+    sync.checkSubtitleTick();
+    assert.equal(store.playback.activeIndex, 0, "Active index stays bridged on sub 0 across 350ms gap");
+
+    globalThis.setTimeout = (fn, ms, ...rest) => {
+      scheduledWaits.push(ms);
+      return origSetTimeout(fn, ms, ...rest);
+    };
+    try {
+      sync.scheduleBoundaryTick();
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+    }
+    // Remaining media time to sub[1].startMs + 5 (2355ms - 2050ms = 305ms) at playbackRate 2.0 -> ~153ms (strictly > 100ms, NOT 16ms!)
+    assert.equal(scheduledWaits.length, 1);
+    assert.ok(scheduledWaits[0] >= 140 && scheduledWaits[0] <= 165, `Expected ~153ms direct boundary timer at 2x rate, got ${scheduledWaits[0]}ms`);
+
+    // 4. Looping the last cue near video.duration recovers cleanly on 'ended'
+    rawTime = 2.4;
+    sync.checkSubtitleTick();
+    assert.equal(store.playback.activeIndex, 1);
+    sync.setLoopCurrent(true);
+    rawTime = 3.99;
+    video.ended = true;
+    video.paused = true;
+    listeners.ended?.();
+    assert.equal(rawTime, 2.35, "Ended event on last looped cue must seek back to cue start");
+    assert.equal(video.paused, false);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    if (globalThis.document && prevDocHidden !== undefined) globalThis.document.hidden = prevDocHidden;
+    sync.unbindVideoEvents();
+  }
+});

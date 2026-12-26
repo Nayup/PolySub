@@ -58,6 +58,8 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
   let currentPreviewMode = "";
   let pvStep = 0;
   let pvStepStartAt = 0;
+  let pvLastKaraokeAt = -Infinity;
+  let pvLastPctStr = "";
   let pvRafId = null;
   let pvResumeTimer = null;
   let pvLineDemoTimer = null;
@@ -170,6 +172,7 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
         }
       }
       pvStepStartAt = now;
+      pvLastPctStr = "";
       applyWordStateClasses(pvWordSpans, pvStep, gm);
       if (pvPhoneticSpans.length > 0) {
         const nextPhonStep = Math.min(
@@ -180,11 +183,16 @@ export function createAppearancePreview({ store, patchAppearance, resetAppearanc
       }
     }
 
-    if (gm === "karaoke" && pvWordSpans[pvStep]) {
+    if (gm === "karaoke" && pvWordSpans[pvStep] && (pvLastPctStr === "" || now - pvLastKaraokeAt >= 13.5)) {
+      pvLastKaraokeAt = now;
       const pct = Math.max(0, Math.min(100, ((now - pvStepStartAt) / stepMs) * 100));
-      pvWordSpans[pvStep].style.setProperty("--lt-p", `${pct.toFixed(1)}%`);
-      if (phonStep >= 0 && pvPhoneticSpans[phonStep]) {
-        pvPhoneticSpans[phonStep].style.setProperty("--lt-p", `${pct.toFixed(1)}%`);
+      const pctStr = `${pct.toFixed(1)}%`;
+      if (pvLastPctStr !== pctStr) {
+        pvLastPctStr = pctStr;
+        pvWordSpans[pvStep].style.setProperty("--lt-p", pctStr);
+        if (phonStep >= 0 && pvPhoneticSpans[phonStep]) {
+          pvPhoneticSpans[phonStep].style.setProperty("--lt-p", pctStr);
+        }
       }
     }
 
