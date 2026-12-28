@@ -1,5 +1,12 @@
 import { isSameLanguage, toSpeechBcp47 } from "./language.js";
-import { endsWithCompleteSentence, isContinuationStart, isIncompleteClauseEnd } from "./parsers/sentence-segmenter.js";
+import {
+  endsWithCompleteSentence,
+  endsWithContinuationEllipsis,
+  isContinuationStart,
+  isIncompleteClauseEnd,
+  joinSemanticFragments,
+  startsWithContinuationEllipsis
+} from "./parsers/sentence-segmenter.js";
 import { stripSpeakerPrefix } from "./parsers/speaker-markers.js";
 import { SPEAKER_SLOTS, splitTranslatedDialogueTurns } from "./speaker-diarization.js";
 
@@ -398,28 +405,45 @@ export function speechSegment(track, index, target, merge, speakerPlan = null) {
   let text = spokenText(first, same, multiMode);
   if (!/[\p{L}\p{N}]/u.test(text) || text.length > 500) return null;
   let last = index;
-  while (merge && last < index + 3 && !endsWithCompleteSentence(text)) {
+  let awaitingNext = null;
+  while (merge && last < index + 4 && !endsWithCompleteSentence(text)) {
     const next = list[last + 1];
     if (!next) break;
     const gap = next.startMs - list[last].endMs;
-    const unfinished = isIncompleteClauseEnd(text);
-    const maxGap = unfinished ? 900 : 620;
-    if (gap > maxGap || next.endMs - first.startMs > 9500) break;
+    const unfinished = isIncompleteClauseEnd(text) || endsWithContinuationEllipsis(text);
+    const maxUnfinishedGap = 1250;
+    if (gap > maxUnfinishedGap || next.endMs - first.startMs > 12000) break;
     if (next.speakerMeta?.speakerTurn || next.speakerMeta?.dialogueLines) break;
     if (multiMode) {
       const nextPlan = speakerPlan[last + 1];
       if ((nextPlan?.slot || "N") !== slot || nextPlan?.turns) break;
     }
     const more = spokenText(next, same, multiMode);
-    if (!more || /^[-–—―]/.test(more)) break;
+    if (!more) {
+      // If the next cue belongs to the same unfinished sentence and is still waiting for translation,
+      // signal the dubbing engine to hold briefly instead of speaking a broken half-sentence.
+      const nextRaw = cleanSpokenLine(next.text, multiMode || Boolean(next.speakerMeta?.rawSpeaker));
+      const nextPendingTranslation = !same && !next.trans && !next.transError && !next.skipReason
+        && /[\p{L}\p{N}]/u.test(nextRaw) && !/^[-–—―]/.test(nextRaw);
+      const nextLooksLikeCont = unfinished || startsWithContinuationEllipsis(nextRaw) || isContinuationStart(nextRaw);
+      if (nextPendingTranslation && (nextLooksLikeCont || gap <= 750)) {
+        awaitingNext = last + 1;
+      }
+      break;
+    }
+    if (/^[-–—―]/.test(more)) break;
+    const contNext = startsWithContinuationEllipsis(more) || isContinuationStart(more);
+    const maxGap = (unfinished || contNext) ? maxUnfinishedGap : 750;
+    if (gap > maxGap) break;
     const moreFinishes = endsWithCompleteSentence(more);
-    const isShortConclusion = moreFinishes && more.length <= 55;
-    const charLimit = (unfinished || isShortConclusion || isContinuationStart(more)) ? 300 : 230;
-    if (text.length + 1 + more.length > charLimit) break;
-    text += " " + more;
+    const isShortConclusion = moreFinishes && more.length <= 65;
+    const charLimit = (unfinished || isShortConclusion || contNext) ? 360 : 260;
+    const joined = joinSemanticFragments(text, more);
+    if (joined.length > charLimit) break;
+    text = joined;
     last++;
   }
-  return {
+  const seg = {
     index,
     last,
     slot,
@@ -428,6 +452,8 @@ export function speechSegment(track, index, target, merge, speakerPlan = null) {
     end: list[last].endMs,
     deadline: Math.min(list[last].endMs + 600, (list[last + 1]?.startMs ?? Infinity) - 50)
   };
+  if (awaitingNext !== null) seg.awaitingNext = awaitingNext;
+  return seg;
 }
 
 export function isTooLate(segment, ms) {

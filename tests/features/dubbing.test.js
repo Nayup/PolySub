@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { dubbingPatch, mergeDubbing, speechSegment, isTooLate, fitRate, speechProfile } = require("../../src/core/dubbing.js");
+const { segmentSemanticCues } = require("../../src/core/parsers/sentence-segmenter.js");
 const { createContentStore } = require("../../src/features/overlay/content-store.js");
 const { createBatchOrchestrator } = require("../../src/features/translation/batch-orchestrator.js");
 const { createDubbingEngine } = require("../../src/features/dubbing/dubbing-engine.js");
@@ -219,4 +220,106 @@ test("Dubbing settings are allowlisted, clamped and recoverable without voice ke
   assert.equal(session["ttsKey:azure"], "TEST_KEY");
   assert.ok(!JSON.stringify([result, data]).includes("TEST_KEY"));
   assert.notEqual(speechProfile(result, "vi"), speechProfile(result, "en"));
+});
+
+test("Semantic speechSegment merges ellipsis continuations seamlessly even across breath pauses", () => {
+  const store = createContentStore({ getVideoId: () => "video-ellipsis" });
+  store.setSubtitles([
+    { text: "As you can see this TV...", startMs: 0, endMs: 2200, trans: "Như bạn đã thấy cái ti vi..." },
+    { text: "...can connect to the Internet.", startMs: 3250, endMs: 5600, trans: "...này có khả năng kết nối Internet." },
+    { text: "Next sentence.", startMs: 5800, endMs: 7000, trans: "Câu tiếp theo." }
+  ], { lang: "en", selection: store.beginSelection("file") });
+
+  const seg = speechSegment(store.track, 0, "vi", true);
+  assert.equal(seg.text, "Như bạn đã thấy cái ti vi này có khả năng kết nối Internet.");
+  assert.equal(seg.last, 1);
+  assert.equal(seg.awaitingNext, undefined);
+
+  // Unicode ellipsis (…) should behave identically
+  store.track.subtitles[0].trans = "Như bạn đã thấy cái ti vi…";
+  store.track.subtitles[1].trans = "…này có khả năng kết nối Internet.";
+  const segUnicode = speechSegment(store.track, 0, "vi", true);
+  assert.equal(segUnicode.text, "Như bạn đã thấy cái ti vi này có khả năng kết nối Internet.");
+  assert.equal(segUnicode.last, 1);
+});
+
+test("Semantic speechSegment merges up to 5 unpunctuated fragments until a full sentence ends", () => {
+  const store = createContentStore({ getVideoId: () => "video-5parts" });
+  store.setSubtitles([
+    { text: "One", startMs: 0, endMs: 1400, trans: "Hôm nay" },
+    { text: "Two", startMs: 1600, endMs: 3000, trans: "chúng ta sẽ cùng nhau" },
+    { text: "Three", startMs: 3200, endMs: 4600, trans: "tìm hiểu cách cấu hình" },
+    { text: "Four", startMs: 4900, endMs: 6500, trans: "hệ thống thuyết minh" },
+    { text: "Five", startMs: 6700, endMs: 8200, trans: "tự động bằng AI." }
+  ], { lang: "en", selection: store.beginSelection("file") });
+
+  const seg = speechSegment(store.track, 0, "vi", true);
+  assert.equal(seg.last, 4);
+  assert.equal(seg.text, "Hôm nay chúng ta sẽ cùng nhau tìm hiểu cách cấu hình hệ thống thuyết minh tự động bằng AI.");
+});
+
+test("Dubbing engine holds briefly for pending next-cue translation before speaking an incomplete sentence", async () => {
+  const store = createContentStore({ getVideoId: () => "video-hold" });
+  store.applyStoredAppearance({ showOrig: true, showTrans: true, showPhonetic: false });
+  store.setSubtitles([
+    { text: "As you can see this TV...", startMs: 1000, endMs: 3200, trans: "Như bạn đã thấy cái ti vi..." },
+    { text: "...can connect to the Internet.", startMs: 3500, endMs: 5800, trans: "" }
+  ], { lang: "en", selection: store.beginSelection("file") });
+  const v = store.playback.videoEl = fakeVideo();
+  v.currentTime = 1.05;
+
+  const spoken = [];
+  let activeSeg = null;
+  const player = {
+    stop() { activeSeg = null; }, destroy: noop, unlock: noop,
+    get segment() { return activeSeg; },
+    play(args) { spoken.push(args.segment.text); activeSeg = args.segment; args.onStart(); }
+  };
+  const requestedTranslate = [];
+  const engine = createDubbingEngine({
+    store, player, notify: noop,
+    translate: idx => requestedTranslate.push(idx),
+    sendBgMessage: async () => ({ success: true })
+  });
+
+  try {
+    engine.enable(true);
+    v.dispatchEvent(new Event("timeupdate"));
+    // At 1050ms (< 1000 + 550ms hold), cue 1 is still translating -> must hold instead of speaking half a sentence!
+    assert.deepEqual(spoken, []);
+    assert.ok(requestedTranslate.includes(1));
+
+    // Once cue 1 translation arrives, it speaks the complete merged sentence in one utterance
+    store.track.subtitles[1].trans = "...này có khả năng kết nối Internet.";
+    v.currentTime = 1.25;
+    v.dispatchEvent(new Event("timeupdate"));
+    assert.deepEqual(spoken, ["Như bạn đã thấy cái ti vi này có khả năng kết nối Internet."]);
+  } finally {
+    engine.enable(false);
+  }
+});
+
+test("rebalanceSentenceBoundaries moves trailing unfinished clauses across cues with exact word timing", () => {
+  const mkWords = (text, startMs, stepMs = 200) =>
+    text.split(" ").map((w, i) => ({ text: w, startMs: startMs + i * stepMs }));
+
+  const c1 = "It's extremely loud. You hear car horns this way, that way, all around. As you";
+  const c2 = "can see, most people are on foot. Most of us are walking because otherwise you";
+  const c3 = "take a taxi and you're going to end up waiting at a stop light.";
+
+  const result = segmentSemanticCues([
+    { startMs: 7000, endMs: 14600, text: c1, words: mkWords(c1, 7000, 450) },
+    { startMs: 14700, endMs: 20700, text: c2, words: mkWords(c2, 14700, 400) },
+    { startMs: 20800, endMs: 25200, text: c3, words: mkWords(c3, 20800, 320) }
+  ]);
+
+  assert.equal(result.length, 3);
+  assert.equal(result[0].text, "It's extremely loud. You hear car horns this way, that way, all around.");
+  assert.equal(result[1].text, "As you can see, most people are on foot.");
+  assert.equal(result[2].text, "Most of us are walking because otherwise you take a taxi and you're going to end up waiting at a stop light.");
+  // Monotonic boundary timestamps preserved from the exact word "As" and "Most"
+  assert.equal(result[0].endMs, result[1].startMs);
+  assert.equal(result[1].endMs, result[2].startMs);
+  assert.equal(result[1].words[0].text, "As");
+  assert.equal(result[2].words[0].text, "Most");
 });

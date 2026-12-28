@@ -19,7 +19,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
   const state = store.dubbing;
   let config = mergeDubbing();
   let video, mix, detector, epoch = 0, through = -1, stalled = false, ad = false;
-  let timer, tailTimer, wakeAt = 0, retryAt = 0, lastTranslationCheck = 0;
+  let timer, tailTimer, wakeAt = 0, retryAt = 0, lastTranslationCheck = 0, lastAwaitingCheck = 0;
   let failure = "";
   const inflight = new Set();
   const clips = new Map();
@@ -131,7 +131,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
   function reset(clear = true) {
     stop();
     through = -1;
-    lastTranslationCheck = wakeAt = 0;
+    lastTranslationCheck = lastAwaitingCheck = wakeAt = 0;
     if (clear) {
       warned.clear();
       clips.clear();
@@ -229,6 +229,14 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     for (let i = Math.max(index, through + 1), n = future ? 1 : 0; n <= ahead && i < store.track.subtitles.length; n++) {
       if (store.track.subtitles[i].startMs - ms > 18000) return;
       const segment = segmentAt(i, plan);
+      if (segment?.awaitingNext != null) {
+        // Wait for the next fragment's translation before pre-fetching TTS so we synthesize one complete sentence.
+        if (Date.now() - lastAwaitingCheck > 250) {
+          lastAwaitingCheck = Date.now();
+          translate(segment.awaitingNext);
+        }
+        return;
+      }
       i = segment ? segment.last + 1 : i + 1;
       if (!segment || isTooLate(segment, ms)) continue;
       for (const reqItem of segmentRequests(segment, lang, localOnly)) {
@@ -306,6 +314,18 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
       return;
     }
     const segment = segmentAt(index, plan);
+    if (segment?.awaitingNext != null) {
+      const holdUntil = Math.min(segment.start + 550, segment.deadline - 600);
+      if (ms < holdUntil) {
+        if (Date.now() - lastAwaitingCheck > 250) {
+          lastAwaitingCheck = Date.now();
+          translate(segment.awaitingNext);
+        }
+        status("dub_pending");
+        schedule(60);
+        return;
+      }
+    }
     const resolved = segment && resolveSegmentClips(segment, lang, localOnly || config.provider === "local");
     const readyToPlay = Boolean(segment && resolved && (resolved.nativeSystem || resolved.list));
     if (!segment || isTooLate(segment, ms) || (!readyToPlay && !(failure && config.fallback))) {
