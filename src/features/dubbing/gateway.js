@@ -1,5 +1,5 @@
 import { mergeSettings, restrictCloud } from "../../core/constants.js";
-import { CLOUD_VOICES, mergeDubbing, slotSpeechProfile, speechProfile, ttsOrigins } from "../../core/dubbing.js";
+import { CLOUD_VOICES, dubbingPatch, mergeDubbing, slotSpeechProfile, speechProfile, ttsOrigins } from "../../core/dubbing.js";
 import { toSpeechBcp47 } from "../../core/language.js";
 import { MSG } from "../../core/messages.js";
 import { SPEAKER_SLOTS } from "../../core/speaker-diarization.js";
@@ -67,7 +67,11 @@ export function createSpeechGateway(api, cache = createAudioCache()) {
     try {
       const stored = await api.storage.local.get(["ltDubbing", "ltSettings"]);
       const settings = mergeSettings(stored.ltSettings);
-      const config = mergeDubbing(stored.ltDubbing);
+      const baseConfig = mergeDubbing(stored.ltDubbing);
+      const previewPatch = preview && msg.previewConfig && typeof msg.previewConfig === "object"
+        ? dubbingPatch(msg.previewConfig, false)
+        : null;
+      const config = previewPatch ? { ...baseConfig, ...previewPatch } : baseConfig;
       const { provider, cacheMB } = config;
       const target = settings.targetLang;
       const profile = speechProfile(config, target);
@@ -86,8 +90,9 @@ export function createSpeechGateway(api, cache = createAudioCache()) {
       const text = msg.text.trim().replace(/\s+/g, " ");
       let secret;
       if (CLOUD_VOICES.includes(provider)) {
+        const previewKey = preview && typeof msg.previewSecret === "string" ? msg.previewSecret.trim() : "";
         const id = "ttsKey:" + provider;
-        secret = (await api.storage.session.get(id))[id];
+        secret = previewKey || (await api.storage.session.get(id))[id];
         if (!secret) throw new Error("dub_key_missing");
       }
       const persist = !preview && cacheMB && !sender.tab?.incognito;

@@ -27,7 +27,7 @@ export function estimateVoiceFeatures(samples, sampleRate = 48000) {
     sumSq += d * d;
   }
   const rms = Math.sqrt(sumSq / n);
-  if (rms < 0.0025) return null;
+  if (rms < 0.0008) return null;
 
   const invRms = 1 / rms;
   let zeroCrossings = 0;
@@ -97,8 +97,9 @@ export function estimateVoiceFeatures(samples, sampleRate = 48000) {
   // Require clear harmonic periodicity typical of voiced vowels
   if (globalPeak < 0.54) return null;
 
-  // Pick first strong peak (>= 88% of globalPeak) to avoid octave-halving subharmonics
-  const threshold = Math.max(0.52, globalPeak * 0.88);
+  // Pick first strong peak (>= 94% of globalPeak) to avoid octave-halving subharmonics
+  // while preventing lapel-mic wind-cut bass rolloff from octave-doubling 115Hz men to 230Hz women!
+  const threshold = Math.max(0.52, globalPeak * 0.94);
   let bestLag = -1;
   for (let lag = minLag + 1; lag < maxLag; lag++) {
     if (corr[lag] >= threshold && corr[lag] >= corr[lag - 1] && corr[lag] > corr[lag + 1]) {
@@ -115,6 +116,25 @@ export function estimateVoiceFeatures(samples, sampleRate = 48000) {
     }
   }
   if (bestLag <= 0) return null;
+
+  // Octave-doubling guard: if a male voice's fundamental F0 was attenuated by a lapel mic high-pass filter,
+  // half-period T/2 (2*F0, e.g. 230 Hz) has lower correlation than full period T (F0, e.g. 115 Hz) because
+  // odd harmonics cancel at T/2 and reinforce at T. Rescue true fundamental T when corr[2*lag] is stronger!
+  if (bestLag * 2 <= maxLag) {
+    const lo = Math.max(minLag, bestLag * 2 - 2);
+    const hi = Math.min(maxLag, bestLag * 2 + 2);
+    let doubleLag = -1;
+    let doublePeak = -1;
+    for (let lag = lo; lag <= hi; lag++) {
+      if (corr[lag] > doublePeak) {
+        doublePeak = corr[lag];
+        doubleLag = lag;
+      }
+    }
+    if (doubleLag > 0 && doublePeak > corr[bestLag] * 1.03) {
+      bestLag = doubleLag;
+    }
+  }
 
   // Parabolic interpolation for sub-sample pitch accuracy
   let refinedLag = bestLag;
@@ -155,19 +175,23 @@ export function createVoiceClusterTracker() {
   function recomputeClusterSlots() {
     if (clusters.length === 0) return;
     if (clusters.length === 1) {
-      clusters[0].slot = clusters[0].f0 < 168 ? "M1" : "F1";
+      // Hysteresis around 168 Hz prevents a single speaker near 160-175 Hz from flipping M1 <-> F1
+      const c = clusters[0];
+      if (c.slot === "M1") c.slot = c.f0 > 180 ? "F1" : "M1";
+      else if (c.slot === "F1") c.slot = c.f0 < 156 ? "M1" : "F1";
+      else c.slot = c.f0 < 168 ? "M1" : "F1";
       return;
     }
     const ordered = [...clusters].sort((a, b) => a.f0 - b.f0);
     const low = ordered[0];
     const high = ordered[1];
 
-    // Both clearly male (< 156 Hz) -> M1 & M2; both clearly female (> 182 Hz) -> F1 & F2;
-    // otherwise contrast as Male 1 & Female 1 for maximum perceptual distinction.
-    if (high.f0 < 156) {
+    // Both within male/tenor range (< 178 Hz) -> M1 & M2 (never misclassify two men as Male + Female!);
+    // both clearly female (> 184 Hz) -> F1 & F2; otherwise contrast as Male 1 & Female 1.
+    if (high.f0 < 178) {
       low.slot = "M1";
       high.slot = "M2";
-    } else if (low.f0 > 182) {
+    } else if (low.f0 > 184) {
       low.slot = "F1";
       high.slot = "F2";
     } else {
@@ -210,8 +234,9 @@ export function createVoiceClusterTracker() {
       }
     }
 
-    // Distance >= 3.15 semitone-timbre units sustained across >= 2 frames spawns second voice cluster
-    if (minDist >= 3.15 && clusters.length < 3) {
+    // Distance >= 3.55 semitone-timbre units sustained across >= 2 windows spawns second voice cluster
+    // (allows two distinct men like 115Hz + 142Hz to separate into M1 & M2 while <178Hz ceiling blocks false Female F1)
+    if (minDist >= 3.55 && clusters.length < 3) {
       pendingNewFrames++;
       if (pendingNewFrames >= 2) {
         pendingNewFrames = 0;
@@ -302,7 +327,9 @@ export function createVideoVoiceDetector(video, onDetected) {
   }
 
   function sample(cueIndex) {
-    if (destroyed || !video || video.paused || video.ended || video.muted || video.volume <= 0.02) return;
+    // Note: HTMLMediaElement.captureStream() taps raw decoded track audio BEFORE video.volume ducking/replace(0)!
+    // Never abort when video.volume is 0 in "replace" dubbing mode!
+    if (destroyed || !video || video.paused || video.ended || video.muted) return;
     if (cueIndex < 0) return;
     if (!ensurePipeline()) return;
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -314,19 +341,11 @@ export function createVideoVoiceDetector(video, onDetected) {
     }
 
     analyser.getFloatTimeDomainData(buffer);
-    // Analyze two 1024-sample half-windows (~21ms each) so a single synchronous check
-    // at cue onset can confirm sustained harmonic pitch across 2 independent windows.
-    const half = buffer.length >> 1;
-    const windows = half >= 512
-      ? [buffer.subarray(0, half), buffer.subarray(half)]
-      : [buffer];
-
-    let res = null;
-    for (const win of windows) {
-      const feat = estimateVoiceFeatures(win, ctx.sampleRate);
-      const out = tracker.observe(feat);
-      if (out) res = out;
-    }
+    // Use the full 2048-sample frame (~42.6ms at 48kHz) for accurate low-pitch male F0
+    // and strict 1-observation-per-tick debouncing (requires multiple 50ms ticks to confirm a new speaker).
+    const feat = estimateVoiceFeatures(buffer, ctx.sampleRate);
+    if (!feat || feat.clarity < 0.60) return;
+    const res = tracker.observe(feat);
     if (!res) return;
 
     let tallies = cueVotes.get(cueIndex);
@@ -339,12 +358,18 @@ export function createVideoVoiceDetector(video, onDetected) {
 
     let winningSlot = res.slot;
     let bestCount = 0;
+    let totalVotes = 0;
     for (const [sl, cnt] of Object.entries(tallies)) {
+      totalVotes += cnt;
       if (cnt > bestCount) {
         bestCount = cnt;
         winningSlot = sl;
       }
     }
+
+    // Require at least 3 consistent voiced frames (~150ms) and >=65% majority on this cue
+    // so transient street noise, background music, or pitch inflections don't flip speaker gender.
+    if (bestCount < 3 || bestCount / totalVotes < 0.65) return;
 
     onDetected?.({
       index: cueIndex,

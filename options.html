@@ -499,11 +499,27 @@
           <div><label for="tts-voice" class="setting-name" data-i18n="dub_voice"></label><div class="setting-desc" data-i18n="dub_voice_hint"></div></div>
           <input id="tts-voice" type="text" spellcheck="false" maxlength="256" />
         </div>
+        <div class="setting-row tts-cast-block" id="tts-catalog-row">
+          <div class="tts-catalog-head">
+            <div>
+              <div class="setting-name" data-i18n="dub_catalog_title"></div>
+              <div class="setting-desc" data-i18n="dub_catalog_hint"></div>
+            </div>
+            <button type="button" id="tts-refresh-voices" class="pill-btn" hidden><i data-icon="refresh"></i><span data-i18n="dub_load_voices"></span></button>
+          </div>
+          <input id="tts-preview-text" type="text" class="tts-preview-input" maxlength="280" data-i18n-placeholder="dub_preview_placeholder" />
+          <div id="tts-catalog-grid" class="tts-catalog-grid"></div>
+        </div>
         <div class="setting-row" id="tts-speakerMode-row">
           <div><label for="tts-speakerMode" class="setting-name" data-i18n="dub_speaker_mode"></label><div class="setting-desc" data-i18n="dub_speaker_hint"></div></div>
           <select id="tts-speakerMode" class="ctrl-select">
             <option value="off" data-i18n="dub_speaker_off"></option>
+            <option value="male" data-i18n="dub_speaker_male"></option>
+            <option value="female" data-i18n="dub_speaker_female"></option>
             <option value="auto" data-i18n="dub_speaker_auto"></option>
+            <option value="duet-mf" data-i18n="dub_speaker_duet_mf"></option>
+            <option value="duet-mm" data-i18n="dub_speaker_duet_mm"></option>
+            <option value="duet-ff" data-i18n="dub_speaker_duet_ff"></option>
           </select>
         </div>
         <div class="setting-row tts-cast-block" id="tts-cast-row" hidden>

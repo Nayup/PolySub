@@ -165,9 +165,16 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
 
   const batchOrchestrator = createBatchOrchestrator({
     onTranslationsReady: () => {
+      const prevSlots = store.track.speakerPlan.map(p => p.slot);
       const plan = store.refreshSpeakerPlan();
-      notifyPopup({ type: MSG.LT_POPUP_SPEAKERS, speakerSlots: plan.map(p => p.slot) });
-      dubbing.wake();
+      const nextSlots = plan.map(p => p.slot);
+      const slotsChanged = nextSlots.length !== prevSlots.length || nextSlots.some((s, k) => s !== prevSlots[k]);
+      if (slotsChanged) {
+        notifyPopup({ type: MSG.LT_POPUP_SPEAKERS, speakerSlots: nextSlots });
+        dubbing.onPlanRefreshed();
+      } else {
+        dubbing.wake();
+      }
     },
     store,
     sendBgMessage,
@@ -564,7 +571,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
           return false;
         }
         const updated = store.setSpeakerOverride(msg.index, msg.slot);
-        dubbing.onSpeakersUpdated();
+        dubbing.onSpeakersUpdated(msg.index);
         notifyPopup({ type: MSG.LT_POPUP_SPEAKERS, speakerSlots: updated.speakerSlots });
         sendResponse({ success: true, ...updated });
         return false;

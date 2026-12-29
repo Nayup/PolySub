@@ -152,11 +152,52 @@ export function synthesize(config, lang, text, secret, signal, options = {}) {
     config.provider === "local" ? 15000 : 10000, res => readAudio(res, config.provider === "google-tts"));
 }
 
-export function testLocal(config, signal) {
+export async function testLocal(config, signal) {
   const url = new URL(localEndpoint(config.endpoint));
-  return fetchWithTimeout(url.origin + "/v1/models", { ...transport, signal }, 2500, async res => {
-    await res.body?.cancel();
-    if (!res.ok) throw new Error("dub_service_error");
-    return {};
+  const info = await fetchWithTimeout(url.origin + "/v1/models", { ...transport, signal }, 2500, async res => {
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error("dub_service_error");
+    }
+    try {
+      const json = JSON.parse(new TextDecoder().decode(await boundedBytes(res, 65536)));
+      const modelId = typeof json?.data?.[0]?.id === "string" ? json.data[0].id.trim() : "";
+      return modelId ? { modelId } : {};
+    } catch {
+      return {};
+    }
   });
+  try {
+    const voicesData = await fetchWithTimeout(url.origin + "/v1/voices", { ...transport, signal }, 1500, async res => {
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      return JSON.parse(new TextDecoder().decode(await boundedBytes(res, 131072)));
+    });
+    if (voicesData?.recommended_slots && typeof voicesData.recommended_slots === "object") {
+      const cleanSlots = {};
+      for (const k of ["N", "M1", "F1", "M2", "F2"]) {
+        const val = voicesData.recommended_slots[k];
+        if (typeof val === "string" && val.trim() && val.length <= 100) cleanSlots[k] = val.trim();
+      }
+      if (Object.keys(cleanSlots).length) info.recommendedSlots = cleanSlots;
+    }
+    if (Array.isArray(voicesData?.voices)) {
+      const cleanVoices = [];
+      for (const v of voicesData.voices.slice(0, 60)) {
+        if (!v || typeof v !== "object" || typeof v.id !== "string" || !v.id.trim()) continue;
+        cleanVoices.push({
+          id: v.id.trim().slice(0, 100),
+          name: typeof v.name === "string" && v.name.trim() ? v.name.trim().slice(0, 100) : v.id.trim().slice(0, 100),
+          gender: v.gender === "male" || v.gender === "female" ? v.gender : "neutral",
+          region: typeof v.description === "string" && v.description.trim()
+            ? v.description.trim().slice(0, 80)
+            : typeof v.region === "string" ? v.region.trim().slice(0, 60) : ""
+        });
+      }
+      if (cleanVoices.length) info.voices = cleanVoices;
+    }
+  } catch {}
+  return info;
 }

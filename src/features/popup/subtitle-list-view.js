@@ -98,7 +98,7 @@ export function createSubtitleListView({ store, subList, subSearchBar, subSearch
     const cue = document.createElement("span");
     cue.className = "lt-cue";
     cue.append(timeSpan);
-    if (store.state.dubbingConfig?.speakerMode === "auto") {
+    if (store.state.dubbingConfig?.speakerMode && store.state.dubbingConfig.speakerMode !== "off") {
       const slot = store.state.pageState.speakerSlots?.[index] || "N";
       const roleKey = ({ M1: "dub_role_m1", F1: "dub_role_f1", M2: "dub_role_m2", F2: "dub_role_f2", N: "dub_role_n" })[slot] || "dub_role_n";
       const chip = document.createElement("span");

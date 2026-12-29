@@ -134,6 +134,24 @@ kbd { font: 600 12px/1.5 var(--font); color: var(--text); background: var(--rais
 .tts-cast-item { display: grid; grid-template-columns: 62px minmax(0,1fr) auto; align-items: center; gap: 8px; background: var(--field); border: 1px solid var(--border); border-radius: var(--small); padding: 7px 10px; }
 .tts-role-badge { font-size: 12px; font-weight: 650; text-align: center; padding: 4px 6px; border-radius: 6px; background: var(--accent-bg); color: var(--accent); }
 .tts-role-badge[data-slot^="F"] { color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, transparent); }
+.tts-catalog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tts-preview-input { width: 100%; background: var(--field); border: 1px solid var(--border); color: var(--text); padding: 9px 12px; border-radius: var(--small); font-size: 13.5px; }
+.tts-catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 10px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
+.tts-voice-card { display: flex; flex-direction: column; justify-content: space-between; gap: 9px; background: var(--field); border: 1px solid var(--border); border-radius: var(--small); padding: 10px 12px; transition: border-color .15s ease, background-color .15s ease; }
+.tts-voice-card.is-selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent-bg) 55%, var(--field)); }
+.tts-voice-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tts-voice-name { font-weight: 650; font-size: 13.5px; color: var(--text); }
+.tts-voice-tag { font-size: 11.5px; padding: 2px 7px; border-radius: 999px; background: var(--accent-bg); color: var(--accent); white-space: nowrap; }
+.tts-voice-tag[data-gender="female"] { color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, transparent); }
+.tts-voice-id { align-self: flex-start; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; color: var(--secondary); background: var(--surface); border: 1px dashed var(--edge); border-radius: 6px; padding: 2px 7px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tts-voice-id:hover { color: var(--text); border-color: var(--accent); }
+.tts-voice-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tts-voice-btn { font-size: 12px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--edge); background: var(--raised); color: var(--text); cursor: pointer; font-weight: 550; }
+.tts-voice-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--surface); }
+.tts-voice-btn.is-primary { background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 50%, var(--edge)); color: var(--accent); }
+.tts-voice-btn:disabled { opacity: .5; cursor: not-allowed; }
+.tts-slot-mini { font-size: 11px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--secondary); cursor: pointer; font-weight: 600; }
+.tts-slot-mini:hover { border-color: var(--accent); color: var(--text); }
 @container (max-width: 640px) { .tts-cast-grid { grid-template-columns: 1fr; } }
 #tts-notice { margin: 14px 0; color: var(--gold); }
 #tab-dubbing input[type=number] { background: var(--field); border: 1px solid var(--border); padding: 8px 12px; border-radius: var(--small); }

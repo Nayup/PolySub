@@ -1,8 +1,8 @@
 import { restrictCloud } from "../../core/constants.js";
-import { isTooLate, mergeDubbing, resolveSlotVoice, speechProfile, speechSegment } from "../../core/dubbing.js";
+import { isRoleVoiceEnabled, isTooLate, mergeDubbing, resolveSlotVoice, speechProfile, speechSegment } from "../../core/dubbing.js";
 import { toSpeechBcp47 } from "../../core/language.js";
 import { MSG } from "../../core/messages.js";
-import { findNearestSubtitleIndex, findSubtitleIndex } from "../../core/parsers/timing.js";
+import { findNearestSubtitleIndex } from "../../core/parsers/timing.js";
 import { assignTrackSpeakers } from "../../core/speaker-diarization.js";
 import { stopLookupSpeech } from "../lookup/speech.js";
 import { createAudioMix } from "./audio-mix.js";
@@ -13,26 +13,26 @@ import {
   synthesizeFreeNeuralSlotBlob
 } from "./audio-player.js";
 import { transformAudioBlobsToClip } from "./pitch-shift.js";
-import { createVideoVoiceDetector } from "./voice-detector.js";
 
 export function createDubbingEngine({ store, sendBgMessage, notify, translate, isAdPlaying, warn, player = createAudioPlayer() }) {
   const state = store.dubbing;
   let config = mergeDubbing();
-  let video, mix, detector, epoch = 0, through = -1, stalled = false, ad = false;
+  let video, mix, epoch = 0, through = -1, stalled = false, ad = false;
   let timer, tailTimer, wakeAt = 0, retryAt = 0, lastTranslationCheck = 0, lastAwaitingCheck = 0;
   let failure = "";
   const inflight = new Set();
+  const inflightMeta = new Map();
   const clips = new Map();
   const systemDriverCache = new Map();
   const warned = new Set();
   const listeners = [];
 
   function clipId(slot, text) {
-    return config.speakerMode === "auto" ? `${slot || "N"}\0${text}` : text;
+    return isRoleVoiceEnabled(config.speakerMode) ? `${slot || "N"}\0${text}` : text;
   }
 
   function getCachedSystemDriver(lang, localOnly, slot) {
-    if (config.provider !== "system" || localOnly || config.speakerMode !== "auto" || !slot || slot === "N") {
+    if (config.provider !== "system" || localOnly || !isRoleVoiceEnabled(config.speakerMode) || !slot || slot === "N") {
       return "system";
     }
     if ((config["voice" + slot] || "").trim()) return "system";
@@ -49,7 +49,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
 
   function segmentRequests(segment, lang, localOnly) {
     if (!segment) return [];
-    const multi = config.speakerMode === "auto";
+    const multi = isRoleVoiceEnabled(config.speakerMode);
     const turns = multi && Array.isArray(segment.turns) && segment.turns.length >= 2 ? segment.turns : null;
 
     if (config.provider === "system") {
@@ -91,14 +91,15 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
   }
 
   function currentSpeakerPlan() {
-    if (config.speakerMode !== "auto") return null;
+    if (!isRoleVoiceEnabled(config.speakerMode)) return null;
     const subs = store.track.subtitles;
     if (!subs.length) return null;
+    store.setSpeakerMode?.(config.speakerMode);
     if (Array.isArray(store.track.speakerPlan) && store.track.speakerPlan.length === subs.length) {
       return store.track.speakerPlan;
     }
     if (typeof store.refreshSpeakerPlan === "function") return store.refreshSpeakerPlan();
-    return assignTrackSpeakers(subs, store.track.speakerOverrides, store.track.acousticSpeakers);
+    return assignTrackSpeakers(subs, store.track.speakerOverrides, store.track.acousticSpeakers, config.speakerMode);
   }
 
   function status(key = "") {
@@ -118,6 +119,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     }
     epoch++;
     inflight.clear();
+    inflightMeta.clear();
   }
 
   function stop() {
@@ -160,9 +162,10 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     }
   }
 
-  async function fetchClip(reqItem, lang) {
+  async function fetchClip(reqItem, lang, segIndex = -1) {
     const run = epoch;
     inflight.add(reqItem.key);
+    inflightMeta.set(reqItem.key, { index: segIndex, slot: reqItem.slot || "N" });
     try {
       if (reqItem.freeNeural) {
         const blob = await synthesizeFreeNeuralSlotBlob(reqItem.text, lang, reqItem.slot, sendBgMessage);
@@ -174,7 +177,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
 
       const profile = speechProfile(config, store.config.settings.targetLang);
       const payload = { type: MSG.DUBBING_SYNTHESIZE, epoch, profile, text: reqItem.text };
-      if (config.speakerMode === "auto") {
+      if (isRoleVoiceEnabled(config.speakerMode)) {
         payload.slot = reqItem.slot || "N";
         if (reqItem.turns) payload.turns = reqItem.turns;
       }
@@ -187,7 +190,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
 
       // If single-voice Local/ElevenLabs shares 1 voice ID across characters (`detuneCents !== 0`),
       // apply WSOLA constant-duration pitch shift so Male and Female characters sound genuinely distinct!
-      const resolved = config.speakerMode === "auto" ? resolveSlotVoice(config, lang, reqItem.slot) : null;
+      const resolved = isRoleVoiceEnabled(config.speakerMode) ? resolveSlotVoice(config, lang, reqItem.slot) : null;
       const semitones = resolved?.detuneCents ? (resolved.detuneCents / 100) * 2.8 : 0;
       const blob = Math.abs(semitones) >= 0.2
         ? await transformAudioBlobsToClip([{ audioBase64: result.audioBase64, mimeType: result.mime }], semitones)
@@ -210,6 +213,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     } finally {
       if (run === epoch) {
         inflight.delete(reqItem.key);
+        inflightMeta.delete(reqItem.key);
         schedule(0);
       }
     }
@@ -221,9 +225,9 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
   }
 
   function prefetch(index, ms, plan, lang, localOnly) {
-    const maxConcurrency = config.speakerMode === "auto" ? 2 : 1;
+    const maxConcurrency = isRoleVoiceEnabled(config.speakerMode) ? 2 : 1;
     if (inflight.size >= maxConcurrency || Date.now() < retryAt) return;
-    if (config.provider === "system" && (config.speakerMode !== "auto" || localOnly)) return;
+    if (config.provider === "system" && (!isRoleVoiceEnabled(config.speakerMode) || localOnly)) return;
     const ahead = config.provider === "local" ? 5 : 4;
     const future = index <= through || store.track.subtitles[index].startMs > ms;
     for (let i = Math.max(index, through + 1), n = future ? 1 : 0; n <= ahead && i < store.track.subtitles.length; n++) {
@@ -241,7 +245,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
       if (!segment || isTooLate(segment, ms)) continue;
       for (const reqItem of segmentRequests(segment, lang, localOnly)) {
         if (reqItem.pendingDriver || clips.has(reqItem.key) || inflight.has(reqItem.key)) continue;
-        fetchClip(reqItem, lang);
+        fetchClip(reqItem, lang, segment.index);
         return;
       }
     }
@@ -286,31 +290,11 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
       mix.finish();
       status(failure || "dub_ready");
     }
-    if (config.speakerMode === "auto" && ms >= subs[index].startMs) {
-      detector?.sample?.(index);
-    }
     const plan = currentSpeakerPlan();
     prefetch(index, ms, plan, lang, localOnly);
     if (player.segment || index <= through) return;
     if (ms < subs[index].startMs) {
-      if (config.speakerMode === "auto" && subs[index].startMs - ms <= 240) {
-        detector?.sample?.(index);
-      }
       if (!failure) status("dub_ready");
-      return;
-    }
-    if (
-      config.speakerMode === "auto" &&
-      config.provider === "system" &&
-      index > 0 &&
-      detector?.isActive &&
-      !detector.hasCueSample(index) &&
-      !subs[index].speakerMeta?.rawSpeaker &&
-      (subs[index].startMs - subs[index - 1].endMs >= 160) &&
-      ms - subs[index].startMs < 150 &&
-      subs[index].endMs - subs[index].startMs > 650
-    ) {
-      schedule(45);
       return;
     }
     const segment = segmentAt(index, plan);
@@ -367,9 +351,8 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
   function detach() {
     stop();
     for (const remove of listeners.splice(0)) remove();
-    detector?.destroy();
     mix?.destroy();
-    video = mix = detector = null;
+    video = mix = null;
     stalled = ad = false;
   }
 
@@ -378,23 +361,6 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     detach();
     if (!next) return;
     video = next;
-    detector = createVideoVoiceDetector(video, ({ index, slot, pair }) => {
-      if (config.speakerMode !== "auto" || typeof store.recordAcousticSpeaker !== "function") return;
-      const res = store.recordAcousticSpeaker(index, slot, pair);
-      if (res.changed) {
-        notify({ type: MSG.LT_POPUP_SPEAKERS, speakerSlots: res.speakerSlots });
-      }
-    });
-    detector.startSampling(() => {
-      if (!video || !store.track.subtitles.length) return -1;
-      const subs = store.track.subtitles;
-      const curMs = video.currentTime * 1000;
-      const exact = findSubtitleIndex(subs, curMs, store.playback.activeIndex);
-      if (exact !== -1) return exact;
-      const near = findNearestSubtitleIndex(subs, curMs, store.playback.activeIndex);
-      if (subs[near] && subs[near].startMs > curMs && subs[near].startMs - curMs <= 240) return near;
-      return -1;
-    });
     mix = createAudioMix(video, () => config, muted => {
       if (muted) { stop(); status("dub_muted"); }
       else schedule(0);
@@ -435,7 +401,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     listen(next, "waiting", () => { stalled = true; pause(); });
     listen(next, "ended", stop);
     listen(next, "emptied", () => { stalled = true; reset(); });
-    listen(next, "seeking", () => { detector?.resetCue(); reset(false); });
+    listen(next, "seeking", () => reset(false));
     listen(next, "seeked", () => {
       stalled = false;
       wakeAt = Date.now() + (store.playback.loopCurrent || config.provider === "system" ? 0 : 180);
@@ -477,6 +443,10 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     const old = config;
     config = next;
     systemDriverCache.clear();
+    const modeRes = store.setSpeakerMode?.(next.speakerMode);
+    if (modeRes?.changed) {
+      notify({ type: MSG.LT_POPUP_SPEAKERS, speakerSlots: modeRes.speakerSlots });
+    }
     if (!state.enabled) return;
     if (next.provider !== old.provider || next.endpoint !== old.endpoint || next.region !== old.region) {
       enable(false);
@@ -498,6 +468,46 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     }
   }
 
+  function syncPlanChanges({ replayActive = false, targetIndex = -1 } = {}) {
+    if (!state.enabled) return;
+    const plan = currentSpeakerPlan();
+
+    if (replayActive) {
+      const playingSeg = player.segment;
+      if (playingSeg) {
+        const fresh = segmentAt(playingSeg.index, plan);
+        const slotMismatch = !fresh || fresh.slot !== playingSeg.slot ||
+          JSON.stringify(fresh.turns || null) !== JSON.stringify(playingSeg.turns || null);
+        if (slotMismatch || (targetIndex >= playingSeg.index && targetIndex <= playingSeg.last)) {
+          player.stop();
+          mix?.restore();
+          through = Math.min(through, playingSeg.index - 1);
+        }
+      } else if (video && Number.isInteger(targetIndex) && targetIndex >= 0) {
+        const curIdx = findNearestSubtitleIndex(store.track.subtitles, video.currentTime * 1000);
+        if (curIdx === targetIndex && through >= targetIndex) {
+          through = targetIndex - 1;
+        }
+      }
+      abort();
+      schedule(0);
+      return;
+    }
+
+    // Abort stale background prefetches if their cue's assigned speaker slot changed
+    let hasStaleInflight = false;
+    if (plan && inflightMeta.size > 0) {
+      for (const meta of inflightMeta.values()) {
+        if (meta.index >= 0 && (plan[meta.index]?.slot || "N") !== meta.slot) {
+          hasStaleInflight = true;
+          break;
+        }
+      }
+    }
+    if (hasStaleInflight) abort();
+    schedule(0);
+  }
+
   return {
     enable,
     attach,
@@ -505,11 +515,7 @@ export function createDubbingEngine({ store, sendBgMessage, notify, translate, i
     reset,
     detach,
     wake: () => schedule(0),
-    onSpeakersUpdated: () => {
-      if (state.enabled) {
-        abort();
-        schedule(0);
-      }
-    }
+    onPlanRefreshed: () => syncPlanChanges({ replayActive: false }),
+    onSpeakersUpdated: (targetIndex = -1) => syncPlanChanges({ replayActive: true, targetIndex })
   };
 }

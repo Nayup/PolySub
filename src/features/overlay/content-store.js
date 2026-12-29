@@ -5,7 +5,7 @@ import {
   mergeSettings
 } from "../../core/constants.js";
 import { stripSecretSettings } from "../../core/backup.js";
-import { SPEAKER_SLOTS, assignTrackSpeakers, normalizeSpeakerKey } from "../../core/speaker-diarization.js";
+import { SPEAKER_MODES, SPEAKER_SLOTS, assignTrackSpeakers, normalizeSpeakerKey } from "../../core/speaker-diarization.js";
 import { translationConfigKey } from "../../core/translator-utils.js";
 
 export function needsRetranslate(oldS, newS) {
@@ -45,8 +45,9 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     isLrclibActive: false,
     lrcOffsetMs: 0,
     autoOffsetMs: 0,
+    speakerMode: "auto",
     speakerOverrides: {},
-    acousticSpeakers: { slots: {}, pair: [] },
+    acousticSpeakers: { slots: {}, pair: [], liveAudio: false },
     speakerPlan: []
   };
 
@@ -191,8 +192,10 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     track.exportReview = null;
     track.subtitles = subs;
     track.speakerOverrides = {};
-    track.acousticSpeakers = { slots: {}, pair: [] };
-    track.speakerPlan = subs.length ? assignTrackSpeakers(subs, track.speakerOverrides, track.acousticSpeakers) : [];
+    track.acousticSpeakers = { slots: {}, pair: [], liveAudio: Boolean(track.acousticSpeakers?.liveAudio) };
+    track.speakerPlan = subs.length
+      ? assignTrackSpeakers(subs, track.speakerOverrides, track.acousticSpeakers, track.speakerMode)
+      : [];
     playback.activeIndex = -1;
     playback.pausedAtIndex = -1;
     if (lang !== undefined) track.currentLang = lang;
@@ -200,24 +203,75 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
 
   function refreshSpeakerPlan() {
     track.speakerPlan = track.subtitles.length
-      ? assignTrackSpeakers(track.subtitles, track.speakerOverrides, track.acousticSpeakers)
+      ? assignTrackSpeakers(track.subtitles, track.speakerOverrides, track.acousticSpeakers, track.speakerMode)
       : [];
     return track.speakerPlan;
   }
 
-  function recordAcousticSpeaker(index, slot, pair = []) {
+  function setSpeakerMode(mode) {
+    const next = SPEAKER_MODES.includes(mode) ? mode : "auto";
+    if (track.speakerMode === next) return { changed: false, speakerSlots: track.speakerPlan.map(p => p.slot) };
+    const prevSlots = track.speakerPlan.map(p => p.slot);
+    track.speakerMode = next;
+    refreshSpeakerPlan();
+    const nextSlots = track.speakerPlan.map(p => p.slot);
+    const changed = nextSlots.length !== prevSlots.length || nextSlots.some((s, k) => s !== prevSlots[k]);
+    return { changed, speakerSlots: nextSlots };
+  }
+
+  function setAcousticLive(active) {
+    const next = Boolean(active);
+    if (track.acousticSpeakers.liveAudio === next) return;
+    track.acousticSpeakers.liveAudio = next;
+    if (track.subtitles.length) refreshSpeakerPlan();
+  }
+
+  function recordAcousticSpeaker(index, slot, _pair = []) {
     if (!Number.isInteger(index) || index < 0 || index >= track.subtitles.length || !SPEAKER_SLOTS.includes(slot)) {
       return { changed: false };
     }
+    // Never overwrite an explicit manual cue override with acoustic guesses
+    if (track.speakerOverrides["cue:" + index]) return { changed: false };
+
+    const prevSlots = track.speakerPlan.map(p => p.slot);
     const prevSlot = track.acousticSpeakers.slots[index];
-    const prevPair = track.acousticSpeakers.pair;
-    const nextPair = Array.isArray(pair) && pair.length > prevPair.length ? [...pair] : prevPair;
-    const pairChanged = nextPair.length !== prevPair.length || nextPair.some((s, k) => s !== prevPair[k]);
-    if (prevSlot === slot && !pairChanged) return { changed: false };
     track.acousticSpeakers.slots[index] = slot;
-    if (pairChanged) track.acousticSpeakers.pair = nextPair;
+
+    // Count cues per detected slot
+    const counts = new Map();
+    let totalCues = 0;
+    for (const sl of Object.values(track.acousticSpeakers.slots)) {
+      if (sl && sl !== "N") {
+        totalCues++;
+        counts.set(sl, (counts.get(sl) || 0) + 1);
+      }
+    }
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    let confirmedPair = [];
+    if (ranked.length >= 2) {
+      const [firstSlot, firstCnt] = ranked[0];
+      const [secondSlot, secondCnt] = ranked[1];
+      const crossGender = firstSlot[0] !== secondSlot[0];
+      // Cross-gender (Man + Woman) at video start can confirm on 1+1 cues;
+      // Same-gender (Man 1 + Man 2) or longer streams require >= 2 cues each so a single expressive teacher never splits!
+      const minSecond = (crossGender && totalCues <= 3) ? 1 : 2;
+      const notTinyOutlier = totalCues < 6 || (secondCnt / totalCues) >= 0.15 || secondCnt >= 3;
+      if (firstCnt >= 1 && secondCnt >= minSecond && notTinyOutlier) {
+        confirmedPair = [firstSlot, secondSlot];
+      }
+    }
+
+    const nextPair = confirmedPair.length >= 2 ? confirmedPair : [];
+    const prevPair = track.acousticSpeakers.pair;
+    const pairChanged = nextPair.length !== prevPair.length || nextPair.some((s, k) => s !== prevPair[k]);
+    if (prevSlot === slot && !pairChanged && prevSlots.length === track.subtitles.length) {
+      return { changed: false };
+    }
+    track.acousticSpeakers.pair = nextPair;
     refreshSpeakerPlan();
-    return { changed: true, speakerSlots: track.speakerPlan.map(p => p.slot) };
+    const nextSlots = track.speakerPlan.map(p => p.slot);
+    const planChanged = nextSlots.length !== prevSlots.length || nextSlots.some((s, k) => s !== prevSlots[k]);
+    return { changed: planChanged, speakerSlots: nextSlots };
   }
 
   function setSpeakerOverride(index, requestedSlot = "") {
@@ -234,6 +288,14 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
       track.speakerOverrides["name:" + namedKey] = nextSlot;
     } else {
       track.speakerOverrides["cue:" + index] = nextSlot;
+      // Clear conflicting acoustic guesses from this cue forward so manual correction propagates cleanly
+      for (let k = index; k < track.subtitles.length; k++) {
+        if (k > index && (track.speakerOverrides["cue:" + k] || track.subtitles[k]?.speakerMeta?.speakerTurn)) break;
+        delete track.acousticSpeakers.slots[k];
+      }
+      if (nextSlot === "N") {
+        track.acousticSpeakers.pair = [];
+      }
     }
     refreshSpeakerPlan();
     return { slot: nextSlot, speakerSlots: track.speakerPlan.map(p => p.slot) };
@@ -312,6 +374,8 @@ export function createContentStore({ defaultLang = "auto", ready = true, getVide
     setEnabled,
     setSubtitles,
     refreshSpeakerPlan,
+    setSpeakerMode,
+    setAcousticLive,
     recordAcousticSpeaker,
     setSpeakerOverride,
     resetTrackState,

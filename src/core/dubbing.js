@@ -8,7 +8,11 @@ import {
   startsWithContinuationEllipsis
 } from "./parsers/sentence-segmenter.js";
 import { stripSpeakerPrefix } from "./parsers/speaker-markers.js";
-import { SPEAKER_SLOTS, splitTranslatedDialogueTurns } from "./speaker-diarization.js";
+import { SPEAKER_MODES, SPEAKER_SLOTS, splitTranslatedDialogueTurns } from "./speaker-diarization.js";
+
+export function isRoleVoiceEnabled(speakerMode) {
+  return Boolean(speakerMode && speakerMode !== "off");
+}
 
 export const DEFAULT_DUBBING = Object.freeze({
   provider: "system", mode: "overlay", volume: 100, duck: 20, idle: 100,
@@ -21,7 +25,7 @@ export const CLOUD_VOICES = ["google-tts", "azure", "openai", "elevenlabs"];
 const choices = {
   provider: ["system", "local", ...CLOUD_VOICES],
   mode: ["overlay", "replace", "custom"],
-  speakerMode: ["off", "auto"]
+  speakerMode: [...SPEAKER_MODES]
 };
 const ranges = {
   volume: [0, 150], duck: [0, 100], idle: [0, 100], speed: [0.5, 2],
@@ -134,6 +138,90 @@ const OPENAI_CAST_PRESETS = {
   F2: "shimmer"
 };
 
+const BAMBU_CAST_PRESETS = {
+  M1: "vi_nam1_bac",
+  F1: "vi_nu2_bac",
+  M2: "vi_nam10_bac",
+  F2: "vi_nu6_nam"
+};
+
+const KOKORO_CAST_PRESETS = {
+  M1: "am_adam",
+  F1: "af_heart",
+  M2: "am_michael",
+  F2: "af_bella"
+};
+
+const BAMBU_VOICE_HINT_RE = /^(?:vi_(?:nu|nam)\d+_(?:bac|nam)|an nhiên|nhật minh|hoàng long|bảo ngọc|khánh linh|tường vy|gia huy|thanh phong|anh khoa|tuấn kiệt)$/iu;
+const KOKORO_VOICE_HINT_RE = /^[abefhipjz][fm]_[a-z0-9_]+$/i;
+
+export const BAMBU_VOICE_CATALOG = Object.freeze([
+  { id: "vi_nu2_bac", name: "An Nhiên", gender: "female", region: "Miền Bắc", lang: "vi-VN", slotHint: "F1" },
+  { id: "vi_nam1_bac", name: "Nhật Minh", gender: "male", region: "Miền Bắc", lang: "vi-VN", slotHint: "M1" },
+  { id: "vi_nam10_bac", name: "Hoàng Long", gender: "male", region: "Miền Bắc", lang: "vi-VN", slotHint: "M2" },
+  { id: "vi_nu1_bac", name: "Bảo Ngọc", gender: "female", region: "Miền Bắc", lang: "vi-VN", slotHint: "" },
+  { id: "vi_nu4_bac", name: "Khánh Linh", gender: "female", region: "Miền Bắc", lang: "vi-VN", slotHint: "" },
+  { id: "vi_nu6_nam", name: "Tường Vy", gender: "female", region: "Miền Nam", lang: "vi-VN", slotHint: "F2" },
+  { id: "vi_nam2_bac", name: "Gia Huy", gender: "male", region: "Miền Bắc", lang: "vi-VN", slotHint: "" },
+  { id: "vi_nam4_bac", name: "Thanh Phong", gender: "male", region: "Miền Bắc", lang: "vi-VN", slotHint: "" },
+  { id: "vi_nam7_nam", name: "Anh Khoa", gender: "male", region: "Miền Nam", lang: "vi-VN", slotHint: "" },
+  { id: "vi_nam8_nam", name: "Tuấn Kiệt", gender: "male", region: "Miền Nam", lang: "vi-VN", slotHint: "" }
+]);
+
+const OPENAI_VOICE_CATALOG = Object.freeze([
+  { id: "alloy", name: "Alloy", gender: "neutral", region: "OpenAI", slotHint: "N" },
+  { id: "nova", name: "Nova", gender: "female", region: "OpenAI", slotHint: "F1" },
+  { id: "onyx", name: "Onyx", gender: "male", region: "OpenAI", slotHint: "M1" },
+  { id: "shimmer", name: "Shimmer", gender: "female", region: "OpenAI", slotHint: "F2" },
+  { id: "echo", name: "Echo", gender: "male", region: "OpenAI", slotHint: "M2" },
+  { id: "coral", name: "Coral", gender: "female", region: "OpenAI", slotHint: "" },
+  { id: "sage", name: "Sage", gender: "female", region: "OpenAI", slotHint: "" },
+  { id: "ash", name: "Ash", gender: "male", region: "OpenAI", slotHint: "" },
+  { id: "fable", name: "Fable", gender: "neutral", region: "OpenAI", slotHint: "" }
+]);
+
+export function getBuiltinVoiceCatalog(provider, bcp47Lang = "vi-VN") {
+  const lang = bcp47Lang || "vi-VN";
+  if (provider === "local") return [...BAMBU_VOICE_CATALOG];
+  if (provider === "openai") return [...OPENAI_VOICE_CATALOG];
+  if (provider === "azure") {
+    const table = AZURE_CAST_PRESETS[lang] || AZURE_CAST_PRESETS["vi-VN"];
+    const seen = new Set();
+    const out = [];
+    for (const [slot, item] of Object.entries(table || {})) {
+      if (!item?.voice || seen.has(item.voice)) continue;
+      seen.add(item.voice);
+      const shortName = item.voice.split("-").slice(2).join("-").replace(/Neural$/i, "");
+      out.push({
+        id: item.voice,
+        name: shortName || item.voice,
+        gender: slot.startsWith("M") ? "male" : slot.startsWith("F") ? "female" : "neutral",
+        region: lang,
+        slotHint: slot === "N" ? "" : slot
+      });
+    }
+    return out;
+  }
+  if (provider === "google-tts") {
+    const table = GOOGLE_CAST_PRESETS[lang] || GOOGLE_CAST_PRESETS["vi-VN"];
+    const seen = new Set();
+    const out = [];
+    for (const [slot, item] of Object.entries(table || {})) {
+      if (!item?.voice || seen.has(item.voice)) continue;
+      seen.add(item.voice);
+      out.push({
+        id: item.voice,
+        name: item.voice.split("-").slice(2).join("-") || item.voice,
+        gender: slot.startsWith("M") ? "male" : slot.startsWith("F") ? "female" : "neutral",
+        region: lang,
+        slotHint: slot === "N" ? "" : slot
+      });
+    }
+    return out;
+  }
+  return [];
+}
+
 const SYSTEM_UTTER_PITCH = { N: 1, M1: 0.88, F1: 1.12, M2: 0.8, F2: 1.2 };
 const FALLBACK_DETUNE_CENTS = { N: 0, M1: -85, F1: 85, M2: -145, F2: 145 };
 
@@ -186,7 +274,7 @@ export function ttsOrigins(config) {
 
 export function resolveSlotVoice(config, bcp47Lang, rawSlot = "N") {
   const slot = SPEAKER_SLOTS.includes(rawSlot) ? rawSlot : "N";
-  const multi = config.speakerMode === "auto";
+  const multi = isRoleVoiceEnabled(config.speakerMode);
   const explicitSlotVoice = multi && slot !== "N" ? (config["voice" + slot] || "").trim() : "";
   const baseVoice = (config.voice || "").trim();
   const lang = bcp47Lang || "en-US";
@@ -280,7 +368,38 @@ export function resolveSlotVoice(config, bcp47Lang, rawSlot = "N") {
         detuneCents: 0,
         utterPitch: 1
       };
-    case "local":
+    case "local": {
+      const modelStr = (config.model || "").trim();
+      const isBambu = /^bambu/i.test(modelStr) || BAMBU_VOICE_HINT_RE.test(baseVoice);
+      const isKokoro = !isBambu && (/^kokoro/i.test(modelStr) || KOKORO_VOICE_HINT_RE.test(baseVoice));
+      const autoLocalVoice = isBambu
+        ? BAMBU_CAST_PRESETS[slot]
+        : isKokoro
+          ? KOKORO_CAST_PRESETS[slot]
+          : "";
+      if (autoLocalVoice) {
+        return {
+          slot,
+          voice: autoLocalVoice,
+          gender,
+          pitchPct: 0,
+          ratePct: 0,
+          pitchSemi: 0,
+          detuneCents: 0,
+          utterPitch: 1
+        };
+      }
+      return {
+        slot,
+        voice: baseVoice,
+        gender,
+        pitchPct: 0,
+        ratePct: 0,
+        pitchSemi: 0,
+        detuneCents: FALLBACK_DETUNE_CENTS[slot] || 0,
+        utterPitch: 1
+      };
+    }
     case "elevenlabs":
       return {
         slot,
@@ -320,7 +439,7 @@ export function castPlaceholder(provider, bcp47Lang, slot) {
 export function speechProfile(config, target) {
   const { provider, voice, model, region, endpoint, speed, speakerMode, voiceM1, voiceF1, voiceM2, voiceF2 } = config;
   const base = [provider, voice, model, region, endpoint, speed, toSpeechBcp47(target)];
-  if (speakerMode === "auto") base.push(speakerMode, voiceM1, voiceF1, voiceM2, voiceF2);
+  if (isRoleVoiceEnabled(speakerMode)) base.push(speakerMode, voiceM1, voiceF1, voiceM2, voiceF2);
   return JSON.stringify(base);
 }
 

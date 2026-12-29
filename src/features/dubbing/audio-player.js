@@ -1,6 +1,6 @@
 import { MSG } from "../../core/messages.js";
 import { pickBestSpeechVoice, waitForVoices } from "../lookup/speech.js";
-import { fitRate, isTooLate, resolveSlotVoice } from "../../core/dubbing.js";
+import { fitRate, isRoleVoiceEnabled, isTooLate, resolveSlotVoice } from "../../core/dubbing.js";
 import { splitFreeTtsChunks, transformAudioBlobsToClip } from "./pitch-shift.js";
 
 // Chrome's built-in desktop "Google <lang>" network voices are female except "Google UK English Male".
@@ -65,7 +65,7 @@ function partitionGenderPools(pool) {
  * so Male and Female characters have truly distinct voices (e.g. Windows vi-VN only has Microsoft An Male).
  */
 export async function resolveSystemSlotDriver(lang, cfg, localOnly, slot = "N") {
-  if (cfg?.provider !== "system" || localOnly || cfg?.speakerMode !== "auto" || !slot || slot === "N") {
+  if (cfg?.provider !== "system" || localOnly || !isRoleVoiceEnabled(cfg?.speakerMode) || !slot || slot === "N") {
     return { driver: "system", semitones: 0 };
   }
   const explicitName = (cfg["voice" + slot] || "").trim();
@@ -145,7 +145,7 @@ function buildSystemVoiceCast(pool) {
 }
 
 export async function selectSlotSystemVoice(lang, cfg, localOnly, slot = "N") {
-  const multi = cfg?.speakerMode === "auto" && slot && slot !== "N";
+  const multi = isRoleVoiceEnabled(cfg?.speakerMode) && slot && slot !== "N";
   if (!multi) {
     const voice = await selectVoice(lang, cfg?.provider === "system" ? cfg.voice : "", localOnly);
     return { voice, pitch: 1, rateMul: 1 };

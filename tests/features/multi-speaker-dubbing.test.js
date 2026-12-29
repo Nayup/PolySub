@@ -3,8 +3,9 @@ const assert = require("node:assert/strict");
 const { parseJson3Events, parseSrtOrVtt, parseBiliSubtitleJson, segmentSemanticCues } = require("../../src/core/parsers/index.js");
 const { assignTrackSpeakers } = require("../../src/core/speaker-diarization.js");
 const { mergeDubbing, resolveSlotVoice, slotSpeechProfile, speechProfile, speechSegment } = require("../../src/core/dubbing.js");
-const { speechRequest } = require("../../src/providers/tts/registry.js");
+const { speechRequest, testLocal } = require("../../src/providers/tts/registry.js");
 const { createSpeechGateway } = require("../../src/features/dubbing/gateway.js");
+const { createDubbingEngine } = require("../../src/features/dubbing/dubbing-engine.js");
 const { resolveSystemSlotDriver, selectSlotSystemVoice, synthesizeFreeNeuralSlotBlob } = require("../../src/features/dubbing/audio-player.js");
 const { encodeMonoWavBlob, pitchShiftSamples, splitFreeTtsChunks } = require("../../src/features/dubbing/pitch-shift.js");
 const { estimateVoiceFeatures, createVoiceClusterTracker } = require("../../src/features/dubbing/voice-detector.js");
@@ -307,24 +308,36 @@ test("Acoustic 2-voice pitch & timbre detector separates Male+Female and Male1+M
   assert.deepEqual(new Set(rM2.pair), new Set(["M1", "M2"]));
 });
 
-test("Unlabelled YouTube ASR 2-person conversation automatically alternates voices from turn cues and acoustic observations", () => {
+test("Safe auto mode keeps unlabelled YouTube tracks steady (ignoring wpWinPosId & >>), while duet presets alternate cleanly", () => {
   const asrConversation = [
-    { startMs: 0, endMs: 2800, text: "what made you decide to build this open source tool", trans: "Điều gì khiến bạn quyết định xây dựng công cụ mã nguồn mở này" },
-    { startMs: 3200, endMs: 6400, text: "well i started building it when i struggled with foreign lectures", trans: "Thực ra tôi bắt đầu làm nó khi gặp khó khăn với bài giảng ngoại ngữ" },
-    { startMs: 6800, endMs: 9200, text: "do you think students will use it every day", trans: "Bạn có nghĩ sinh viên sẽ dùng nó mỗi ngày không" },
-    { startMs: 9600, endMs: 12500, text: "yeah definitely because it works right inside the browser", trans: "Vâng chắc chắn rồi vì nó chạy ngay trong trình duyệt" }
+    { startMs: 0, endMs: 2800, text: "what made you decide to build this open source tool", trans: "Điều gì khiến bạn quyết định xây dựng công cụ mã nguồn mở này", speakerMeta: { winPosId: 1 } },
+    { startMs: 3200, endMs: 6400, text: "well i started building it when i struggled with foreign lectures", trans: "Thực ra tôi bắt đầu làm nó khi gặp khó khăn với bài giảng ngoại ngữ", speakerMeta: { winPosId: 2, speakerTurn: true } },
+    { startMs: 6800, endMs: 9200, text: "do you think students will use it every day", trans: "Bạn có nghĩ sinh viên sẽ dùng nó mỗi ngày không", speakerMeta: { winPosId: 1, speakerTurn: true } },
+    { startMs: 9600, endMs: 12500, text: "yeah definitely because it works right inside the browser", trans: "Vâng chắc chắn rồi vì nó chạy ngay trong trình duyệt", speakerMeta: { winPosId: 2, speakerTurn: true } }
   ];
-  const plan = assignTrackSpeakers(asrConversation);
-  assert.equal(plan[0].slot, "M1");
-  assert.equal(plan[1].slot, "F1");
-  assert.equal(plan[2].slot, "M1");
-  assert.equal(plan[3].slot, "F1");
 
-  // When acoustic detector observes two male speakers M1 & M2 on cues 0 and 1, upcoming turns alternate M1 <-> M2!
+  // 1. Default "auto" mode NEVER jumps voices on untagged YouTube tracks (even with wpWinPosId 1/2, >>, and Q&A!)
+  const safeAutoPlan = assignTrackSpeakers(asrConversation, null, null, "auto");
+  assert.deepEqual(safeAutoPlan.map(p => p.slot), ["N", "N", "N", "N"]);
+
+  // 2. Fixed single-gender modes lock 100% of cues to M1 or F1
+  assert.deepEqual(assignTrackSpeakers(asrConversation, null, null, "male").map(p => p.slot), ["M1", "M1", "M1", "M1"]);
+  assert.deepEqual(assignTrackSpeakers(asrConversation, null, null, "female").map(p => p.slot), ["F1", "F1", "F1", "F1"]);
+
+  // 3. Explicit "duet-mf" preset alternates Male 1 <-> Female 1
+  assert.deepEqual(assignTrackSpeakers(asrConversation, null, null, "duet-mf").map(p => p.slot), ["M1", "F1", "M1", "F1"]);
+
+  // 4. Explicit "duet-mm" preset (for 2-Man videos like Bf_I-B4WPts) alternates Male 1 <-> Male 2 with ZERO Female voices!
+  assert.deepEqual(assignTrackSpeakers(asrConversation, null, null, "duet-mm").map(p => p.slot), ["M1", "M2", "M1", "M2"]);
+
+  // 5. Explicit "duet-ff" preset alternates Female 1 <-> Female 2 with ZERO Male voices!
+  assert.deepEqual(assignTrackSpeakers(asrConversation, null, null, "duet-ff").map(p => p.slot), ["F1", "F2", "F1", "F2"]);
+
+  // 6. Confirmed 2-voice acoustic data still alternates M1 <-> M2 in "auto" mode
   const acousticPlan = assignTrackSpeakers(asrConversation, null, {
     slots: { 0: "M1", 1: "M2" },
     pair: ["M1", "M2"]
-  });
+  }, "auto");
   assert.deepEqual(acousticPlan.map(p => p.slot), ["M1", "M2", "M1", "M2"]);
 });
 
@@ -390,4 +403,191 @@ test("WSOLA constant-duration pitch shifter genuinely shifts voice F0 in semiton
   assert.equal(wav.type, "audio/wav");
   assert.equal(wav.size, 44 + len * 2);
   assert.equal(splitFreeTtsChunks("Câu một. Câu hai.", 10).length, 2);
+});
+
+test("Single-speaker monologue with rhetorical questions, fillers, and you/I shifts never flips between Male and Female", () => {
+  const vlogMonologue = [
+    { startMs: 0, endMs: 3000, text: "It's extremely loud. You hear car horns all around.", trans: "Nó cực kỳ ồn ào. Bạn nghe thấy tiếng còi xe khắp nơi." },
+    { startMs: 3400, endMs: 6500, text: "Otherwise you take a taxi and wait at a stop light.", trans: "Nếu không thì bạn phải bắt taxi và đợi đèn đỏ." },
+    { startMs: 6900, endMs: 9800, text: "Well, I usually walk everywhere in Manhattan.", trans: "Thực ra, tôi thường đi bộ khắp nơi ở Manhattan." },
+    { startMs: 10200, endMs: 12800, text: "Isn't this street view amazing?", trans: "Khung cảnh đường phố này chẳng phải rất tuyệt sao?" },
+    { startMs: 13200, endMs: 16000, text: "Okay, let's head over to Central Park next.", trans: "Được rồi, tiếp theo hãy đi sang Công viên Trung tâm." },
+    { startMs: 16400, endMs: 19200, text: "Actually, it takes only ten minutes on foot.", trans: "Thật ra, đi bộ chỉ mất mười phút thôi." },
+    { startMs: 19600, endMs: 22400, text: "I love filming walking tours here.", trans: "Tôi rất thích quay video đi bộ ở đây." },
+    { startMs: 22800, endMs: 25500, text: "Right, see you in the next block.", trans: "Rồi, hẹn gặp bạn ở dãy phố tiếp theo." },
+    { startMs: 26000, endMs: 29000, text: "Thanks for watching today's video.", trans: "Cảm ơn bạn đã xem video hôm nay." }
+  ];
+
+  const plan = assignTrackSpeakers(vlogMonologue);
+  assert.deepEqual(new Set(plan.map(p => p.slot)), new Set(["N"]), "Monologue must stay on one steady voice without M1/F1 alternation");
+
+  // Even if 1 noisy street-sound cue reports F1 while 3 cues confirm M1, store does not lock a fake 2-speaker pair
+  const store = createContentStore({ getVideoId: () => "nyc-walk" });
+  store.setSubtitles(vlogMonologue, { lang: "en", selection: store.beginSelection("file") });
+  store.recordAcousticSpeaker(0, "M1", ["M1"]);
+  store.recordAcousticSpeaker(1, "M1", ["M1"]);
+  store.recordAcousticSpeaker(2, "M1", ["M1"]);
+  store.recordAcousticSpeaker(3, "F1", ["M1", "F1"]); // 1-cue car horn / pitch spike outlier
+  assert.deepEqual(store.track.acousticSpeakers.pair, [], "1-cue outlier must not lock a global 2-speaker pair");
+  assert.ok(store.track.speakerPlan.every(p => p.slot !== "F1"), "Outlier F1 must not flip single-speaker video to Female");
+});
+
+test("Expressive male pitch rise (120Hz -> 165Hz) stays Male instead of misclassifying as Female F1", () => {
+  const tracker = createVoiceClusterTracker();
+  tracker.observe({ f0: 120, clarity: 0.85, timbre: -0.4 });
+  const r1 = tracker.observe({ f0: 122, clarity: 0.85, timbre: -0.4 });
+  assert.equal(r1.slot, "M1");
+
+  // Excited male emphasis at 165 Hz (< 172 Hz male ceiling)
+  tracker.resetTurnWindow();
+  tracker.observe({ f0: 165, clarity: 0.85, timbre: 0.9 });
+  tracker.observe({ f0: 166, clarity: 0.85, timbre: 0.9 });
+  const r2 = tracker.observe({ f0: 165, clarity: 0.85, timbre: 0.9 });
+  assert.ok(r2.slot.startsWith("M"), `Expected Male slot for 165Hz male emphasis, got ${r2.slot}`);
+});
+
+test("Manual speaker override immediately replays active cue with new voice and aborts stale wrong-slot prefetches", async () => {
+  const store = createContentStore({ getVideoId: () => "live-override" });
+  store.applyStoredAppearance({ showOrig: true, showTrans: true, showPhonetic: false });
+  const subs = [
+    { startMs: 0, endMs: 2500, text: "[John]: Hello there.", trans: "Xin chào.", speakerMeta: { rawSpeaker: "John", speakerTurn: true } },
+    { startMs: 2700, endMs: 5200, text: "[Sarah]: Hi John!", trans: "Chào John!", speakerMeta: { rawSpeaker: "Sarah", speakerTurn: true } }
+  ];
+  store.setSubtitles(subs, { lang: "en", selection: store.beginSelection("file") });
+  const v = store.playback.videoEl = Object.assign(new EventTarget(), {
+    volume: 0.8, muted: false, currentTime: 0.2, playbackRate: 1, paused: false
+  });
+
+  const playedSlots = [];
+  let activeSeg = null;
+  const player = {
+    stop() { activeSeg = null; },
+    destroy() {},
+    unlock() {},
+    get segment() { return activeSeg; },
+    play(args) {
+      playedSlots.push(args.segment.slot);
+      activeSeg = args.segment;
+      args.onStart();
+    }
+  };
+
+  const bgMessages = [];
+  const engine = createDubbingEngine({
+    store,
+    player,
+    notify() {},
+    translate() {},
+    sendBgMessage: async m => {
+      bgMessages.push(m);
+      return { success: true, audioBase64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=", mime: "audio/wav" };
+    }
+  });
+
+  const savedSynth = global.speechSynthesis;
+  global.speechSynthesis = {
+    getVoices: () => [
+      { name: "Microsoft NamMinh Online (Natural)", lang: "vi-VN", localService: true },
+      { name: "Microsoft HoaiMy Online (Natural)", lang: "vi-VN", localService: true }
+    ]
+  };
+  try {
+    engine.enable(true); // system provider, speakerMode: "auto"
+    v.dispatchEvent(new Event("timeupdate"));
+    await new Promise(r => setTimeout(r, 20));
+    v.dispatchEvent(new Event("timeupdate"));
+    assert.deepEqual(playedSlots, ["M1"]);
+
+    // User clicks speaker chip on cue 0 to switch John from M1 -> F1 while cue 0 is actively playing
+    const updated = store.setSpeakerOverride(0, "F1");
+    assert.equal(updated.slot, "F1");
+    engine.onSpeakersUpdated(0);
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(playedSlots, ["M1", "F1"], "Active cue must immediately stop old voice and replay with updated voice");
+  } finally {
+    engine.enable(false);
+    global.speechSynthesis = savedSynth;
+  }
+});
+
+test("testLocal discovers recommended multi-speaker slots from /v1/voices when supported", async t => {
+  const cfg = mergeDubbing({ provider: "local", endpoint: "http://127.0.0.1:8000/v1/audio/speech" });
+  t.mock.method(global, "fetch", async url => {
+    if (url.endsWith("/v1/models")) {
+      return Response.json({ object: "list", data: [{ id: "bambu" }] });
+    }
+    if (url.endsWith("/v1/voices")) {
+      return Response.json({
+        recommended_slots: { N: "vi_nu2_bac", M1: "vi_nam1_bac", F1: "vi_nu2_bac", M2: "vi_nam10_bac", F2: "vi_nu1_bac" }
+      });
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const info = await testLocal(cfg);
+  assert.equal(info.modelId, "bambu");
+  assert.equal(info.recommendedSlots.M1, "vi_nam1_bac");
+  assert.equal(info.recommendedSlots.F1, "vi_nu2_bac");
+});
+
+test("Lapel-mic bass-attenuated 115Hz male voice does not octave-double to 230Hz Female F1", () => {
+  const sampleRate = 48000;
+  const n = 2048;
+  const f0 = 115; // Male baritone on outdoor lapel mic with wind low-cut filter
+  const buf = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate;
+    const w = 2 * Math.PI * f0 * t;
+    // Weak fundamental (0.18), strong 2nd harmonic at 230Hz (1.0), plus odd 3rd harmonic at 345Hz (0.45)
+    buf[i] = 0.18 * Math.sin(w) + 1.0 * Math.sin(2 * w) + 0.45 * Math.sin(3 * w) + 0.25 * Math.sin(4 * w);
+  }
+  const feat = estimateVoiceFeatures(buf, sampleRate);
+  assert.ok(feat && feat.f0 > 105 && feat.f0 < 125, `Expected ~115Hz male F0 (not 230Hz octave double), got ${feat?.f0}`);
+});
+
+test("Two-male conversation (Bf_I-B4WPts style) never assigns Female F1 and local Bambu auto-maps M1/M2 to real male voices", () => {
+  const londonWalk = [
+    { startMs: 0, endMs: 3000, text: "So Sam, how long have you lived near Big Ben?", trans: "Vậy Sam này, bạn sống gần Big Ben bao lâu rồi?", speakerMeta: { speakerTurn: true } },
+    { startMs: 3300, endMs: 6500, text: "Well, I moved to London about five years ago.", trans: "Thực ra tôi chuyển tới London khoảng năm năm trước.", speakerMeta: { speakerTurn: true } },
+    { startMs: 6800, endMs: 9600, text: "Do you enjoy teaching British English online?", trans: "Bạn có thích dạy tiếng Anh Anh trực tuyến không?", speakerMeta: { speakerTurn: true } },
+    { startMs: 9900, endMs: 13000, text: "Yeah definitely, I love helping learners speak naturally.", trans: "Vâng chắc chắn rồi, tôi rất thích giúp người học nói tự nhiên.", speakerMeta: { speakerTurn: true } }
+  ];
+
+  // Switching store speakerMode live between "auto", "male", and "duet-mm" updates the plan deterministically
+  const store = createContentStore({ getVideoId: () => "london-walk" });
+  store.setSubtitles(londonWalk, { lang: "en", selection: store.beginSelection("youtube") });
+  assert.deepEqual(store.track.speakerPlan.map(p => p.slot), ["N", "N", "N", "N"]);
+  assert.deepEqual(store.setSpeakerMode("male").speakerSlots, ["M1", "M1", "M1", "M1"]);
+  assert.deepEqual(store.setSpeakerMode("duet-mm").speakerSlots, ["M1", "M2", "M1", "M2"]);
+
+  // Even if user only configured `voice: "vi_nu2_bac"` (Female) in Local TTS and left voiceM1..F2 empty,
+  // M1 and M2 automatically resolve to real Bambu Male voices with zero pitch warping!
+  const localBambu = mergeDubbing({ provider: "local", model: "bambu", voice: "vi_nu2_bac", speakerMode: "duet-mm" });
+  const m1Resolved = resolveSlotVoice(localBambu, "vi-VN", "M1");
+  const m2Resolved = resolveSlotVoice(localBambu, "vi-VN", "M2");
+  assert.equal(m1Resolved.voice, "vi_nam1_bac");
+  assert.equal(m2Resolved.voice, "vi_nam10_bac");
+  assert.equal(m1Resolved.detuneCents, 0);
+  assert.equal(m2Resolved.detuneCents, 0);
+});
+
+test("1-person language-teaching monologue (self-Q&A + fake YouTube >> markers) stays locked to 1 voice in liveAudio mode", () => {
+  const teacherLesson = [
+    { startMs: 0, endMs: 3000, text: "Do you know what the phrase fed up means?", trans: "Bạn có biết cụm từ chán ngấy nghĩa là gì không?" },
+    { startMs: 3300, endMs: 6200, text: "Yes, I use this phrase when I am tired of something.", trans: "Vâng, tôi dùng cụm này khi đã quá mệt mỏi với điều gì đó.", speakerMeta: { speakerTurn: true } },
+    { startMs: 6600, endMs: 9500, text: "What would you say in a busy restaurant?", trans: "Bạn sẽ nói gì trong một nhà hàng đông đúc?" },
+    { startMs: 9800, endMs: 13000, text: "Well, I would say could we get the bill please.", trans: "Thực ra, tôi sẽ nói cho chúng tôi xin hóa đơn nhé.", speakerMeta: { speakerTurn: true } }
+  ];
+
+  const store = createContentStore({ getVideoId: () => "solo-teacher" });
+  store.setAcousticLive(true);
+  store.setSubtitles(teacherLesson, { lang: "en", selection: store.beginSelection("youtube") });
+
+  // Before audio is sampled: steady single voice (no premature M1/F1 alternation!)
+  assert.equal(new Set(store.track.speakerPlan.map(p => p.slot)).size, 1);
+
+  // Male teacher speaks across cues -> every cue locks to Male M1 with zero voice jumping!
+  store.recordAcousticSpeaker(0, "M1", ["M1"]);
+  store.recordAcousticSpeaker(1, "M1", ["M1"]);
+  assert.deepEqual(store.track.speakerPlan.map(p => p.slot), ["M1", "M1", "M1", "M1"]);
 });
