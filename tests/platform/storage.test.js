@@ -82,6 +82,14 @@ test("PR-3 Platform StorageCoordinator serializes concurrent cross-origin mutati
   assert.equal(store.ltSettings.enabled, false);
   assert.equal(store.ltSettings.geminiKey, "secret-key");
   assert.equal(store.ltSettings.groqKey, "gsk_new");
+
+  // Content script can unsave (delete) a single saved word, but cannot delete with empty word
+  await coord.handleStorageMutate({ key: "ltSavedWords", op: "delete", payload: { word: "Alpha" } }, ytSender);
+  assert.deepEqual(store.ltSavedWords.map((w) => w.word), ["beta"]);
+  await assert.rejects(
+    () => coord.handleStorageMutate({ key: "ltSavedWords", op: "delete", payload: { word: "  " } }, ytSender),
+    /Invalid vocab delete payload/
+  );
 });
 
 test("PR-3 Platform storage client routes mutations through STORAGE_MUTATE and notifies onStorageChanged", async () => {

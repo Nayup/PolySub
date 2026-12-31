@@ -6,6 +6,7 @@ import { sendRuntimeMessage } from "../../platform/messaging.js";
 export function createProvidersTab({ store, api, saveSettingsPatch, requestOriginsIfNeeded, showToast, t }) {
   const pvProvider = document.getElementById("pv-provider");
   populateProviders(pvProvider);
+  const pvTranslationStyle = document.getElementById("pv-translation-style");
   const pvMymemoryEmail = document.getElementById("pv-mymemory-email");
   const pvGeminiKey = document.getElementById("pv-gemini-key");
   const pvGeminiModel = document.getElementById("pv-gemini-model");
@@ -38,6 +39,7 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
   function fillProviders() {
     const s = store.settings;
     pvProvider.value = s.provider;
+    if (pvTranslationStyle) pvTranslationStyle.value = s.translationStyle || "natural";
     if (pvMymemoryEmail) pvMymemoryEmail.value = s.mymemoryEmail || "";
     pvGeminiKey.value = s.geminiKey;
     pvGeminiModel.value = s.geminiModel;
@@ -60,6 +62,7 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
 
   [
     pvProvider,
+    pvTranslationStyle,
     pvMymemoryEmail,
     pvGeminiKey,
     pvGeminiModel,
@@ -82,6 +85,7 @@ export function createProvidersTab({ store, api, saveSettingsPatch, requestOrigi
   function collectProviderPatch() {
     const patch = {
       provider: pvProvider.value,
+      translationStyle: pvTranslationStyle ? pvTranslationStyle.value : (store.settings.translationStyle || "natural"),
       mymemoryEmail: pvMymemoryEmail ? pvMymemoryEmail.value.trim() : "",
       geminiKey: pvGeminiKey.value.trim(),
       geminiModel: pvGeminiModel.value.trim() || DEFAULT_SETTINGS.geminiModel,

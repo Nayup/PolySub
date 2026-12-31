@@ -451,7 +451,7 @@ import { createPanelsController } from "../features/popup/panels-controller.js";
       dubbingPanel.render();
     } else if (msg.type === MSG.LT_POPUP_SPEAKERS) {
       ps.speakerSlots = msg.speakerSlots || [];
-      if (store.state.dubbingConfig?.speakerMode === "auto") subListView.redraw();
+      if (store.state.dubbingConfig?.speakerMode && store.state.dubbingConfig.speakerMode !== "off") subListView.redraw();
     } else if (msg.type === MSG.LT_ENABLED_STATE) {
       ps.enabled = !!msg.enabled;
       renderToggleButtons();

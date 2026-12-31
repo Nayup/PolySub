@@ -23,9 +23,13 @@ export function computeLoopBounds(sub, subs, subIndex, startWordIdx = null, endW
   const endSubStart = Math.max(0, Number(endSub.startMs) || 0);
   const endSubEnd = Math.max(endSubStart + 80, Number(endSub.endMs) || endSubStart + 500);
   const nextSub = list[eSubIdx + 1] || null;
-  const gap = nextSub ? Math.max(0, (Number(nextSub.startMs) || 0) - endSubEnd) : 300;
-  // Let the speaker finish the final syllable without bleeding into the next cue.
-  const sentenceTailMs = Math.min(180, Math.max(50, gap > 15 ? gap - 15 : 50));
+  const hasNextSub = nextSub && Number.isFinite(Number(nextSub.startMs));
+  const gap = hasNextSub ? Math.max(0, Number(nextSub.startMs) - endSubEnd) : 300;
+  // Let the speaker finish the final syllable without ever crossing into the next cue.
+  const sentenceTailMs = hasNextSub
+    ? (gap > 15 ? Math.min(180, gap - 15) : Math.max(0, gap - 5))
+    : 180;
+  const maxSafeEndMs = endSubEnd + sentenceTailMs;
 
   if (Number.isInteger(sWordRaw) && Number.isInteger(eWordRaw)) {
     const startTokens = tokenizeSubtitleText(startSub.text || "", lang).filter((tk) => !tk.isSpace);
@@ -44,9 +48,10 @@ export function computeLoopBounds(sub, subs, subIndex, startWordIdx = null, endW
       const rawStart = startTimeline[sIdx]?.startMs ?? startSubStart;
       const rawEnd = endTimeline[eIdx]?.endMs ?? endSubEnd;
       const startMs = sIdx > 0 ? Math.max(startSubStart, rawStart - 40) : startSubStart;
+      const minWordEnd = hasNextSub ? Math.min(startMs + 80, maxSafeEndMs) : startMs + 80;
       const endMs = eIdx === endTokens.length - 1
-        ? endSubEnd + sentenceTailMs
-        : Math.max(startMs + 80, Math.min(endSubEnd + 80, rawEnd + 70));
+        ? maxSafeEndMs
+        : Math.max(minWordEnd, Math.min(maxSafeEndMs, rawEnd + 70));
 
       return {
         subIndex: sSubIdx,
@@ -92,8 +97,39 @@ export function createPlaybackSync({
   onLoopCompleted
 }) {
   const hidden = () => typeof document !== "undefined" && document.hidden;
+  const needsBackgroundSync = () => Boolean(store.playback.loopCurrent || store.playback.autoPause);
   let syncRafId = null;
+  let lastRafTickAt = 0;
   let boundaryTimer = null;
+  let loopSeekCooldownUntil = 0;
+
+  const isRafAlive = () => syncRafId !== null && !hidden() && (Date.now() - lastRafTickAt < 250);
+  const needsBoundaryTimer = () =>
+    (store.config.appearance.glowMode || "none") === "none" ||
+    (needsBackgroundSync() && !isRafAlive());
+
+  function effectiveLoopEndMs(v, loopTarget) {
+    if (!loopTarget) return 0;
+    if (v && Number.isFinite(v.duration) && v.duration > 0) {
+      const maxMediaMs = Math.max(loopTarget.startMs + 50, v.duration * 1000 - 30);
+      return Math.min(loopTarget.endMs, maxMediaMs);
+    }
+    return loopTarget.endMs;
+  }
+
+  function findNextCueStartTargetMs(subs, afterIndex, curMs) {
+    if (afterIndex >= 0 && subs[afterIndex + 1] && subs[afterIndex + 1].startMs > curMs) {
+      return subs[afterIndex + 1].startMs + 5;
+    }
+    const nearIdx = findNearestSubtitleIndex(subs, curMs, -1);
+    if (subs[nearIdx] && subs[nearIdx].startMs > curMs) {
+      return subs[nearIdx].startMs + 5;
+    }
+    if (subs[nearIdx + 1] && subs[nearIdx + 1].startMs > curMs) {
+      return subs[nearIdx + 1].startMs + 5;
+    }
+    return null;
+  }
 
   function scheduleBoundaryTick() {
     if (boundaryTimer) {
@@ -102,36 +138,52 @@ export function createPlaybackSync({
     }
     const v = store.playback.videoEl;
     const subs = store.track.subtitles;
-    if (!v || v.paused || v.ended || !store.canProcess() || subs.length === 0 || hidden()) {
+    if (!v || v.paused || v.ended || !store.canProcess() || subs.length === 0 || (hidden() && !needsBackgroundSync())) {
       return;
     }
+    if (store.playback.loopResumeAt > 0) return;
+
     const rate = Math.max(0.25, v.playbackRate || 1);
     const curMs = store.playback.pendingSeek ? store.playback.pendingSeek.targetMs : v.currentTime * 1000;
     let nextTargetMs = null;
 
-    const active = subs[store.playback.activeIndex];
+    const activeIdx = store.playback.activeIndex;
+    const active = subs[activeIdx];
     const loopTarget = store.playback.loopCurrent ? getActiveLoopTarget() : null;
     if (loopTarget) {
+      const loopEndTarget = effectiveLoopEndMs(v, loopTarget) + 5;
       const isMultiSentence = loopTarget.endSubIndex > loopTarget.startSubIndex;
-      if (isMultiSentence && active && store.playback.activeIndex < loopTarget.endSubIndex) {
-        nextTargetMs = Math.min(loopTarget.endMs + 5, active.endMs + 5);
+      if (isMultiSentence && activeIdx >= loopTarget.startSubIndex && activeIdx < loopTarget.endSubIndex) {
+        if (active && active.endMs + 5 > curMs) {
+          nextTargetMs = Math.min(loopEndTarget, active.endMs + 5);
+        } else {
+          const nextStart = findNextCueStartTargetMs(subs, activeIdx, curMs);
+          nextTargetMs = nextStart !== null ? Math.min(loopEndTarget, nextStart) : loopEndTarget;
+        }
       } else {
-        nextTargetMs = loopTarget.endMs + 5;
+        nextTargetMs = loopEndTarget;
       }
     } else if (active) {
-      if (store.playback.autoPause) {
+      if (
+        store.playback.autoPause &&
+        store.playback.pausedAtIndex !== activeIdx &&
+        active.endMs - 85 > curMs
+      ) {
         nextTargetMs = active.endMs - 85;
-      } else {
+      } else if (active.endMs + 5 > curMs) {
         nextTargetMs = active.endMs + 5;
+      } else {
+        nextTargetMs = findNextCueStartTargetMs(subs, activeIdx, curMs);
       }
     } else {
-      const nearIdx = findNearestSubtitleIndex(subs, curMs, -1);
-      if (subs[nearIdx] && subs[nearIdx].startMs > curMs) {
-        nextTargetMs = subs[nearIdx].startMs + 5;
-      }
+      nextTargetMs = findNextCueStartTargetMs(subs, -1, curMs);
     }
 
     if (nextTargetMs !== null) {
+      const deltaMs = nextTargetMs - curMs;
+      if (deltaMs <= 0 && Date.now() < loopSeekCooldownUntil) {
+        nextTargetMs = curMs + Math.max(16, (loopSeekCooldownUntil - Date.now()) * rate);
+      }
       const waitMs = Math.max(16, Math.min(1000, Math.round((nextTargetMs - curMs) / rate)));
       boundaryTimer = setTimeout(() => {
         boundaryTimer = null;
@@ -147,6 +199,7 @@ export function createPlaybackSync({
       syncRafId = null;
       return;
     }
+    lastRafTickAt = Date.now();
     checkSubtitleTick();
     syncRafId = requestAnimationFrame(syncLoop);
   }
@@ -155,9 +208,14 @@ export function createPlaybackSync({
     if (!store.canProcess() || !store.track.subtitles.length) return;
     const useGlow = (store.config.appearance.glowMode || "none") !== "none";
     checkSubtitleTick();
-    if (hidden() || store.playback.videoEl?.paused) return;
+    if (store.playback.videoEl?.paused) return;
+    if (hidden()) {
+      if (needsBackgroundSync()) scheduleBoundaryTick();
+      return;
+    }
     if (useGlow) {
       if (syncRafId !== null) return;
+      lastRafTickAt = Date.now();
       syncRafId = requestAnimationFrame(syncLoop);
     } else {
       scheduleBoundaryTick();
@@ -175,6 +233,33 @@ export function createPlaybackSync({
     }
   }
 
+  function performLoopSeekBack(v, subs, loopTarget, { resumePlay = false } = {}) {
+    const targetMs = loopTarget.startMs;
+    const beforeMs = effectiveLoopEndMs(v, loopTarget);
+    store.clearLoopTimer();
+    v.currentTime = targetMs / 1000;
+    const postAssignMs = v.currentTime * 1000;
+    store.playback.pendingSeek = {
+      targetIdx: loopTarget.startSubIndex,
+      targetMs,
+      beforeMs,
+      isLoopBack: true,
+      settledAtAssign: !v.seeking && Math.abs(postAssignMs - targetMs) < 50,
+      expiresAt: Date.now() + 900
+    };
+    if (store.playback.activeIndex !== loopTarget.startSubIndex && subs[loopTarget.startSubIndex]) {
+      store.playback.activeIndex = loopTarget.startSubIndex;
+      onRenderOverlay(subs[loopTarget.startSubIndex]);
+      onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: loopTarget.startSubIndex });
+    } else {
+      onLoopStateChange?.();
+    }
+    if (resumePlay || v.ended) {
+      v.play().catch(() => {});
+    }
+    if (needsBoundaryTimer()) scheduleBoundaryTick();
+  }
+
   function checkSubtitleTick() {
     const v = store.playback.videoEl;
     const subs = store.track.subtitles;
@@ -185,13 +270,26 @@ export function createPlaybackSync({
     if (store.playback.pendingSeek) {
       const ps = store.playback.pendingSeek;
       const targetSub = subs[ps.targetIdx];
-      const arrived =
-        targetSub &&
-        !v.seeking &&
-        currentMs >= targetSub.startMs - 150 &&
-        currentMs <= targetSub.endMs + 150;
-      if (arrived || Date.now() >= ps.expiresAt) {
+      let arrived = false;
+      if (ps.isLoopBack) {
+        arrived = !v.seeking && (
+          (currentMs >= ps.targetMs - 150 && currentMs < ps.beforeMs) ||
+          ps.settledAtAssign
+        );
+      } else {
+        arrived = Boolean(
+          targetSub &&
+          !v.seeking &&
+          currentMs >= targetSub.startMs - 150 &&
+          currentMs <= targetSub.endMs + 150
+        );
+      }
+      const expired = Date.now() >= ps.expiresAt;
+      if (arrived || expired) {
         store.playback.pendingSeek = null;
+        if (expired && !arrived && ps.isLoopBack && currentMs >= ps.beforeMs) {
+          loopSeekCooldownUntil = Date.now() + 250;
+        }
       } else {
         onUpdateWordGlow(ps.targetMs);
         return;
@@ -200,8 +298,9 @@ export function createPlaybackSync({
 
     const currentActive = v.seeking ? null : subs[store.playback.activeIndex];
     const loopTarget = !v.seeking && store.playback.loopCurrent ? getActiveLoopTarget() : null;
+    const loopEndMs = loopTarget ? effectiveLoopEndMs(v, loopTarget) : 0;
 
-    if (loopTarget && currentMs >= loopTarget.endMs) {
+    if (loopTarget && currentMs >= loopEndMs && Date.now() >= loopSeekCooldownUntil) {
       const maxCount = Math.max(0, Math.floor(Number(store.config.settings.loopCount) || 0));
       if (!store.playback.loopResumeAt) {
         const nextIter = store.playback.loopIteration + 1;
@@ -213,35 +312,36 @@ export function createPlaybackSync({
           store.playback.loopIteration = 0;
           onLoopStateChange?.();
           onLoopCompleted?.(maxCount, loopTarget.endSubIndex);
-          if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+          if (needsBoundaryTimer()) scheduleBoundaryTick();
         } else {
           store.playback.loopIteration = nextIter;
           const delayMs = Math.max(0, Number(store.config.settings.loopDelayMs) || 0);
+          if (delayMs === 0) {
+            performLoopSeekBack(v, subs, loopTarget, { resumePlay: false });
+            return;
+          }
+          const shouldResume = !v.paused || v.ended;
           store.playback.loopResumeAt = Date.now() + delayMs;
           if (!v.paused) v.pause();
           onLoopStateChange?.();
           store.playback.loopResumeTimer = setTimeout(() => {
             store.playback.loopResumeTimer = null;
-            checkSubtitleTick();
+            if (!store.playback.loopCurrent || !store.playback.loopRange) return;
+            const curTarget = getActiveLoopTarget();
+            if (curTarget && store.playback.videoEl === v) {
+              performLoopSeekBack(v, store.track.subtitles, curTarget, { resumePlay: shouldResume });
+            }
           }, delayMs);
+          return;
         }
-      }
-      if (store.playback.loopCurrent && store.playback.loopRange && store.playback.loopResumeAt && Date.now() >= store.playback.loopResumeAt) {
-        v.currentTime = loopTarget.startMs / 1000;
-        store.clearLoopTimer();
-        if (store.playback.activeIndex !== loopTarget.startSubIndex && subs[loopTarget.startSubIndex]) {
-          store.playback.activeIndex = loopTarget.startSubIndex;
-          onRenderOverlay(subs[loopTarget.startSubIndex]);
-          onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: loopTarget.startSubIndex });
-        } else {
-          onLoopStateChange?.();
+      } else {
+        if (Date.now() >= store.playback.loopResumeAt) {
+          performLoopSeekBack(v, subs, loopTarget, { resumePlay: true });
         }
-        v.play().catch(() => {});
-        if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+        return;
       }
-      if (store.playback.loopCurrent && store.playback.loopRange) return;
     }
-    if (!store.playback.loopCurrent || (loopTarget && currentMs < loopTarget.endMs)) {
+    if (!store.playback.loopCurrent || (loopTarget && currentMs < loopEndMs)) {
       store.playback.loopResumeAt = 0;
     }
 
@@ -252,11 +352,11 @@ export function createPlaybackSync({
       const inSingleSubBounds =
         loopTarget.startSubIndex === loopTarget.endSubIndex &&
         currentMs >= loopTarget.startMs - 200 &&
-        currentMs <= loopTarget.endMs + 250;
+        currentMs <= loopEndMs + 250;
       const inEndTailBuffer =
         endSub &&
         currentMs >= endSub.endMs &&
-        currentMs <= loopTarget.endMs + 250;
+        currentMs <= loopEndMs + 250;
       if (inSingleSubBounds || inEndTailBuffer) {
         const pinIdx = inSingleSubBounds ? loopTarget.startSubIndex : loopTarget.endSubIndex;
         if (store.playback.activeIndex !== pinIdx && subs[pinIdx]) {
@@ -308,7 +408,7 @@ export function createPlaybackSync({
       onRenderOverlay(idx !== -1 ? subs[idx] : null);
       onNotifyPopup({ type: MSG.LT_POPUP_ACTIVE, activeIndex: idx });
       if (idx !== -1 && !v.seeking) onMaybeTranslateNextWindow(idx, 1);
-      if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+      if (needsBoundaryTimer()) scheduleBoundaryTick();
     }
     onUpdateWordGlow(currentMs);
   }
@@ -349,7 +449,7 @@ export function createPlaybackSync({
       }
     }
     checkSubtitleTick();
-    if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+    if (needsBoundaryTimer()) scheduleBoundaryTick();
     if (!store.canTranslate() || !v || store.track.subtitles.length === 0 || store.asr.aiAsrActive) return;
     if (Date.now() - store.translation.lastErrorAt < 3000) return;
     const ms = v.currentTime * 1000;
@@ -418,26 +518,40 @@ export function createPlaybackSync({
       if (store.playback.pendingSeek && !v.seeking) store.playback.pendingSeek = null;
       startSyncTimer();
     });
-    for (const type of ["pause", "ended", "emptied"]) {
-      listen(type, () => {
-        notifyPlayback();
-        stopSyncTimer();
-      });
-    }
+    listen("pause", () => {
+      notifyPlayback();
+      stopSyncTimer();
+    });
+    listen("ended", () => {
+      if (store.playback.loopCurrent) checkSubtitleTick();
+      notifyPlayback();
+      if (v.paused || v.ended) stopSyncTimer();
+    });
+    listen("emptied", () => {
+      store.clearLoopTimer();
+      store.playback.pendingSeek = null;
+      notifyPlayback();
+      stopSyncTimer();
+    });
     listen("waiting", stopSyncTimer);
     listen("ratechange", () => {
-      if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+      if (needsBoundaryTimer()) scheduleBoundaryTick();
     });
     // A paused player may wait for the media buffer before firing seeked.
     // Preview the destination now and defer translation until the seek settles.
     listen("seeking", () => {
-      store.clearLoopTimer();
+      if (!store.playback.pendingSeek?.isLoopBack) {
+        store.clearLoopTimer();
+      }
       checkSubtitleTick();
     });
     listen("seeked", onVideoSeeked);
     listen("timeupdate", () => {
-      if (syncRafId !== null || (hidden() && !store.playback.loopCurrent && !store.playback.autoPause)) return;
+      if (isRafAlive() || (hidden() && !needsBackgroundSync())) return;
       checkSubtitleTick();
+      if (needsBackgroundSync() && !isRafAlive() && !boundaryTimer) {
+        scheduleBoundaryTick();
+      }
     });
   }
 
@@ -445,7 +559,16 @@ export function createPlaybackSync({
     document.addEventListener("visibilitychange", () => {
       const v = store.playback.videoEl;
       if (document.hidden) {
-        stopSyncTimer();
+        if (syncRafId !== null) {
+          cancelAnimationFrame(syncRafId);
+          syncRafId = null;
+        }
+        if (needsBackgroundSync() && v && !v.paused && !v.ended && store.canProcess() && store.track.subtitles.length > 0) {
+          scheduleBoundaryTick();
+        } else if (boundaryTimer) {
+          clearTimeout(boundaryTimer);
+          boundaryTimer = null;
+        }
       } else if (v && store.config.enabled && store.track.subtitles.length > 0) {
         checkSubtitleTick();
         if (!v.paused && !v.ended) startSyncTimer();
@@ -496,7 +619,7 @@ export function createPlaybackSync({
 
     v.currentTime = targetMs / 1000;
     v.play().catch(() => {});
-    if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+    if (needsBoundaryTimer()) scheduleBoundaryTick();
   }
 
   function seekToMs(startMs) {
@@ -579,7 +702,7 @@ export function createPlaybackSync({
         store.playback.loopRange = null;
         store.playback.loopIteration = 0;
       }
-      if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+      if (needsBoundaryTimer()) scheduleBoundaryTick();
     }
     onLoopStateChange?.();
     if (wasWaitingToRepeat && store.playback.videoEl?.paused) {
@@ -618,7 +741,7 @@ export function createPlaybackSync({
     onNotifyPopup({ type: MSG.LT_POPUP_LOOP, loopCurrent: true, loopIteration: 0 });
     v.currentTime = bounds.startMs / 1000;
     v.play().catch(() => {});
-    if ((store.config.appearance.glowMode || "none") === "none") scheduleBoundaryTick();
+    if (needsBoundaryTimer()) scheduleBoundaryTick();
     return bounds;
   }
 

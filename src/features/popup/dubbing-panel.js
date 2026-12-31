@@ -1,11 +1,12 @@
 import { mergeDubbing, ttsOrigins } from "../../core/dubbing.js";
 import { restrictCloud } from "../../core/constants.js";
 import { MSG } from "../../core/messages.js";
-import { patchDubbing } from "../../platform/storage.js";
+import { patchDubbing, patchSettings } from "../../platform/storage.js";
 
 export function createDubbingPanel({ store, api, t, sendToTab, requestOriginsIfNeeded, showStatus, floating, onConfigChange }) {
   const field = id => document.getElementById("dub-" + id);
   const toggle = field("toggle");
+  const styleSelect = document.getElementById("dub-translationStyle");
   const trigger = document.getElementById("btn-dubbing");
   const names = { "google-tts": "Google Cloud TTS", azure: "Azure", openai: "OpenAI", elevenlabs: "ElevenLabs" };
   let config = mergeDubbing(), pending = false;
@@ -25,6 +26,7 @@ export function createDubbingPanel({ store, api, t, sendToTab, requestOriginsIfN
     field("status").dataset.warning = String(!["dub_ready", "dub_off", "dub_speaking"].includes(key));
     const language = document.getElementById("target-lang-select").selectedOptions[0]?.textContent;
     field("provider").textContent = (names[config.provider] || t("dub_" + config.provider)) + " · " + (language || settings.targetLang);
+    if (styleSelect) styleSelect.value = settings.translationStyle || "natural";
   }
 
   function fill(raw) {
@@ -73,6 +75,16 @@ export function createDubbingPanel({ store, api, t, sendToTab, requestOriginsIfN
       }
     });
   }
+
+  styleSelect?.addEventListener("change", async () => {
+    try {
+      store.state.settings = await patchSettings({ translationStyle: styleSelect.value }, api);
+      render();
+    } catch {
+      render();
+      showStatus(t("dub_invalid"), true);
+    }
+  });
 
   field("settings").addEventListener("click", () => {
     api.tabs.create({ url: api.runtime.getURL("options.html#dubbing") });

@@ -43,3 +43,29 @@ test("PR-7 Effects Animator produces bit-exact transforms vs legacy math for rip
   assert.equal(computeKaraokeProgress(900, 1000, 1400), 0);
   assert.equal(computeKaraokeProgress(2000, 1000, 1400), 100);
 });
+
+test("Regression (Group 2): Pop, Equalizer, Jelly, Slide, and Cascade use GPU transform instead of layout-shifting top", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const effectsCss = fs.readFileSync(path.resolve(__dirname, "../../src/effects/effects.css"), "utf8");
+  const overlayCss = fs.readFileSync(path.resolve(__dirname, "../../src/effects/overlay.css"), "utf8");
+
+  // Base .lt-word must transition transform, not top/left
+  const wordBlock = overlayCss.match(/\.lt-word\s*\{[^}]+\}/)?.[0] || "";
+  assert.ok(wordBlock.includes("transform"), "Expected .lt-word transition to include transform");
+  assert.ok(!/\btop\s+\.16s/.test(wordBlock), ".lt-word must not transition layout property top");
+
+  // Verify the 5 converted effects have zero `top:` declarations while Bass Impact retains its intentional shockwave keyframes
+  const sections = [
+    ["Pop / Float", /\.dt-fx-surface\.lt-fx-pop[\s\S]*?(?=\/\*\s*4\.)/],
+    ["Soundwave Equalizer", /\.dt-fx-surface\.lt-fx-equalizer[\s\S]*?(?=\/\*\s*11\.)/],
+    ["Jelly Bounce", /@keyframes ltJellyDrop[\s\S]*?(?=\/\*\s*12\.)/],
+    ["Line Slide & Cascade", /@keyframes ltLineSlideIn[\s\S]*?(?=@keyframes ltLineLetterExpand)/]
+  ];
+  for (const [label, regex] of sections) {
+    const chunk = effectsCss.match(regex)?.[0] || "";
+    assert.ok(chunk.length > 40, `Missing CSS section for ${label}`);
+    assert.ok(chunk.includes("transform:"), `Expected ${label} to use transform`);
+    assert.ok(!/\btop\s*:/.test(chunk), `Expected ${label} to not animate or set layout property top`);
+  }
+});

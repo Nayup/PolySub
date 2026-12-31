@@ -28,15 +28,21 @@ export function createOverlayRenderer({
   let overlayShadow = null;
   let overlayStageEl = null;
   let overlayEl = null;
+  let toolsEl = null;
+  let dragHandleEl = null;
+  let lookupBtnEl = null;
   let linesEl = null;
   let loopRangeBtnEl = null;
   let loopCountBtnEl = null;
   let playerToastEl = null;
   let toastTimer = null;
+  let currentRenderedSub = null;
   let activeWordEls = [];
   let activePhoneticWordEls = [];
   const motion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const KARAOKE_FRAME_MS = 13.5;
   let lastWaveAt = -Infinity;
+  let lastKaraokeAt = -Infinity;
   motion?.addEventListener("change", () => {
     clearWordTransforms(activeWordEls);
     clearWordTransforms(activePhoneticWordEls);
@@ -196,6 +202,20 @@ export function createOverlayRenderer({
     });
   }
 
+  function syncToolLabels() {
+    if (dragHandleEl) {
+      const dragHint = t("overlay_drag_hint");
+      if (dragHandleEl.title !== dragHint) dragHandleEl.title = dragHint;
+    }
+    if (lookupBtnEl) {
+      const lookupHint = t("lookup_line");
+      if (lookupBtnEl.title !== lookupHint) {
+        lookupBtnEl.title = lookupHint;
+        lookupBtnEl.setAttribute("aria-label", lookupHint);
+      }
+    }
+  }
+
   function ensureOverlayHost() {
     if (!document.body) return;
 
@@ -215,6 +235,49 @@ export function createOverlayRenderer({
       overlayEl.id = "lt-overlay";
       overlayEl.className = "dt-fx-surface ps-theme";
       overlayEl.style.display = "none";
+
+      toolsEl = document.createElement("div");
+      toolsEl.className = "lt-study-tools";
+
+      dragHandleEl = document.createElement("div");
+      dragHandleEl.className = "lt-drag-handle";
+      dragHandleEl.append(icon("move"));
+      attachOverlayDrag(dragHandleEl);
+
+      lookupBtnEl = document.createElement("button");
+      lookupBtnEl.type = "button";
+      lookupBtnEl.className = "lt-lookup-line";
+      lookupBtnEl.append(icon("translate"));
+      lookupBtnEl.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const text = currentRenderedSub?.text;
+        if (text && overlayEl) {
+          onWordClick(text, overlayEl.getBoundingClientRect(), text);
+        }
+      });
+
+      loopRangeBtnEl = document.createElement("button");
+      loopRangeBtnEl.type = "button";
+      loopRangeBtnEl.className = "lt-loop-range-btn";
+      loopRangeBtnEl.append(icon("repeat"));
+      loopRangeBtnEl.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onToggleLoopRangeBtn?.();
+      });
+
+      loopCountBtnEl = document.createElement("button");
+      loopCountBtnEl.type = "button";
+      loopCountBtnEl.className = "lt-loop-count-btn";
+      loopCountBtnEl.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onCycleLoopCount?.();
+      });
+
+      toolsEl.append(dragHandleEl, lookupBtnEl, loopRangeBtnEl, loopCountBtnEl);
+
+      linesEl = document.createElement("div");
+      linesEl.className = "lt-lines";
+      overlayEl.append(toolsEl, linesEl);
 
       overlayEl.addEventListener("mouseup", event => {
         if (event.target.closest(".lt-study-tools")) return;
@@ -248,6 +311,7 @@ export function createOverlayRenderer({
 
       overlayShadow.append(overlayStageEl, playerToastEl);
     }
+    syncToolLabels();
     applyAppearance();
 
     const playerContainer = getPlayerContainer();
@@ -257,7 +321,7 @@ export function createOverlayRenderer({
     syncNativeCaptions();
   }
 
-  function updateWordListGlow(wordEls, prevIdx, targetMs, gm, nowMs) {
+  function updateWordListGlow(wordEls, prevIdx, targetMs, gm, nowMs, allowKaraokeTick) {
     if (wordEls.length === 0) return prevIdx;
     let activeWordIdx = -1;
     for (let i = 0; i < wordEls.length; i++) {
@@ -265,14 +329,20 @@ export function createOverlayRenderer({
       else break;
     }
 
-    if (activeWordIdx !== prevIdx) {
+    const wordChanged = activeWordIdx !== prevIdx;
+    if (wordChanged) {
+      if (prevIdx >= 0 && wordEls[prevIdx]) wordEls[prevIdx].lastPct = "";
       applyWordStateClasses(wordEls, activeWordIdx, gm);
     }
 
-    if (gm === "karaoke" && activeWordIdx >= 0) {
+    if (gm === "karaoke" && activeWordIdx >= 0 && (wordChanged || allowKaraokeTick)) {
       const cur = wordEls[activeWordIdx];
       const pct = computeKaraokeProgress(targetMs, cur.startMs, cur.endMs);
-      cur.el.style.setProperty("--lt-p", `${pct.toFixed(1)}%`);
+      const pctStr = `${pct.toFixed(1)}%`;
+      if (cur.lastPct !== pctStr) {
+        cur.lastPct = pctStr;
+        cur.el.style.setProperty("--lt-p", pctStr);
+      }
     }
 
     if (nowMs != null && getGlowEffect(gm).usesRafMath) {
@@ -299,14 +369,19 @@ export function createOverlayRenderer({
     if (store.asr.preview && store.playback.activeIndex === -1) return;
     if (gm === "none" || (activeWordEls.length === 0 && activePhoneticWordEls.length === 0)) return;
 
-    // Sample decorative movement independently of word boundaries and karaoke.
+    // Sample decorative movement independently of word boundaries and karaoke (~60 FPS cap).
     const now = performance.now();
     const wave = getGlowEffect(gm).usesRafMath && !document.hidden && !motion?.matches;
     const nowMs = wave && (now - lastWaveAt >= 40 || lastGlowWordIdx === -2) ? now : null;
     if (nowMs != null) lastWaveAt = nowMs;
 
-    lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, currentMs, gm, nowMs);
-    lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, currentMs, gm, nowMs);
+    const allowKaraokeTick =
+      gm === "karaoke" &&
+      (now - lastKaraokeAt >= KARAOKE_FRAME_MS || lastGlowWordIdx === -2 || Boolean(store.playback.videoEl?.paused));
+    if (allowKaraokeTick) lastKaraokeAt = now;
+
+    lastGlowWordIdx = updateWordListGlow(activeWordEls, lastGlowWordIdx, currentMs, gm, nowMs, allowKaraokeTick);
+    lastPhoneticGlowWordIdx = updateWordListGlow(activePhoneticWordEls, lastPhoneticGlowWordIdx, currentMs, gm, nowMs, allowKaraokeTick);
   }
 
   function populatePhoneticLine(phonLine, sub) {
@@ -499,18 +574,18 @@ export function createOverlayRenderer({
   function render(sub) {
     nativeObserver?.disconnect();
     nativeObserver = null;
-    if (!overlayEl) return syncNativeCaptions();
-    overlayEl.textContent = "";
-    linesEl = null;
-    loopRangeBtnEl = null;
-    loopCountBtnEl = null;
+    currentRenderedSub = sub || null;
+    if (!overlayEl || !linesEl) return syncNativeCaptions();
+    linesEl.textContent = "";
     activeWordEls = [];
     activePhoneticWordEls = [];
     lastGlowWordIdx = -2;
     lastPhoneticGlowWordIdx = -2;
+    lastKaraokeAt = -Infinity;
     activeTimeline = [];
 
     if (!sub || !sub.text || !store.canProcess()) {
+      toolsEl?.remove();
       overlayEl.style.display = "none";
       return syncNativeCaptions();
     }
@@ -525,54 +600,18 @@ export function createOverlayRenderer({
       (["file", "lyrics", "asr"].includes(store.track.source) || !useNativeFallback(sub)));
 
     if (!showOrig && !showPhonetic && !showTrans) {
+      toolsEl?.remove();
       overlayEl.style.display = "none";
       return syncNativeCaptions();
     }
 
+    if (toolsEl && toolsEl.parentNode !== overlayEl) {
+      overlayEl.prepend(toolsEl);
+    }
     if (document.hidden) overlayEl.classList.add("lt-no-anim");
-    overlayEl.style.display = "flex";
+    if (overlayEl.style.display !== "flex") overlayEl.style.display = "flex";
+    syncToolLabels();
     syncNativeCaptions();
-
-    const tools = document.createElement("div");
-    tools.className = "lt-study-tools";
-    const dragHandle = document.createElement("div");
-    dragHandle.className = "lt-drag-handle";
-    dragHandle.append(icon("move"));
-    dragHandle.title = t("overlay_drag_hint");
-    attachOverlayDrag(dragHandle);
-    const lookup = document.createElement("button");
-    lookup.type = "button";
-    lookup.className = "lt-lookup-line";
-    lookup.title = t("lookup_line");
-    lookup.setAttribute("aria-label", lookup.title);
-    lookup.append(icon("translate"));
-    lookup.addEventListener("click", event => {
-      event.stopPropagation();
-      onWordClick(sub.text, overlayEl.getBoundingClientRect(), sub.text);
-    });
-    const loopRangeBtn = document.createElement("button");
-    loopRangeBtn.type = "button";
-    loopRangeBtn.className = "lt-loop-range-btn";
-    loopRangeBtn.append(icon("repeat"));
-    loopRangeBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      onToggleLoopRangeBtn?.();
-    });
-    loopRangeBtnEl = loopRangeBtn;
-
-    const loopCountBtn = document.createElement("button");
-    loopCountBtn.type = "button";
-    loopCountBtn.className = "lt-loop-count-btn";
-    loopCountBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      onCycleLoopCount?.();
-    });
-    loopCountBtnEl = loopCountBtn;
-
-    tools.append(dragHandle, lookup, loopRangeBtn, loopCountBtn);
-    linesEl = document.createElement("div");
-    linesEl.className = "lt-lines";
-    overlayEl.append(tools, linesEl);
 
     if (sub.lag != null) {
       const delay = document.createElement("small");

@@ -193,6 +193,16 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
         const needPhonetic =
           request.needPhonetic !== undefined ? !!request.needPhonetic : appearancePhonetic;
         const ipaAccent = request.ipaAccent || rawAppearance?.ipaAccent || "auto";
+        const videoTitle = typeof request.videoTitle === "string" ? request.videoTitle.trim().slice(0, 160) : "";
+        const prevContext = Array.isArray(request.prevContext)
+          ? request.prevContext
+              .slice(-3)
+              .filter((row) => row && typeof row.orig === "string" && row.orig.trim())
+              .map((row) => ({
+                orig: row.orig.trim().slice(0, 180),
+                trans: typeof row.trans === "string" ? row.trans.trim().slice(0, 180) : ""
+              }))
+          : [];
         const out = await translationService.runBatchTranslate(
           Array.isArray(request.texts) ? request.texts : [],
           request.sourceLang || "auto",
@@ -201,7 +211,8 @@ api.runtime.onMessage.addListener((request, sender, sendResponse) => {
           {
             forceRefresh: !!request.forceRefresh,
             needTranslation: request.needTranslation !== false,
-            needPhonetic, ipaAccent, allowOnlineOov: request.allowOnlineOov
+            needPhonetic, ipaAccent, allowOnlineOov: request.allowOnlineOov,
+            context: (videoTitle || prevContext.length) ? { videoTitle, prevContext } : null
           }
         );
         sendResponse({ success: true, ...out });

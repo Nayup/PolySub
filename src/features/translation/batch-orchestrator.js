@@ -10,6 +10,7 @@ export function createBatchOrchestrator({
   sendBgMessage,
   t,
   setStatus,
+  getVideoTitle,
   onUpdateOverlayTranslation,
   onNotifyPopup,
   onTranslationsReady,
@@ -72,7 +73,7 @@ export function createBatchOrchestrator({
       if (!indices.length) return;
       let res;
       try {
-        res = await sendBgMessage({
+        const payload = {
           type: MSG.TRANSLATE_BATCH,
           texts: indices.map((i) => store.track.subtitles[i].text),
           sourceLang,
@@ -82,7 +83,21 @@ export function createBatchOrchestrator({
           allowOnlineOov: needTranslation,
           ipaAccent: store.config.appearance.ipaAccent || "auto",
           forceRefresh
-        });
+        };
+        if (!phonetic) {
+          const title = typeof getVideoTitle === "function" ? String(getVideoTitle() || "").trim() : "";
+          if (title) payload.videoTitle = title.slice(0, 160);
+          const minIdx = Math.min(...indices);
+          const prevRows = [];
+          for (let k = Math.max(0, minIdx - 3); k < minIdx; k++) {
+            const s = store.track.subtitles[k];
+            if (s?.text?.trim()) {
+              prevRows.push({ orig: s.text.trim().slice(0, 180), trans: (s.trans || "").trim().slice(0, 180) });
+            }
+          }
+          if (prevRows.length) payload.prevContext = prevRows;
+        }
+        res = await sendBgMessage(payload);
       } catch (err) {
         res = { success: false, error: err?.message || "Extension context invalidated" };
       }
