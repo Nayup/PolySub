@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS = {
   defaultAutoPause: false,
   loopDelayMs: 1000,
   loopCount: 0,
+  translationStyle: "natural",
   customPrompt: "",
   mymemoryEmail: "",
   geminiKey: "",
@@ -191,6 +192,7 @@ export function restrictCloud(settings) {
 
 const enums = {
   uiLang: ["vi", "en", "zh"], theme: ["classic", "starlight", "frieren"],
+  translationStyle: ["natural", "dubbing", "study"],
   whisperMode: ["groq", "local"], ipaAccent: ["auto", "en-US", "en-GB"],
   displayMode: ["orig", "trans", "both", "none"], boxStyle: ["solid", "glass", "glass-mint", "cinema"],
   lineTransition: ["none", "slide", "fade", "cascade", "expand"],

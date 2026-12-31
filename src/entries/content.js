@@ -176,6 +176,13 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
         dubbing.wake();
       }
     },
+    getVideoTitle: () => {
+      const metaTitle = adapter.getVideoMusicMeta?.(store.playback.videoEl, store.track.currentVideoId)?.title;
+      if (metaTitle) return metaTitle;
+      return (typeof document !== "undefined" ? document.title : "")
+        .replace(/\s*[-–—|]\s*(?:YouTube|bilibili).*$/i, "")
+        .trim();
+    },
     store,
     sendBgMessage,
     t,

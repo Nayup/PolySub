@@ -34,7 +34,11 @@ export async function runAIText(prompt, settings, expectJson = false) {
 }
 
 export async function translateAIBatch(texts, tl, settings, depth = 0) {
-  const prompt = buildBatchPrompt(texts, tl, settings.customPrompt, LANG_NAMES);
+  const prompt = buildBatchPrompt(texts, tl, settings.customPrompt, LANG_NAMES, {
+    translationStyle: settings.translationStyle,
+    videoTitle: settings.batchContext?.videoTitle,
+    prevContext: settings.batchContext?.prevContext
+  });
   const raw = await runAIText(prompt, settings, true);
   try {
     return extractJsonArray(raw, texts.length);

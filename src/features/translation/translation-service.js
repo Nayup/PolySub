@@ -161,10 +161,11 @@ export function createTranslationService({ cacheStore, providerRegistry, phoneti
       if (!needTranslation) return;
       validateProviderSettings(settings);
       const list = lines.filter((_, i) => !skipped[i]);
+      const batchSettings = options.context ? { ...settings, batchContext: options.context } : settings;
       const rows = await cachedRows(list,
         (text) => buildTranslationCacheKey(provider, settings, sl, tl, text),
-        "tr", settings, options.forceRefresh,
-        (batch) => translateWithFallback(provider, batch, sl, tl, settings));
+        "tr", batchSettings, options.forceRefresh,
+        (batch) => translateWithFallback(provider, batch, sl, tl, batchSettings));
       let j = 0;
       skipped.forEach((skip, i) => {
         if (skip) return;
