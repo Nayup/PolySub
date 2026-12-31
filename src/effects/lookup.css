@@ -13,12 +13,14 @@
 .lt-popup-header strong { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -.25px; }
 .lt-popup-actions { flex: none; gap: 4px; }
 .lt-popup-actions .lt-save-word { font: 22px/1 var(--font); }
-.lt-save-word:disabled { background: #f2ce8c1a; color: var(--gold); }
+.lt-save-word.saved, .lt-save-word:disabled { background: #f2ce8c1a; color: var(--gold); }
+.lt-save-word.saved:hover:enabled { background: rgba(242, 206, 140, 0.2); color: var(--danger); }
 .lt-popup-actions .lt-play-word { color: var(--accent); background: var(--accent-bg); }
 .lt-popup-actions .lt-play-word:hover { border-color: var(--accent-edge); }
 .lt-popup-status-row { padding-top: 14px; }
 .lt-save-status:not(:empty) { color: var(--danger); font-size: 13px; margin: 5px 0; }
 .lt-save-status.saved { color: var(--accent); }
+.lt-save-status.unsaved { color: var(--secondary); }
 .lt-close-btn:hover:enabled { color: var(--danger); }
 .lt-popup-phonetic { font: 15px/1.5 var(--ipa); color: var(--phonetic); }
 .lt-popup-meaning { color: var(--accent); font-size: 17px; font-weight: 600; margin-top: 6px; }

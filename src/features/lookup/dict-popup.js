@@ -35,6 +35,8 @@ export function createDictPopup({
   store,
   sendBgMessage,
   appendSavedWord,
+  deleteSavedWord,
+  getSavedWords,
   defaultSiteLang = "auto",
   t,
   onEnsureOverlay
@@ -196,14 +198,21 @@ export function createDictPopup({
     const sourceLang = (store.track.currentLang || defaultSiteLang || "auto").replace(/^ai-/, "");
     const tl = store.config.settings.targetLang || "vi";
 
-    sendBgMessage({
-      type: MSG.TRANSLATE_WORD,
-      text: cleanWord,
-      contextSentence,
-      sourceLang,
-      targetLang: tl
-    })
-      .then((res) => {
+    const savedWordsPromise = typeof getSavedWords === "function"
+      ? getSavedWords().catch(() => [])
+      : Promise.resolve([]);
+
+    Promise.all([
+      sendBgMessage({
+        type: MSG.TRANSLATE_WORD,
+        text: cleanWord,
+        contextSentence,
+        sourceLang,
+        targetLang: tl
+      }),
+      savedWordsPromise
+    ])
+      .then(([res, savedWords]) => {
         if (lookupId !== id || selection !== store.track.selection || !store.canProcess()) return;
         const focusResult = !!popupShadow.activeElement;
         popupEl.textContent = "";
@@ -227,39 +236,61 @@ export function createDictPopup({
           defaultSiteLang !== "auto" ? defaultSiteLang : "en-US"
         );
 
+        let isSaved = Array.isArray(savedWords) &&
+          savedWords.some((item) => String(item?.word || "").toLowerCase() === cleanWord.toLowerCase());
+        let isBusy = false;
+
         const saveBtn = document.createElement("button");
         saveBtn.className = "lt-speak-btn lt-save-word";
-        saveBtn.textContent = "☆";
-        saveBtn.title = t("save_word");
-        saveBtn.setAttribute("aria-label", saveBtn.title);
+        const syncSaveBtn = () => {
+          saveBtn.textContent = isSaved ? "★" : "☆";
+          saveBtn.classList.toggle("saved", isSaved);
+          saveBtn.setAttribute("aria-pressed", String(isSaved));
+          const label = isSaved ? t("unsave_word") : t("save_word");
+          saveBtn.title = label;
+          saveBtn.setAttribute("aria-label", label);
+        };
+        syncSaveBtn();
+
         const saveStatus = document.createElement("div");
         saveStatus.className = "lt-save-status";
         saveStatus.setAttribute("role", "status");
         saveBtn.addEventListener("click", async () => {
-          if (saveBtn.disabled) return;
+          if (isBusy) return;
+          if (isSaved && typeof deleteSavedWord !== "function") return;
+          isBusy = true;
           saveBtn.disabled = true;
           saveStatus.textContent = "";
+          saveStatus.classList.remove("saved", "unsaved");
           try {
-            await appendSavedWord({
-              word: cleanWord,
-              meaning: res.translation,
-              phonetic: res.phonetic || "",
-              sentence: contextSentence || "",
-              lang: resolvedSpeakLang,
-              videoUrl: location.href,
-              timeSec: store.playback.videoEl ? Math.floor(store.playback.videoEl.currentTime || 0) : null
-            });
-            saveBtn.textContent = "★";
-            saveBtn.title = t("saved_word");
-            saveBtn.setAttribute("aria-label", saveBtn.title);
-            saveStatus.textContent = saveBtn.title;
-            if (returnTo) actionBtns.querySelector(".lt-close-btn")?.focus();
-            saveStatus.classList.add("saved");
+            if (!isSaved) {
+              await appendSavedWord({
+                word: cleanWord,
+                meaning: res.translation,
+                phonetic: res.phonetic || "",
+                sentence: contextSentence || "",
+                lang: resolvedSpeakLang,
+                videoUrl: location.href,
+                timeSec: store.playback.videoEl ? Math.floor(store.playback.videoEl.currentTime || 0) : null
+              });
+              isSaved = true;
+              syncSaveBtn();
+              saveStatus.textContent = t("saved_word");
+              saveStatus.classList.add("saved");
+            } else {
+              await deleteSavedWord(cleanWord);
+              isSaved = false;
+              syncSaveBtn();
+              saveStatus.textContent = t("unsaved_word");
+              saveStatus.classList.add("unsaved");
+            }
             if (lookupId === id) positionPopupNearRect(targetRect);
           } catch (err) {
-            saveBtn.disabled = false;
             saveStatus.textContent = t(saveErrorKey(err));
             if (lookupId === id) positionPopupNearRect(targetRect);
+          } finally {
+            isBusy = false;
+            saveBtn.disabled = false;
           }
         });
 

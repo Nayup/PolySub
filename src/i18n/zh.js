@@ -236,6 +236,8 @@ export default {
   "save_failed": "无法保存更改，请重试。",
   "save_word": "保存单词",
   "saved_word": "单词已保存",
+  "unsave_word": "取消保存",
+  "unsaved_word": "已取消保存",
   "player_btn_on": "PolySub：已开启字幕（点击关闭）",
   "player_btn_off": "PolySub：已关闭字幕（点击开启）",
   "toast_sub_on": "PolySub：已开启字幕",

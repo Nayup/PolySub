@@ -7,7 +7,9 @@ import { parseSrtOrVtt } from "../core/parsers/srt-vtt.js";
 import { dtT } from "../i18n/index.js";
 import {
   appendSavedWord,
+  deleteSavedWord,
   getLyricsOffsets,
+  getSavedWords,
   getStorageKeys,
   migrateGlowV2,
   onStorageChanged,
@@ -76,6 +78,8 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
     store,
     sendBgMessage,
     appendSavedWord: (entry) => appendSavedWord(entry, api),
+    deleteSavedWord: (word) => deleteSavedWord(word, undefined, api),
+    getSavedWords: () => getSavedWords(api),
     defaultSiteLang: adapter.defaultLang,
     t,
     onEnsureOverlay: () => ensureOverlayUI()

@@ -236,6 +236,8 @@ export default {
   "save_failed": "Chưa lưu được thay đổi. Hãy thử lại.",
   "save_word": "Lưu từ",
   "saved_word": "Đã lưu từ",
+  "unsave_word": "Hủy lưu từ",
+  "unsaved_word": "Đã hủy lưu từ",
   "player_btn_on": "PolySub: Đang bật phụ đề (Bấm để tắt)",
   "player_btn_off": "PolySub: Đang tắt phụ đề (Bấm để bật)",
   "toast_sub_on": "PolySub: Đã bật phụ đề",

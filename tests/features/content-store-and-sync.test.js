@@ -570,3 +570,105 @@ test("Regression (Group 1): loop pendingSeek blocks async duplicate triggers, lo
     sync.unbindVideoEvents();
   }
 });
+
+test("Background/minimized window keeps looping via boundary timer and stalled-rAF fallback even with glowMode enabled", async () => {
+  const { createContentStore } = await import("../../src/features/overlay/content-store.js");
+  const { createPlaybackSync } = await import("../../src/features/overlay/playback-sync.js");
+  const store = createContentStore({ defaultLang: "en" });
+  store.applyStoredSettings({ enabled: true, loopDelayMs: 0, loopCount: 0 }, { initFlags: true });
+  store.config.appearance.glowMode = "karaoke";
+  store.setSubtitles([
+    { startMs: 1000, endMs: 3000, text: "Sentence one" },
+    { startMs: 3500, endMs: 5500, text: "Sentence two" }
+  ], { lang: "en" });
+
+  let rawTime = 1.2;
+  const listeners = {};
+  const docListeners = {};
+  const video = {
+    paused: false,
+    ended: false,
+    seeking: false,
+    duration: 20,
+    playbackRate: 1,
+    get currentTime() { return rawTime; },
+    set currentTime(val) { rawTime = val; },
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; },
+    addEventListener(type, fn) { listeners[type] = fn; },
+    removeEventListener(type) { delete listeners[type]; }
+  };
+
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+  const origSetTimeout = globalThis.setTimeout;
+  const origDateNow = Date.now;
+
+  let nowMs = 10000;
+  let rafCanceled = 0;
+  let scheduledTimers = [];
+
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, fn) { docListeners[type] = fn; }
+  };
+  globalThis.requestAnimationFrame = () => 99;
+  globalThis.cancelAnimationFrame = () => { rafCanceled++; };
+  Date.now = () => nowMs;
+  globalThis.setTimeout = (fn, ms) => {
+    const id = scheduledTimers.length + 1;
+    scheduledTimers.push({ id, fn, ms, cleared: false });
+    return id;
+  };
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.clearTimeout = (id) => {
+    const item = scheduledTimers.find((t) => t.id === id);
+    if (item) item.cleared = true;
+  };
+
+  const sync = createPlaybackSync({
+    store,
+    getVideoElement: () => video,
+    onRenderOverlay: () => {},
+    onUpdateWordGlow: () => {},
+    onNotifyPopup: () => {},
+    onMaybeTranslateNextWindow: () => {},
+    onTranslateFromIndex: () => {}
+  });
+
+  try {
+    sync.bindVideoEvents();
+    sync.setLoopCurrent(true);
+    assert.equal(store.playback.activeIndex, 0);
+
+    // Case 1: Browser window minimized -> document.hidden becomes true & visibilitychange fires
+    globalThis.document.hidden = true;
+    scheduledTimers = [];
+    docListeners.visibilitychange?.();
+    assert.ok(rafCanceled >= 1, "rAF must be canceled when hidden");
+    assert.ok(scheduledTimers.length >= 1, "Boundary timer must take over when minimized with loop ON");
+
+    // Simulate playback reaching end of sentence 0 while minimized
+    rawTime = 3.2;
+    const timer = scheduledTimers[scheduledTimers.length - 1];
+    timer.fn();
+    assert.equal(rawTime, 1.0, "Loop must seek back to sentence start while minimized");
+
+    // Case 2: Window occluded/minimized where document.hidden stays false but rAF stalls (>250ms)
+    globalThis.document.hidden = false;
+    docListeners.visibilitychange?.();
+    nowMs += 400; // rAF did not tick for 400ms
+    rawTime = 3.2;
+    listeners.timeupdate?.();
+    assert.equal(rawTime, 1.0, "timeupdate must trigger loop seek back when rAF is stalled");
+  } finally {
+    sync.unbindVideoEvents();
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    Date.now = origDateNow;
+  }
+});

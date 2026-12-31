@@ -218,8 +218,8 @@ export function createStorageCoordinator(api = getApi()) {
         });
       }
       if (op === STORAGE_OPS.DELETE) {
-        if (!isExtPage) throw new Error("Unauthorized vocab delete");
-        const targetWord = String(payload?.word || "").toLowerCase();
+        const targetWord = String(payload?.word || "").trim().toLowerCase();
+        if (!targetWord) throw new Error("Invalid vocab delete payload");
         const targetSavedAt = payload?.savedAt;
         return enqueueStorageKey(STORAGE_KEYS.SAVED_WORDS, async () => {
           const res = await api.storage.local.get(STORAGE_KEYS.SAVED_WORDS);

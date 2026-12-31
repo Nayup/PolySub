@@ -236,6 +236,8 @@ export default {
   "save_failed": "Could not save changes. Please retry.",
   "save_word": "Save word",
   "saved_word": "Word saved",
+  "unsave_word": "Remove saved word",
+  "unsaved_word": "Removed from saved words",
   "player_btn_on": "PolySub: Subtitles ON (Click to turn off)",
   "player_btn_off": "PolySub: Subtitles OFF (Click to turn on)",
   "toast_sub_on": "PolySub: Subtitles ON",
