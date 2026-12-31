@@ -111,7 +111,14 @@ def run(ctx):
     save = p.locator('#lt-dict-popup button[aria-label="Save word"]')
     expect(save).to_be_focused()
     save.press("Enter")
-    expect(p.get_by_role("button",name="Word saved")).to_have_text("★")
+    unsave = p.get_by_role("button",name="Remove saved word")
+    expect(unsave).to_have_text("★")
+    assert read("ltSavedWords")[0]["word"]=="Bonjour"
+    unsave.press("Enter")
+    expect(save).to_have_text("☆")
+    assert read("ltSavedWords")==[]
+    save.press("Enter")
+    expect(unsave).to_have_text("★")
     assert read("ltSavedWords")[0]["word"]=="Bonjour"
     p.keyboard.press("Escape")
     expect(p.locator("#lt-dict-popup")).to_be_hidden()

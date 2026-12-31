@@ -259,7 +259,7 @@ export function createDictPopup({
           if (isBusy) return;
           if (isSaved && typeof deleteSavedWord !== "function") return;
           isBusy = true;
-          saveBtn.disabled = true;
+          saveBtn.setAttribute("aria-busy", "true");
           saveStatus.textContent = "";
           saveStatus.classList.remove("saved", "unsaved");
           try {
@@ -290,7 +290,7 @@ export function createDictPopup({
             if (lookupId === id) positionPopupNearRect(targetRect);
           } finally {
             isBusy = false;
-            saveBtn.disabled = false;
+            saveBtn.removeAttribute("aria-busy");
           }
         });
 

@@ -179,7 +179,7 @@ def run(ctx):
     expect(p.locator("#lt-dict-popup strong")).to_have_text(phrase)
     expect(p.locator("#lt-dict-popup.theme-classic")).to_be_in_viewport(ratio=1)
     p.get_by_role("button", name="Save word").click()
-    expect(p.get_by_role("button", name="Word saved")).to_be_visible()
+    expect(p.get_by_role("button", name="Remove saved word")).to_be_visible()
     p.keyboard.press("Escape")
     expect(lookup).to_be_focused()
     opt.goto(root + "/options.html#vocab")
