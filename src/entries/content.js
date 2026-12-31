@@ -497,7 +497,7 @@ import { createShortcutController } from "../features/shortcuts/shortcut-control
       return true;
     }
     if (msg.type === MSG.LOAD_CUSTOM_SUBS) {
-      const parsed = parseSrtOrVtt(msg.rawText || "", { mergeShortSubs: store.config.settings.mergeShortSubs });
+      const parsed = parseSrtOrVtt(msg.rawText || "");
       if (!parsed.length) {
         sendResponse({ success: false, error: t("status_srt_invalid") });
         return false;
